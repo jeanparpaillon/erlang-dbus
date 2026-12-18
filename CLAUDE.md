@@ -167,9 +167,10 @@ Do not assume these exist; each has an open GitHub issue.
 ## Planning files and releases
 
 - `docs/issues/<workstream>_<n>.md` are draft issues with a fixed header
-  (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`).
-  `scripts/submit_issue.sh <file>` files one on GitHub; it needs `gh` and `gum`
-  and is interactive.
+  (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`). The
+  `draft-issue` skill (`.claude/skills/`) gives the format and files one on
+  GitHub with `gh`; `user-story` and `plan-feature` are the two steps before
+  it. This repository's tracker holds ex_dbus's issues too.
 - A release is a pushed `v*` tag: `.github/workflows/release.yml` publishes the
   package and HexDocs. `src/dbus.app.src` still says `0.9.0` while the top
   `ChangeLog` entry is `1.0.0`; update both when cutting the release.
