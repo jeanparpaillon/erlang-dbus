@@ -1,13 +1,13 @@
 # Serving objects: one method call, one process, one reply
 
 **Feature:** [#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50),
-part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
+part of the story [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** erlang-dbus only
 **State:** implemented on `next`, by the tasks
 [#61](https://github.com/jeanparpaillon/erlang-dbus/issues/61) to
 [#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66), and §2.6 by
 [#69](https://github.com/jeanparpaillon/erlang-dbus/issues/69), for
-[#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53)
+[ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
 serves its object path, and of who answers when nobody does. The README
@@ -29,7 +29,7 @@ Out of scope, each with its owner:
 | `org.freedesktop.DBus.Peer` | [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51), implemented: answered by the connection (`dbus_peer`) before the exports are read, §2.2 |
 | Building and emitting signals | [#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
 | Interfaces, members, signatures of an object; `Introspectable`, `Properties`, `ObjectManager` | ex_dbus, from its interface contracts ([scope of the two repositories](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)) |
-| Requesting a name again after a connection restart | [#57](https://github.com/jeanparpaillon/erlang-dbus/issues/57) |
+| Requesting a name again after a connection restart | [ex_dbus#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
 
 ## 2. Design
 
@@ -186,7 +186,7 @@ complete type of the signature, for any message type:
 
 ex_dbus hands this list to a method handler
 ([method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md)).
-Nothing else of #53 is erlang-dbus's: the plan is
+Nothing else of ex_dbus#2 is erlang-dbus's: the plan is
 [docs/plans/server-methods.md](plans/server-methods.md).
 
 ## 3. Checked against the model
@@ -198,11 +198,11 @@ Nothing else of #53 is erlang-dbus's: the plan is
 | 3 | Public API | **Decided:** new `export/2,3`, `unexport/2`, `reply/3`, three `dbus_error` functions and `dbus_message:reply_fields/1`. Breaking, before 1.0.0: method calls leave the subscribers' feed, the `{error, Reason}` return of `handle_dbus_method_call/2` goes, and the body argument of the two reply builders becomes a list. |
 | 4 | Processes and delivery | **Decided:** §2.2 and §2.5. A call in flight when its process exits is not answered for it (§6). |
 | 5 | Wire | **Decided:** the builders do not set `SIGNATURE`, which the marshaller writes, and set no `DESTINATION` for a call that has no `SENDER` (a connection with no bus). Descriptors: §2.5. |
-| 6 | The chain | **Decided:** ex_dbus needs this for [#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53). Its `next` pins `98370cc` and dispatches the calls it receives as a subscriber, so it keeps that pin until #53 replaces the dispatcher. |
+| 6 | The chain | **Decided:** ex_dbus needs this for [ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2). Its `next` pins `98370cc` and dispatches the calls it receives as a subscriber, so it keeps that pin until ex_dbus#2 replaces the dispatcher. |
 | 7 | Failure | **Decided:** `send/2` returns `{error, {marshal, Reason}}` for a message that does not marshal, and the connection lives. A connection that eavesdrops is not handled (§6). |
 | 8 | Tests and docs | **Decided:** §5. |
 
-One consequence for #53, which asked whether each exported object is its own
+One consequence for ex_dbus#2, which asked whether each exported object is its own
 `dbus_proxy`: with exports held per process, each ex_dbus server exports its
 own path and the connection is the dispatcher. No service process stands
 between the bus and a server.
@@ -265,7 +265,7 @@ The questions this plan left open, as answered on 2026-12-18.
 
 1. **Calls in flight when a serving process exits** are not answered for it:
    the caller waits for its own timeout. The connection does not record the
-   calls it delivers. To look at again with what #53 shows.
+   calls it delivers. To look at again with what ex_dbus#2 shows.
 2. **A connection that eavesdrops** is not handled. The specification asks a
    tool that receives calls addressed to others not to answer them
    ("Eavesdropping"), and the connection cannot tell, since it does not know
@@ -278,7 +278,7 @@ The questions this plan left open, as answered on 2026-12-18.
    `subtree`. ex_dbus has a `subtree` option of its own, on top of this one
    ([F3.6](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)).
    Left to the plan of
-   [#54](https://github.com/jeanparpaillon/erlang-dbus/issues/54): two
+   [ex_dbus#3](https://github.com/jeanparpaillon/ex_dbus/issues/3): two
    services on one connection cannot both export the subtree at `/`.
 4. **The name is `export`**, the word of godbus, dbus-python and the ex_dbus
    design.

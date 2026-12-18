@@ -175,7 +175,7 @@ README section "Unix file descriptor passing" is the user-facing contract.
 Do not assume these exist; each has an open GitHub issue.
 
 - `Properties`, `Introspectable` and `ObjectManager`. They need an interface
-  contract and are ex_dbus's, not this library's (#52 has the scope of each
+  contract and are ex_dbus's, not this library's (ex_dbus#1 has the scope of each
   repository). `Peer` is the one standard interface answered here.
 
 ## Conventions
@@ -200,7 +200,7 @@ Do not assume these exist; each has an open GitHub issue.
   (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`). The
   `draft-issue` skill (`.claude/skills/`) gives the format and files one on
   GitHub with `gh`; `user-story` and `plan-feature` are the two steps before
-  it. This repository's tracker holds ex_dbus's issues too.
+  it. ex_dbus's issues are in its own tracker, `jeanparpaillon/ex_dbus`.
 - A release is a pushed `v*` tag: `.github/workflows/release.yml` publishes the
   package and HexDocs. `src/dbus.app.src` still says `0.9.0` while the top
   `ChangeLog` entry is `1.0.0`; update both when cutting the release.

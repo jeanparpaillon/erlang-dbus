@@ -1,6 +1,6 @@
 ---
 name: draft-issue
-description: Use when planning a task for erlang-dbus or ex_dbus, writing an issue draft in erlang-dbus docs/issues/, or filing one as a GitHub issue with gh - and when starting work on a filed issue or closing it from the commit that finishes it (Closes #NN, Part of #NN). Gives where issues go (one tracker, jeanparpaillon/erlang-dbus, for both repositories), the draft's fixed format, the workstream numbers, the workstream skill to create or update once the drafts are written, the submit steps, and the steps when a task is taken and when it is done.
+description: Use when planning a task for erlang-dbus or ex_dbus, writing an issue draft in erlang-dbus docs/issues/, or filing one as a GitHub issue with gh - and when starting work on a filed issue or closing it from the commit that finishes it (Closes #NN, Part of #NN). Gives where issues go (the tracker of the repository that does the work, jeanparpaillon/erlang-dbus or jeanparpaillon/ex_dbus), the draft's fixed format, the workstream numbers, the workstream skill to create or update once the drafts are written, the submit steps, and the steps when a task is taken and when it is done.
 ---
 
 # Drafting, filing, taking and closing a task
@@ -16,18 +16,25 @@ of erlang-dbus.
 | 2 | `plan-feature` | one feature → its design and task list |
 | **3** | **`draft-issue`** | **one task → one issue** |
 
-## 1. One tracker
+## 1. One tracker per repository
 
-**Every issue of both repositories is filed in `jeanparpaillon/erlang-dbus`.**
+**An issue is filed in the repository that does the work:
+`jeanparpaillon/erlang-dbus` or `jeanparpaillon/ex_dbus`.**
 
-- ex_dbus is a fork whose issues are disabled, and `gh` run inside it has no
-  default repository: it may offer the upstream. **Every `gh` call names
-  `-R jeanparpaillon/erlang-dbus`**, and nothing is ever filed in the upstream
-  of ex_dbus.
-- A task done in ex_dbus carries the label `ex_dbus`, and belongs to a
-  workstream whose name starts with `ex_dbus:` (§2).
-- **Every issue filed is added to the project `v1`** of the tracker's owner,
-  whatever its type and whichever skill files it (§4 has the command).
+- ex_dbus is a fork, and `gh` run inside it has no default repository: it may
+  offer the upstream, `mpotra/ex_dbus`. **Every `gh` call names its repository
+  with `-R jeanparpaillon/<repository>`**, and nothing is ever filed in the
+  upstream.
+- A task done in ex_dbus belongs to a workstream whose name starts with
+  `ex_dbus:` (§2).
+- **A number alone is ambiguous across the two.** Outside its own tracker, an
+  issue is written `jeanparpaillon/ex_dbus#2` in an issue or a commit, and
+  linked in a doc. Parent and blocked-by links cross the two repositories; an
+  issue of the other one is named by its URL.
+- The issues of ex_dbus were moved from erlang-dbus on 2026-12-18 and took new
+  numbers. The old URLs redirect; `gh` does not find the old numbers.
+- **Every issue filed is added to the project `v1`** of the owner of both
+  trackers, whatever its type and whichever skill files it (§4 has the command).
 - Both repositories are public: code, docs, commit messages, issues and their
   comments. Write a draft for a reader who was not in the session and knows
   nothing outside the two repositories. No link to a private page.
@@ -52,9 +59,9 @@ The commands of §4 read the draft line by line, so the format is fixed:
 **Context:** [docs/arch.md](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/arch.md) §Transport
 **Requires:** [6.5]
 **State:** draft
-**Labels:** ex_dbus
+**Labels:** <label>
 **Milestone:** <milestone title>
-**Parent:** #<feature issue>
+**Parent:** <feature issue's URL>
 
 ## What
 
@@ -120,7 +127,7 @@ A task number is `<workstream>.<n>`. A workstream belongs to one repository.
 
   ```sh
   ls docs/issues
-  gh issue list -R jeanparpaillon/erlang-dbus --state all --limit 200 \
+  gh issue list -R jeanparpaillon/<the workstream's repository> --state all --limit 200 \
     --search "6. in:title" --json number,title --jq '.[] | "#\(.number) \(.title)"'
   ```
 
@@ -143,7 +150,7 @@ What the skill holds, and what it does not:
 - `description:` (frontmatter) says *when* to use it: "a workstream <n> task
   (<name>) in <repository>", then the concepts, modules and functions a
   request would mention. It decides whether the skill loads; make it specific.
-- **Read first:** the task (`gh issue view <n> -R jeanparpaillon/erlang-dbus`,
+- **Read first:** the task (`gh issue view <n> -R jeanparpaillon/<repository>`,
   or `docs/issues/<n>_*.md` before it is filed; then §5), the plan and each
   repository's doc, as a table of repository, doc and task numbers. **The code
   wins over a plan** once a task is merged.
@@ -167,7 +174,7 @@ written. There is no script: the issue is filed with `gh`, from the root of
 erlang-dbus.
 
 ```sh
-R=jeanparpaillon/erlang-dbus
+R=jeanparpaillon/erlang-dbus   # or ex_dbus: the workstream's repository (§2)
 f=docs/issues/7_1.md
 title=$(sed -n '1s/^# //p' "$f")
 ws=$(sed -n 's/^\*\*Workstream:\*\* //p' "$f")
@@ -175,13 +182,15 @@ ctx=$(sed -n 's/^\*\*Context:\*\* //p' "$f")
 
 # The issue of each Requires: number. Read the titles: the search is loose.
 for n in $(sed -n 's/^\*\*Requires:\*\* //p' "$f" | grep -o '\[[0-9.]*\]' | tr -d '[]'); do
-  gh issue list -R $R --state all --search "\"$n\" in:title" \
-    --json number,title --jq ".[] | \"$n: #\(.number) \(.title)\""
+  for r in erlang-dbus ex_dbus; do
+    gh issue list -R jeanparpaillon/$r --state all --search "\"$n\" in:title" \
+      --json url,title --jq ".[] | \"$n: \(.url) \(.title)\""
+  done
 done
 
 { printf '## Workstream: %s\n## Context: %s\n\n' "$ws" "$ctx"; sed -n '/^## /,$p' "$f"; } |
   gh issue create -R $R --title "$title" --body-file - --type Task \
-    --label ex_dbus --milestone "<title>" --parent <feature URL> --blocked-by <n>,<n>
+    --label "<label>" --milestone "<title>" --parent <feature URL> --blocked-by <URL>,<URL>
 
 # Then add it to the project v1, with the URL the command above printed.
 gh project item-add 14 --owner jeanparpaillon --url <issue URL>
@@ -190,11 +199,12 @@ gh project item-add 14 --owner jeanparpaillon --url <issue URL>
 - `--label`, `--milestone` and `--parent` come from the draft's optional
   lines; leave out the flags it has no line for. The issue types of the
   tracker are `Task`, `Bug` and `Feature`.
-- `--blocked-by` takes the issue numbers the loop printed, one per `Requires:`
+- `--blocked-by` takes the issue URLs the loop printed, one per `Requires:`
   entry. A number with no issue stops here: **file dependencies before the
   tasks that need them.**
 - Create a missing label or milestone first, and say so:
-  `gh label create ex_dbus -R $R --description "Done in ex_dbus"`.
+  `gh label create "<label>" -R $R --description "<what it marks>"`. Each
+  repository has its own.
 - Keep the URL `gh` prints. Do not look the issue up by search right after
   filing it: the index lags.
 - `14` is the number of the project `v1` among its owner's projects, not in
@@ -211,7 +221,7 @@ gh project item-add 14 --owner jeanparpaillon --url <issue URL>
 **When you start on an issue, assign it**, before the first change:
 
 ```sh
-gh issue edit <n> -R jeanparpaillon/erlang-dbus --add-assignee @me
+gh issue edit <n> -R jeanparpaillon/<repository> --add-assignee @me
 ```
 
 If it is already assigned, another session may hold it: ask before working on
@@ -226,8 +236,8 @@ it too.
   request that the user opens: never push to `main`, and do not open that
   pull request. A closing keyword acts only from the default branch, `main`,
   so it would wait for that merge. Write
-  `Part of jeanparpaillon/erlang-dbus#NN`, push, then close by hand:
-  `gh issue close NN -R jeanparpaillon/erlang-dbus --comment "Done in <commit URL>"`.
+  `Part of #NN`, push, then close by hand:
+  `gh issue close NN -R jeanparpaillon/ex_dbus --comment "Done in <commit URL>"`.
 - Only the commit that completes the task. An earlier commit of the same task
   says `Part of #NN`, so that a push does not close it half done.
 - A task whose Acceptance needs the user (a check on a real desktop, an

@@ -1,6 +1,6 @@
 ---
 name: user-story
-description: Use when given a user story, use case, developer need or idea for erlang-dbus or ex_dbus ("as an Elixir developer exposing a service, I want…", "an application should be able to…", an epic, a roadmap item) to break down into features, before any feature is planned. Looks up what is built, in progress, planned or missing in the docs, the code and the issues of both repositories; finds the shortest path to an MVP, then the milestones after it; and files the result in jeanparpaillon/erlang-dbus as GitHub issues - one story, its features as sub-issues with blocked-by links, labels and milestones - each a high-level plan that plan-feature and draft-issue later split into technical tasks. Not for a single feature (plan-feature) or a single task (draft-issue).
+description: Use when given a user story, use case, developer need or idea for erlang-dbus or ex_dbus ("as an Elixir developer exposing a service, I want…", "an application should be able to…", an epic, a roadmap item) to break down into features, before any feature is planned. Looks up what is built, in progress, planned or missing in the docs, the code and the issues of both repositories; finds the shortest path to an MVP, then the milestones after it; and files the result as GitHub issues, in the tracker of the repository whose outcome each is - one story, its features as sub-issues with blocked-by links, labels and milestones - each a high-level plan that plan-feature and draft-issue later split into technical tasks. Not for a single feature (plan-feature) or a single task (draft-issue).
 ---
 
 # Breaking a user story into features
@@ -65,13 +65,15 @@ docs, then check in the code whatever the breakdown will rely on.
 | `../ex_dbus/docs/api-design.md` | the server-side design: its decisions, its features (F1.1…), its prior art |
 | `../erlang-dbus/docs/plans/*.md`, `docs/issues/*.md` | designed work and drafts not yet filed |
 | `.claude/skills/*/SKILL.md`, "Decided, not to reopen" | decisions the story must live with |
-| The tracker, open **and closed** | work under way, done or dropped, for both repositories |
+| Both trackers, open **and closed** | work under way, done or dropped, in each repository |
 | `../erlang-dbus/docs/specifications.html` | what the protocol requires of the step |
 
 ```sh
-gh issue list -R jeanparpaillon/erlang-dbus --state all --limit 50 \
-  --search "<keywords>" --json number,title,state \
-  --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
+for r in erlang-dbus ex_dbus; do
+  gh issue list -R jeanparpaillon/$r --state all --limit 50 \
+    --search "<keywords>" --json number,title,state \
+    --jq ".[] | \"$r#\(.number) [\(.state)] \(.title)\""
+done
 ```
 
 Give each step one status, with its evidence (a doc section, an issue, a
@@ -248,15 +250,17 @@ its tasks are closed.
 
 ## 7. File the issues
 
-**All in `jeanparpaillon/erlang-dbus`**, whichever repository the features
-reach (`draft-issue` §1): ex_dbus has no tracker, and a milestone belongs to
-one repository.
+**Each in the tracker of the repository whose outcome it is** (`draft-issue`
+§1): `jeanparpaillon/ex_dbus` for a story or a feature of the Elixir layer,
+`jeanparpaillon/erlang-dbus` for one of the protocol library. A feature that
+both carry goes where its outcome shows. Parent and blocked-by links cross the
+two repositories. Labels and milestones do not: each belongs to one
+repository, and is created in every one that has a feature of the story.
 
 | Field | Story | Feature |
 |---|---|---|
 | Label `user story` | yes | no |
 | Label `story:<slug>` | yes | yes |
-| Label `ex_dbus` | when the outcome is ex_dbus's | when ex_dbus carries part of it |
 | Type | none | `Feature` |
 | Milestone | none: it spans them all | `<slug> 1: MVP`, `<slug> 2: <name>`… |
 | Parent | none | the story |
@@ -266,7 +270,7 @@ Labels and milestones must exist first. List them, and create only what is
 missing:
 
 ```sh
-R=jeanparpaillon/erlang-dbus
+R=jeanparpaillon/ex_dbus   # or erlang-dbus: run it for each one concerned
 gh label list -R $R --limit 100
 gh api "repos/$R/milestones?state=all&per_page=100" --jq '.[].title'
 
@@ -276,26 +280,28 @@ gh api "repos/$R/milestones" -f title="<slug> 1: MVP" -f description="<its outco
 ```
 
 Then the story, and the features **in dependency order**, keeping each URL
-that `gh` prints for the next ones. Do not look an issue up by search right
+that `gh` prints for the next ones. Set `R` before each `$new`, to the
+repository that issue goes to, and name an issue of the other one by its URL in
+`--parent` and `--blocked-by`. Do not look an issue up by search right
 after filing it: the index lags and the link is missed.
 
 ```sh
 D=../erlang-dbus/docs/issues/<slug>
-new="gh issue create -R $R --body-file -"
+new="gh issue create --body-file -"
 title() { sed -n '1s/^# //p' "$f"; }   # the draft's first line
 body() { tail -n +2 "$f"; }            # the rest of it
 
 f=$D/00-story.md
-story=$(body | $new --title "$(title)" --label "user story,story:<slug>")
+story=$(body | $new -R $R --title "$(title)" --label "user story,story:<slug>")
 
 f=$D/01-<name>.md
-f1=$(body | $new --title "$(title)" --type Feature --parent "$story" \
-  --label "story:<slug>,ex_dbus" --milestone "<slug> 1: MVP")
+f1=$(body | $new -R $R --title "$(title)" --type Feature --parent "$story" \
+  --label "story:<slug>" --milestone "<slug> 1: MVP")
 
 f=$D/02-<name>.md
-f2=$(body | $new --title "$(title)" --type Feature --parent "$story" \
-  --label "story:<slug>,ex_dbus" --milestone "<slug> 1: MVP" \
-  --blocked-by "$f1,50")
+f2=$(body | $new -R $R --title "$(title)" --type Feature --parent "$story" \
+  --label "story:<slug>" --milestone "<slug> 1: MVP" \
+  --blocked-by "$f1,https://github.com/jeanparpaillon/erlang-dbus/issues/50")
 
 # Every issue filed goes into the project v1 (`draft-issue` §1).
 for u in "$story" "$f1" "$f2"; do

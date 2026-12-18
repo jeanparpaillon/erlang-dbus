@@ -118,12 +118,14 @@ Before proposing anything:
   exports and callbacks, and their tests.
 - **The specification**: the section that governs the feature, in
   `docs/specifications.html` (erlang-dbus), cited by section name.
-- **Open work**: the tracker holds both repositories' issues.
+- **Open work**: each repository has its own tracker. Search both.
 
   ```sh
-  gh issue list -R jeanparpaillon/erlang-dbus --state all --limit 50 \
-    --search "<keywords>" --json number,title,state \
-    --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
+  for r in erlang-dbus ex_dbus; do
+    gh issue list -R jeanparpaillon/$r --state all --limit 50 \
+      --search "<keywords>" --json number,title,state \
+      --jq ".[] | \"$r#\(.number) [\(.state)] \(.title)\""
+  done
   ls ../erlang-dbus/docs/issues ../erlang-dbus/docs/plans 2>/dev/null
   ```
 
@@ -200,7 +202,7 @@ doc for its part, as above. Fixed outline:
 # <Feature, as an outcome>
 
 **Repositories:** erlang-dbus, ex_dbus
-**Feature:** #<feature issue>
+**Feature:** <repository>#<feature issue>
 **State:** proposed
 
 ## 1. Goal

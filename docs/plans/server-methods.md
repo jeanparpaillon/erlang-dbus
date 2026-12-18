@@ -1,7 +1,7 @@
 # An Elixir server answers method calls, and returns errors
 
 **Repositories:** erlang-dbus, ex_dbus
-**Feature:** [#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53)
+**Feature:** [ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2)
 **State:** agreed on 2026-12-18
 
 This plan says which repository does what, and in which order. The design is
@@ -15,8 +15,8 @@ implements it in a server module, and lists that server under an object path
 and a well-known name. Any D-Bus client then gets a reply to a call, and an
 error reply to a call that fails or that nothing serves.
 
-Out of scope: properties (#55), introspection (#54), signals (#56, on #49),
-name flags and name loss (#57), `Peer` (#51), the tray-icon example (#58).
+Out of scope: properties (ex_dbus#4), introspection (ex_dbus#3), signals (ex_dbus#5, on #49),
+name flags and name loss (ex_dbus#6), `Peer` (#51), the tray-icon example (ex_dbus#7).
 
 ## 2. Model
 
@@ -52,7 +52,7 @@ name flags and name loss (#57), `Peer` (#51), the tray-icon example (#58).
    it again.
 8. **Tests and docs.** **Decided:** ex_dbus gets a test harness on a session
    bus, run by CI under `dbus-run-session`, where a missing bus is a
-   failure and not a skip. The *Done when* of #53 is four tests of it.
+   failure and not a skip. The *Done when* of ex_dbus#2 is four tests of it.
 
 ## 3. Per repository
 
@@ -97,4 +97,4 @@ Two concern erlang-dbus:
 
 1. `get_args/1` is erlang-dbus's: task 7.7.
 2. `dbus_bus:release_name/2` does not exist, so a service that stops while
-   its connection stays leaves its name owned. It is left to #57.
+   its connection stays leaves its name owned. It is left to ex_dbus#6.

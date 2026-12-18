@@ -8,7 +8,7 @@ description: Use when working on a workstream 7 task (Serving objects) in erlang
 The feature is
 [#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50): one method
 call, one process, one reply. It is a prerequisite of ex_dbus's server side
-(story #52, feature #53), and touches erlang-dbus only.
+(story ex_dbus#1, feature ex_dbus#2), and touches erlang-dbus only.
 
 ## Read first
 
@@ -18,7 +18,7 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for #53 |
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -85,7 +85,7 @@ From `docs/serving-objects.md`, §2 and §6.
 
 ## Order and checks
 
-The tasks of #50 are 7.1 to 7.6, 7.7 is what #53 needs here, and those of #49
+The tasks of #50 are 7.1 to 7.6, 7.7 is what ex_dbus#2 needs here, and those of #49
 and #51 take the numbers after them: the next one is asked of the tracker
 (`draft-issue`, "Workstreams and numbers").
 

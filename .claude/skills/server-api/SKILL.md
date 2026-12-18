@@ -1,30 +1,30 @@
 ---
 name: server-api
-description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features #53 to #58, which take their numbers in the same workstream.
+description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features ex_dbus#2 to ex_dbus#7, which take their numbers in the same workstream.
 ---
 
 # Workstream 8: ex_dbus: server API
 
 The server side of ex_dbus: an interface declared once, implemented in a
 server process, published under a path and a name. It is the story
-[#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52). Its features
-#53 to #58 take their tasks here; the first one is
-[#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53), method calls
+[ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1). Its features
+ex_dbus#2 to ex_dbus#7 take their tasks here; the first one is
+[ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2), method calls
 and errors.
 
 ## Read first
 
-1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then the
+1. The task: `gh issue view <n> -R jeanparpaillon/ex_dbus`, then the
    `draft-issue` skill, §5, to assign it and to close it. The code is in
    `../ex_dbus`, on branch `next`.
 2. The design:
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for #53 |
+   | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for ex_dbus#2 |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
    | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs |
-   | both | erlang-dbus `docs/plans/server-methods.md` | the order, for #53 |
+   | both | erlang-dbus `docs/plans/server-methods.md` | the order, for ex_dbus#2 |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
    descriptors".
@@ -35,7 +35,7 @@ relying on a section of a doc, and correct the doc where they differ.
 Whether a task is open or done is asked of `gh`, never read here:
 
 ```sh
-gh issue list -R jeanparpaillon/erlang-dbus --state all \
+gh issue list -R jeanparpaillon/ex_dbus --state all \
   --search "\"8.\" in:title" --json number,title,state \
   --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
 ```
@@ -52,7 +52,7 @@ From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
   come later, as macros on top of it.
 - No compatibility layer: `DBus.Schema`, `DBus.Router`, `DBus.DOM.*` and the
   old `DBus.Service` are removed. The tray-icon example stays uncompiled
-  until #58.
+  until ex_dbus#7.
 - `DBus.Message` wraps erlang-dbus's builders. A protocol mechanism that is
   missing is added to erlang-dbus first.
 - The arguments of a message as a list are `dbus_message:get_args/1`, in
@@ -61,7 +61,7 @@ From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
   the call. The caller gets `Failed` and a fixed text.
 - A call with no `INTERFACE` is handled when exactly one declared interface
   has the member, and gets `UnknownMethod` otherwise.
-- The name is asked with `do_not_queue`, and is not released before #57.
+- The name is asked with `do_not_queue`, and is not released before ex_dbus#6.
 - A lost connection stops the service, and its supervisor starts it again.
 - A deferred call that is never answered, or answered twice, is not tracked.
 
@@ -110,14 +110,14 @@ mix dialyzer
 Without a session bus, the tests tagged `:bus` are excluded with a warning:
 read the output for excluded tests. With `CI` set, the run fails instead.
 
-The commit says `Part of jeanparpaillon/erlang-dbus#NN`, and the issue is
+The commit says `Part of #NN`, and the issue is
 closed by hand once it is pushed (`draft-issue`, §5).
 
 ## When the workstream is done
 
 - `docs/method-calls.md` and `docs/api-design.md` stay in ex_dbus, as the
   design, corrected with the code.
-- `docs/plans/server-methods.md` is removed from erlang-dbus with #53.
+- `docs/plans/server-methods.md` is removed from erlang-dbus with ex_dbus#2.
 - The row of workstream 8 stays in the `draft-issue` skill: its numbers are
   used.
-- This skill is removed once #53 to #58 are closed.
+- This skill is removed once ex_dbus#2 to ex_dbus#7 are closed.
