@@ -1,0 +1,173 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+A native Erlang implementation of the D-Bus protocol, published on Hex as `dbus`.
+`ex_dbus` (separate repository) is the Elixir layer on top of it.
+
+`next` is the default branch and is a near-complete rewrite heading for 1.0.0.
+`master` is the old 0.8 code base; most of its modules (`gen_dbus`,
+`dbus_introspect`, `dbus_peer_connection`, `dbus_service*`, `dbus_bus_connection`,
+…) no longer exist here. Several files still describe that old tree:
+
+- `demo/` does not build: it calls removed modules and includes an `erlang.mk`
+  that is not in the repository.
+- `TODO.md` and the module list at the top of `docs/arch.md` name removed modules.
+- `docs/arch.md` also names modules that were designed but never split out
+  (`dbus_transport_socket`, `dbus_address_launchd`, `dbus_address_autolaunch`);
+  the socket core lives in `dbus_transport` itself.
+- Test modules cite `docs/marshaller-property-triage.md` (the `BUG-n` markers),
+  which is not in the tree.
+
+When a document and `src/` disagree, `src/` is right. The design *rationale* in
+`docs/arch.md` (Transport section), `docs/addresses.md` and
+`docs/dbus-unix-fd-passing.md` is current and worth reading before touching
+those layers. `docs/specifications.html` is a local copy of the D-Bus
+specification; the code comments cite its section names.
+
+## Commands
+
+Requires OTP 27+ (the code uses `-moduledoc`/`-doc`), `rebar3`, and a C compiler
+for the `dbus_fd` NIF. CI runs OTP 27, 28 and 29; tests, coverage and Dialyzer
+run on 29 only.
+
+```sh
+make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc plugin)
+make checks       # fmt + lint + dialyze
+make tests        # eunit + props + ct
+make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
+make lint         # rebar3 lint (elvis)
+make dialyze
+make props PROPS_ITER=200   # PropEr, default 1000 iterations
+make docs         # rebar3 edoc; `rebar3 ex_doc` builds the HTML site
+```
+
+Running one thing:
+
+```sh
+rebar3 eunit --module=dbus_sasl
+rebar3 proper -m prop_dbus_rpc -p prop_no_reply_expected -n 100
+rebar3 ct --suite test/dbus_unix_fd_SUITE --group tcp
+rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
+```
+
+`dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
+session bus. Both groups **skip rather than fail** when those are missing, so a
+green run is not proof they ran; CI wraps it as `dbus-run-session -- rebar3 ct`.
+
+## Tests
+
+Three kinds, in three places:
+
+- **EUnit** tests are inline, at the bottom of each `src/` module under
+  `-ifdef(TEST)`. There are no EUnit files in `test/`.
+- **PropEr** properties are `test/prop_*.erl`. `test/dbus_marshaller_gen.erl`
+  holds the generators and the oracles transcribed from the specification
+  (`alignment/1`, `fixed_width/1`, `spec_figure/0`). Those oracles deliberately
+  duplicate knowledge the marshaller has: do not replace them with calls into
+  `dbus_marshaller`.
+- **Common Test** suites are `test/*_SUITE.erl` and talk to a real `dbus-daemon`.
+  `dbus_client_SUITE` is an empty placeholder.
+
+PropEr is GPL-3.0 and this application is Apache-2.0, so PropEr must stay in the
+`test` profile. `rebar.config` defines `TEST` explicitly for that profile because
+`rebar3 proper` does not inject it; the properties call internal marshaller
+functions that are only exported under `TEST`.
+
+## Architecture
+
+The layers, bottom up. Each one only knows the one below it.
+
+1. **Address** — `dbus_address:parse/1` turns an address string
+   (`unix:path=…;tcp:host=…`) into a list of `#dbus_address{}`. Syntax only: it
+   does not validate options against the scheme.
+2. **Transport** — `dbus_transport` is both the behaviour and the socket core
+   (`send`, `recv`, `close`, `SCM_RIGHTS` fd passing over `m:socket`). The
+   per-scheme modules (`dbus_transport_unix`, `_tcp`, `_nonce_tcp`) implement
+   only `connect/1` and `support_unix_fd/0`. Client only: nothing listens.
+   The transport carries raw bytes and never frames them.
+3. **Authentication** — `dbus_auth_client_mech:try_auth/2` drives the SASL
+   conversation: it sends a bare `AUTH`, reads the mechanisms from the
+   `REJECTED` reply, and tries the ones it implements in the order the server
+   listed them (`EXTERNAL`, `DBUS_COOKIE_SHA1`, `ANONYMOUS`, each a
+   `dbus_auth_client_mech` callback module). `dbus_sasl` is the stateless line
+   codec. `NEGOTIATE_UNIX_FD` is sent only when the transport supports it.
+4. **Wire format** — `dbus_marshaller` encodes and decodes messages and
+   signatures. The `dbus_method_call`, `dbus_method_return` and `dbus_error`
+   modules build `#dbus_message{}` records; `dbus_message` reads them.
+5. **Connection** — `dbus_connection` is a `gen_server` owning one transport. It
+   connects and authenticates **synchronously in `init/1`**, trying each address
+   in turn, then spawns a linked reader process that forwards raw data to it.
+   It frames messages, allocates every outgoing serial, and dispatches.
+6. **Proxy** — `dbus_proxy` is a behaviour (a `gen_server` wrapping a callback
+   module) that subscribes to a connection and receives its messages.
+   `dbus_bus` is the one implementation shipped: it sends `Hello` in `init/2`
+   and exposes `RequestName`.
+7. **Entry point** — `dbus:start_link/1,2` is a `rest_for_one` supervisor
+   starting a `dbus_connection` then a `dbus_bus`, both registered under names
+   derived from the address (`dbus_session_conn`, `dbus_session_proxy`, …).
+   `dbus.app.src` has no `mod`: the application starts nothing by itself, the
+   user embeds this supervisor.
+
+### How a message reaches a process
+
+Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
+
+- **Replies** (`method_return`, `error`): `dbus_connection:send/2` records
+  `{Serial, From}` in an ETS table for each method call that expects a reply.
+  The reply goes straight to the process that called `send/2`.
+- **Everything else** (signals, incoming method calls, unmatched replies) is
+  published through `dbus_pubsub` (a `pg` scope) to **every** process that
+  called `dbus_connection:subscribe/1`. There is no filtering by path,
+  interface or member.
+
+Because replies go to the sending process, `dbus_rpc:call/2,3` must run in the
+process that will wait for the answer: it does a selective `receive` on the
+serial. `dbus_proxy:rpc_call/2,3` therefore fetches the connection pid from the
+proxy and makes the call **in the caller's process**, not inside the proxy.
+
+### File descriptors
+
+`#dbus_message.fds` carries the descriptors; an `h` (`unix_fd`) value in a body
+is an **index** into that list, resolved with `dbus_message:fd/2`. The
+`UNIX_FDS` header field is synthesised while marshalling and is never set by
+hand. Received descriptors belong to the process that receives the message; the
+library closes only the ones nobody took delivery of. `dbus_fd` is a small NIF
+(`c_src/dbus_fd.c`) because OTP has no `close(2)` for a raw descriptor. The
+README section "Unix file descriptor passing" is the user-facing contract.
+
+## Not implemented on `next`
+
+Do not assume these exist; each has an open GitHub issue.
+
+- Match rules (`AddMatch`): the `dbus_match_rule()` type in `include/dbus.hrl`
+  is declared and unused, so broadcast signals cannot be received (#46).
+- Building and emitting signals: `dbus_signal` only has `cast/1` (#49).
+- Routing incoming method calls to one object, and replying
+  `UnknownObject`/`UnknownMethod` when nobody handles a call (#50).
+- Standard interfaces and introspection: `Peer`, `Properties`,
+  `Introspectable`, `ObjectManager` (#51).
+
+## Conventions
+
+- Names, paths, interfaces and members are **binaries**, not atoms or strings.
+- A message body with one argument decodes to the bare value, not a 1-tuple.
+- Code is formatted with `erlfmt` and compiled with `warning_as_error`.
+- `elvis.config`: every disabled rule is deliberate and commented. Fix a new
+  violation in the code, not by relaxing the config.
+- Documentation uses `-moduledoc` and `-doc` attributes, not EDoc comments.
+- Comments in this code base explain *why* a line is the way it is, often with
+  the specification clause or the failure it prevents. Keep that standard when
+  changing the code they describe.
+
+## Planning files and releases
+
+- `docs/issues/<workstream>_<n>.md` are draft issues with a fixed header
+  (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`).
+  `scripts/submit_issue.sh <file>` files one on GitHub; it needs `gh` and `gum`
+  and is interactive.
+- A release is a pushed `v*` tag: `.github/workflows/release.yml` publishes the
+  package and HexDocs. `src/dbus.app.src` still says `0.9.0` while the top
+  `ChangeLog` entry is `1.0.0`; update both when cutting the release.
