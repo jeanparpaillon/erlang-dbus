@@ -1,12 +1,14 @@
 -module(dbus_export_SUITE).
 -moduledoc """
-Answering a method call, against a real `dbus-daemon`.
+Serving an object, against a real `dbus-daemon`.
 
-`dbus_method_return` and `dbus_error` have unit tests that take a built reply
-through this library's marshaller and back, and they prove only that the two
-halves agree. Whether the reply is one a bus forwards and a caller matches to
-its call is the daemon's to say: a header it does not like is not refused, the
-connection is closed.
+`dbus_connection` has unit tests for where a call is routed, and
+`dbus_method_return` and `dbus_error` for replies that go through this
+library's marshaller and back. They prove that the halves agree. Whether a
+reply is one a bus forwards and a caller matches to its call is the daemon's
+to say: a header it does not like is not refused, the connection is closed.
+And the reply to a call nobody serves is sent by the connection itself, which
+takes a transport to see.
 
 Two connections to the session bus, both owned by the case's process: a caller,
 and a callee that owns a well-known name. The name is the case's own, so that
@@ -17,6 +19,10 @@ less: the bus has to route the call one way and the reply the other.
 The process that answers is not the case's. A reply is delivered to the process
 that made the call, so the case's process is the one waiting in
 `dbus_rpc:call/3`, and it cannot also be the one the call is delivered to.
+
+Non-delivery is never asserted by waiting. What must not arrive is provoked
+before something that must, on the same connection, and the first thing to
+arrive being the second is the proof.
 
 The suite skips rather than fails without a `unix:` session bus.
 """.
@@ -36,13 +42,26 @@ The suite skips rather than fails without a `unix:` session bus.
 
 -export([
     built_return_reaches_the_caller/1,
-    built_error_reaches_the_caller/1
+    built_error_reaches_the_caller/1,
+    call_reaches_the_exporting_process/1,
+    unknown_path_gets_unknown_object/1,
+    unknown_member_gets_unknown_method/1,
+    no_reply_expected_gets_no_error/1,
+    exports_go_with_the_process/1,
+    second_export_is_refused/1,
+    foreign_caller_reads_the_error/1
 ]).
 
 -define(CALL_TIMEOUT, 5000).
 
 -define(PATH, <<"/org/erlang/dbus/ExportTest">>).
+-define(OTHER_PATH, <<"/org/erlang/dbus/ExportTest/Other">>).
+-define(NOWHERE, <<"/org/erlang/dbus/Nowhere">>).
 -define(IFACE, <<"org.erlang.dbus.ExportTest">>).
+
+-define(UNKNOWN_NOWHERE,
+    {error, {?DBUS_ERROR_UNKNOWN_OBJECT, <<"Unknown object '/org/erlang/dbus/Nowhere'.">>}}
+).
 
 suite() ->
     [{timetrap, {seconds, 60}}].
@@ -50,7 +69,14 @@ suite() ->
 all() ->
     [
         built_return_reaches_the_caller,
-        built_error_reaches_the_caller
+        built_error_reaches_the_caller,
+        call_reaches_the_exporting_process,
+        unknown_path_gets_unknown_object,
+        unknown_member_gets_unknown_method,
+        no_reply_expected_gets_no_error,
+        exports_go_with_the_process,
+        second_export_is_refused,
+        foreign_caller_reads_the_error
     ].
 
 init_per_suite(Config) ->
@@ -120,6 +146,139 @@ built_error_reaches_the_caller(Config) ->
     ),
     ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
 
+%% Two processes export two paths of one connection, and a third only
+%% subscribes to it. Each exporter answers with its own mark, so a call that
+%% went to the wrong one says so. The subscriber is asked what it saw once the
+%% replies are back: the connection hands a call out before anybody can answer
+%% it, so a call it had published would be in that mailbox by then.
+call_reaches_the_exporting_process(Config) ->
+    Listener = listen(Config),
+    serve(Config, ?PATH, fun(Call) -> dbus_method_return:build(Call, [string], [<<"one">>]) end),
+    serve(Config, ?OTHER_PATH, fun(Call) ->
+        dbus_method_return:build(Call, [string], [<<"other">>])
+    end),
+    ?assertEqual({ok, <<"one">>}, call_path(Config, ?PATH, <<"Who">>)),
+    ?assertEqual({ok, <<"other">>}, call_path(Config, ?OTHER_PATH, <<"Who">>)),
+    ?assertEqual({ok, <<"one">>}, call_path(Config, ?PATH, <<"Who">>)),
+    ?assertEqual([], method_calls_heard(Listener)).
+
+%% Nobody exported the path, so nobody is there to answer: the connection
+%% does. Before and after an export, so that serving one path is not serving
+%% its neighbours.
+unknown_path_gets_unknown_object(Config) ->
+    ?assertEqual(?UNKNOWN_NOWHERE, call_path(Config, ?NOWHERE, <<"Frob">>)),
+    serve(Config, ?PATH, fun(Call) -> dbus_method_return:build(Call, [], []) end),
+    ?assertEqual(?UNKNOWN_NOWHERE, call_path(Config, ?NOWHERE, <<"Frob">>)),
+    ?assertMatch(
+        {error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}},
+        call_path(Config, <<?PATH/binary, "/Child">>, <<"Frob">>)
+    ),
+    ?assertEqual({ok, undefined}, call_path(Config, ?PATH, <<"Frob">>)).
+
+%% On an exported path the connection answers nothing: a member the object
+%% does not have is the object's to refuse.
+unknown_member_gets_unknown_method(Config) ->
+    serve(Config, ?PATH, fun(Call) ->
+        case member(Call) of
+            <<"Ping">> -> dbus_method_return:build(Call, [string], [<<"pong">>]);
+            _ -> dbus_error:unknown_method(Call)
+        end
+    end),
+    ?assertEqual(
+        {error, {
+            ?DBUS_ERROR_UNKNOWN_METHOD,
+            <<"Unknown method 'Frob' on interface 'org.erlang.dbus.ExportTest'.">>
+        }},
+        call(Config, <<"Frob">>)
+    ),
+    ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
+
+%% Two calls to a path nobody serves, the first flagged `NO_REPLY_EXPECTED'.
+%% The caller's connection records nothing for a flagged call, so an error
+%% answering it would be published to the subscribers of that connection --
+%% and the case's process is one. Both errors would reach this mailbox, in
+%% the order the callee sent them, which is the order of the calls: the first
+%% error to arrive answering the second call is the proof the first got none.
+no_reply_expected_gets_no_error(Config) ->
+    {Conn, _Bus} = ?config(caller, Config),
+    ok = dbus_connection:subscribe(Conn),
+    Options = [{interface, ?IFACE}, {destination, ?config(name, Config)}],
+    Flagged = dbus_method_call:build(<<"Frob">>, ?NOWHERE, [], [no_reply_expected | Options]),
+    {ok, _FlaggedSerial} = dbus_connection:send(Conn, Flagged),
+    {ok, Serial} = dbus_connection:send(
+        Conn, dbus_method_call:build(<<"Frob">>, ?NOWHERE, [], Options)
+    ),
+    receive
+        {dbus, Conn, error, _, Error} ->
+            ?assertEqual(Serial, dbus_message:find_field(?FIELD_REPLY_SERIAL, Error)),
+            ?assertMatch({?DBUS_ERROR_UNKNOWN_OBJECT, _}, dbus_error:cast(Error))
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_error_reply)
+    end.
+
+%% An export is the process's: when it exits, the path is nobody's again and
+%% the connection answers for it. The connection is told of the exit when
+%% this process is, and the call that follows goes through the bus and back.
+exports_go_with_the_process(Config) ->
+    Server = serve(Config, ?PATH, fun(Call) ->
+        dbus_method_return:build(Call, [string], [<<"here">>])
+    end),
+    ?assertEqual({ok, <<"here">>}, call(Config, <<"Where">>)),
+    unlink(Server),
+    Ref = monitor(process, Server),
+    exit(Server, kill),
+    receive
+        {'DOWN', Ref, process, Server, killed} -> ok
+    end,
+    ?assertMatch({error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}}, call(Config, <<"Where">>)).
+
+%% A path has one process. The second is told who holds it, and the first
+%% goes on serving.
+second_export_is_refused(Config) ->
+    {Conn, _Bus} = ?config(callee, Config),
+    Server = serve(Config, ?PATH, fun(Call) ->
+        dbus_method_return:build(Call, [string], [<<"first">>])
+    end),
+    ?assertEqual({error, {already_exported, Server}}, dbus_connection:export(Conn, ?PATH)),
+    ?assertEqual({error, not_exported}, dbus_connection:unexport(Conn, ?PATH)),
+    ?assertEqual(
+        {error, {invalid_path, <<"not/a/path">>}}, dbus_connection:export(Conn, <<"not/a/path">>)
+    ),
+    ?assertEqual({ok, <<"first">>}, call(Config, <<"Who">>)).
+
+%% Every other case reads the replies with this library's own unmarshaller,
+%% which would accept this library's own mistake. `dbus-send' is libdbus: it
+%% reads the error the connection builds, and a return a process builds.
+foreign_caller_reads_the_error(Config) ->
+    case os:find_executable("dbus-send") of
+        false ->
+            {skip, "no dbus-send on PATH"};
+        DbusSend ->
+            serve(Config, ?PATH, fun(Call) ->
+                dbus_method_return:build(Call, [string], [<<"pong">>])
+            end),
+            Error = dbus_send(DbusSend, Config, ?NOWHERE),
+            ?assertMatch(
+                {match, _}, re:run(Error, "org\\.freedesktop\\.DBus\\.Error\\.UnknownObject")
+            ),
+            ?assertMatch({match, _}, re:run(Error, "Unknown object '/org/erlang/dbus/Nowhere'")),
+            Return = dbus_send(DbusSend, Config, ?PATH),
+            ?assertMatch({match, _}, re:run(Return, "string \"pong\""))
+    end.
+
+%% The bus is the one in the environment, which is where the suite took its
+%% address from. The arguments are this suite's constants and a name made of
+%% a case name and digits: nothing in them for a shell to read.
+dbus_send(DbusSend, Config, Path) ->
+    os:cmd(
+        lists:flatten(
+            io_lib:format(
+                "~ts --session --print-reply --reply-timeout=~b --dest=~ts ~ts ~ts.Ping 2>&1",
+                [DbusSend, ?CALL_TIMEOUT, ?config(name, Config), Path, ?IFACE]
+            )
+        )
+    ).
+
 %%%
 %%% Calling
 %%%
@@ -128,8 +287,14 @@ call(Config, Member) ->
     call(Config, Member, []).
 
 call(Config, Member, Args) ->
+    call_path(Config, ?PATH, Member, Args).
+
+call_path(Config, Path, Member) ->
+    call_path(Config, Path, Member, []).
+
+call_path(Config, Path, Member, Args) ->
     {Conn, _Bus} = ?config(caller, Config),
-    Call = dbus_method_call:build(Member, ?PATH, Args, [
+    Call = dbus_method_call:build(Member, Path, Args, [
         {interface, ?IFACE},
         {destination, ?config(name, Config)}
     ]),
@@ -139,21 +304,20 @@ call(Config, Member, Args) ->
 %%% Serving
 %%%
 
-%% A process that answers every method call the callee receives with what
-%% `Handler' builds for it. It is linked, so a handler that crashes fails the
-%% case there and then, where the caller would only have timed out.
-%%
-%% A method call is delivered to every subscriber of its connection, so the
-%% process subscribes: there is no routing by object path yet.
 serve(Config, Handler) ->
+    serve(Config, ?PATH, Handler).
+
+%% A process that exports `Path' on the callee and answers every call to it
+%% with what `Handler' builds. It is linked, so a handler that crashes fails
+%% the case there and then, where the caller would only have timed out.
+%%
+%% `export/2' is a call: the path is served when it returns, so no method call
+%% can come in ahead of it.
+serve(Config, Path, Handler) ->
     {Conn, _Bus} = ?config(callee, Config),
     Case = self(),
     Server = spawn_link(fun() ->
-        ok = dbus_connection:subscribe(Conn),
-        %% `subscribe/1' is a cast. A call made after it by the same process
-        %% is handled after it, so when this one returns the subscription is
-        %% in place, and no method call can come in ahead of it.
-        {ok, _Guid} = dbus_connection:get_guid(Conn),
+        ok = dbus_connection:export(Conn, Path),
         Case ! {serving, self()},
         serve_loop(Conn, Handler)
     end),
@@ -165,10 +329,37 @@ serve_loop(Conn, Handler) ->
     receive
         {dbus, Conn, method_call, _Serial, Call} ->
             {ok, _ReplySerial} = dbus_connection:send(Conn, Handler(Call)),
-            serve_loop(Conn, Handler);
-        %% Signals reach every subscriber too: `NameAcquired', for one.
-        {dbus, Conn, _Type, _Serial, _Message} ->
             serve_loop(Conn, Handler)
+    end.
+
+%% A subscriber of the callee, which keeps what it is sent until asked.
+%% `subscribe/1' is a cast, and a call the same process makes after it is
+%% handled after it: when `get_guid/1' returns, the subscription is in place.
+listen(Config) ->
+    {Conn, _Bus} = ?config(callee, Config),
+    Case = self(),
+    Listener = spawn_link(fun() ->
+        ok = dbus_connection:subscribe(Conn),
+        {ok, _Guid} = dbus_connection:get_guid(Conn),
+        Case ! {listening, self()},
+        receive
+            {heard, Case} -> Case ! {heard, self(), heard(Conn)}
+        end
+    end),
+    receive
+        {listening, Listener} -> Listener
+    end.
+
+heard(Conn) ->
+    receive
+        {dbus, Conn, Type, _Serial, _Message} -> [Type | heard(Conn)]
+    after 0 -> []
+    end.
+
+method_calls_heard(Listener) ->
+    Listener ! {heard, self()},
+    receive
+        {heard, Listener, Types} -> [Type || Type <- Types, Type =:= method_call]
     end.
 
 member(Call) ->

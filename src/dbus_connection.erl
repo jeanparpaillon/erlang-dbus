@@ -2,6 +2,25 @@
 -moduledoc """
 Handles connection to a D-Bus peer.
 
+## Incoming messages
+
+What the peer sends reaches a process in one of three ways, by the type of the
+message, always as `{dbus, Conn, Type, Serial, Message}`:
+
+- a **reply**, `method_return` or `error`, goes to the process that sent the
+  call it answers, with `send/2`;
+- a **method call** goes to the process that exported its object path, with
+  `export/2`, and to no other;
+- **everything else** -- signals, and replies nobody is waiting for -- goes to
+  every process that called `subscribe/1`.
+
+A method call to a path nobody exported is answered here, with
+`org.freedesktop.DBus.Error.UnknownObject`. That is the only call the
+connection answers: on an exported path every call is delivered, whatever its
+interface and member, and the reply is the exporting process's to send --
+`dbus_method_return:build/3` for a result, `dbus_error:unknown_method/1` and
+its neighbours for a call it does not take.
+
 ## File descriptors
 
 A message received with `UNIX_FDS` descriptors carries them on
@@ -13,7 +32,8 @@ descriptor that has to outlive the message it arrived with.
 
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
-exchanged, and the queue left over when the connection dies. Those are closed
+exchanged, a method call to a path nobody exported, and the queue left over
+when the connection dies. Those are closed
 with `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody
 can see is indistinguishable from a leak.
 
@@ -36,6 +56,8 @@ to `send/2` are still open here when it returns.
     stop/1,
     get_guid/1,
     subscribe/1,
+    export/2,
+    unexport/2,
     send/2
 ]).
 -export([
@@ -57,8 +79,15 @@ to `send/2` are still open here when it returns.
     reader :: pid() | undefined,
     acc = <<>> :: binary(),
     fds = [] :: [dbus_fd:fd()],
-    pubsub :: pid()
+    pubsub :: pid(),
+    %% Who serves which object path. Only this process reads it: a call is
+    %% routed where it is framed.
+    exports = #{} :: exports(),
+    %% One monitor per exporting process, however many paths it holds.
+    monitors = #{} :: #{pid() => reference()}
 }).
+
+-type exports() :: #{Path :: binary() => pid()}.
 
 -type connection() :: gen_server:server_ref().
 -opaque option() ::
@@ -67,9 +96,14 @@ to `send/2` are still open here when it returns.
     %% Per-mechanism context, key is module name
     | {auth_ctx, map()}.
 
+-type export_error() ::
+    {invalid_path, term()}
+    | {already_exported, pid()}.
+
 -export_type([
     connection/0,
-    option/0
+    option/0,
+    export_error/0
 ]).
 
 -spec start_link(dbus_address() | [dbus_address()]) -> gen_server:start_ret().
@@ -109,10 +143,54 @@ Subscribe to connection messages
 
 Messages are sent to subscribers as:
 `{dbus, Conn, Type, Serial, Message}`
+
+A subscriber receives the signals, and the replies nobody is waiting for. It
+does not receive method calls: those go to the process that exported their
+object path, with `export/2`.
 """.
 -spec subscribe(connection()) -> ok.
 subscribe(Connection) ->
     gen_server:cast(Connection, {subscribe, self()}).
+
+-doc """
+Serve an object path: the calling process receives the method calls to it.
+
+Each call is delivered as `{dbus, Conn, method_call, Serial, Message}`, to
+this process and to no other, in the order the peer sent them. The process
+owns the reply, and the file descriptors the call carried. It answers every
+call it is given, unless the call says not to
+(`dbus_method_call:no_reply_expected/1`): the connection answers only for the
+paths nobody exported.
+
+The path is served when this returns. Export the objects of a service before
+requesting its name: in the other order, a peer that sees the name can call
+an object that is not there yet.
+
+A path has one process. Exporting one that another process holds is
+`{error, {already_exported, Pid}}`, and exporting one this process already
+holds is `ok`. `{error, {invalid_path, Path}}` is for what the specification
+does not accept as an object path ("Valid Object Paths"): it starts with `/`,
+its elements are made of `[A-Za-z0-9_]` and are not empty, and only the root
+ends with `/`.
+
+The export lasts until `unexport/2`, or until the process exits. It does not
+outlive the connection either: a process that serves an object over a
+connection that is restarted exports again on the new one.
+""".
+-spec export(connection(), Path :: binary()) -> ok | {error, export_error()}.
+export(Connection, Path) ->
+    gen_server:call(Connection, {export, Path, self()}).
+
+-doc """
+Stop serving an object path exported by the calling process.
+
+`{error, not_exported}` when this process does not hold the path, whether
+nobody does or another process does. Calls to the path are answered
+`org.freedesktop.DBus.Error.UnknownObject` from then on.
+""".
+-spec unexport(connection(), Path :: binary()) -> ok | {error, not_exported}.
+unexport(Connection, Path) ->
+    gen_server:call(Connection, {unexport, Path, self()}).
 
 -doc """
 Send given message to the D-Bus peer.
@@ -172,21 +250,24 @@ handle_call(
 %%
 %% The serial is spent only once the message has marshalled: one that does not
 %% was never written, so the next message takes the number it would have had.
-handle_call({send, Type, Message}, From, #state{transport = Conn} = State) ->
-    Message1 = dbus_message:set_serial(State#state.serial, Message),
-    case marshal(Message1) of
-        {ok, Data} ->
-            State1 = incr_serial(State),
-            case dbus_transport:send(Conn, Data, Message1#dbus_message.fds) of
-                ok ->
-                    {reply, {ok, dbus_message:get_serial(Message1)},
-                        expect_reply(Type, Message1, From, State1)};
-                {error, Reason} ->
-                    {reply, {error, Reason}, State1}
-            end;
-        {error, Reason} ->
-            {reply, {error, Reason}, State}
+handle_call({send, Type, Message}, From, State) ->
+    case send_message(Message, State) of
+        {ok, Sent, State1} ->
+            {reply, {ok, dbus_message:get_serial(Sent)}, expect_reply(Type, Sent, From, State1)};
+        {error, Reason, State1} ->
+            {reply, {error, Reason}, State1}
     end;
+handle_call({export, Path, Pid}, _From, State) ->
+    case valid_path(Path) of
+        true ->
+            {Reply, State1} = add_export(Path, Pid, State),
+            {reply, Reply, State1};
+        false ->
+            {reply, {error, {invalid_path, Path}}, State}
+    end;
+handle_call({unexport, Path, Pid}, _From, State) ->
+    {Reply, State1} = remove_export(Path, Pid, State),
+    {reply, Reply, State1};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
@@ -213,8 +294,8 @@ handle_info(
     Queue1 = Queue ++ Fds,
     case dbus_marshaller:unmarshal_data(Bin, Queue1) of
         {ok, Messages, Rest, Queue2} ->
-            dispatch_messages(Messages, State),
-            {noreply, State#state{acc = Rest, fds = Queue2}};
+            State1 = dispatch_messages(Messages, State),
+            {noreply, State1#state{acc = Rest, fds = Queue2}};
         %% Either the bytes are short or the descriptors are: both are in
         %% flight and the next `recv' completes the message.
         more ->
@@ -229,6 +310,13 @@ handle_info({'EXIT', Reader, Reason}, #state{reader = Reader} = State) ->
     {stop, {reader_exit, Reason}, State};
 handle_info({'EXIT', PubSub, Reason}, #state{pubsub = PubSub} = State) ->
     {stop, {pubsub_exit, Reason}, State};
+%% An exporting process is gone, and what it served with it: its paths answer
+%% `UnknownObject' again, rather than swallowing calls nobody will answer.
+handle_info({'DOWN', Ref, process, Pid, _Reason}, #state{monitors = Monitors} = State) ->
+    case Monitors of
+        #{Pid := Ref} -> {noreply, remove_exports_of(Pid, State)};
+        _ -> {noreply, State}
+    end;
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -261,6 +349,21 @@ marshal(Message) ->
     catch
         error:Reason ->
             {error, {marshal, Reason}}
+    end.
+
+%% One way out for every message, a caller's or the connection's own, because
+%% they share the sequence of serials.
+send_message(Message, #state{transport = Conn} = State) ->
+    Message1 = dbus_message:set_serial(State#state.serial, Message),
+    case marshal(Message1) of
+        {ok, Data} ->
+            State1 = incr_serial(State),
+            case dbus_transport:send(Conn, Data, Message1#dbus_message.fds) of
+                ok -> {ok, Message1, State1};
+                {error, Reason} -> {error, Reason, State1}
+            end;
+        {error, Reason} ->
+            {error, Reason, State}
     end.
 
 %% Only a method call is answered, and only one that asked to be: the entry is
@@ -315,20 +418,23 @@ handle_begin(
     },
     {ok, State1}.
 
+%% The state is threaded because dispatching may send: the reply to a call
+%% nobody serves takes a serial like any other message.
 dispatch_messages(Messages, State) ->
-    lists:foreach(
-        fun(Message) when is_record(Message, dbus_message) ->
-            case dbus_message:get_type(Message) of
-                method_return ->
-                    dispatch_return(method_return, Message, State);
-                error ->
-                    dispatch_return(error, Message, State);
-                _ ->
-                    publish_message(Message)
-            end
-        end,
-        Messages
-    ).
+    lists:foldl(fun dispatch_message/2, State, Messages).
+
+dispatch_message(#dbus_message{} = Message, State) ->
+    case dbus_message:get_type(Message) of
+        method_return ->
+            dispatch_return(method_return, Message, State);
+        error ->
+            dispatch_return(error, Message, State);
+        method_call ->
+            dispatch_call(Message, State);
+        _ ->
+            publish_message(Message),
+            State
+    end.
 
 dispatch_return(Type, Message, State) ->
     case dbus_message:find_field(?FIELD_REPLY_SERIAL, Message) of
@@ -346,7 +452,59 @@ dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
             ets:delete(Callers, Serial),
             State;
         [] ->
-            publish_message(Message)
+            publish_message(Message),
+            State
+    end.
+
+%% A call is never published: a subscriber that answered one would answer
+%% beside the process that serves the path, or instead of nobody.
+dispatch_call(Call, #state{exports = Exports} = State) ->
+    case route(Call, Exports) of
+        {deliver, Pid} ->
+            Pid ! {dbus, self(), method_call, dbus_message:get_serial(Call), Call},
+            State;
+        {reply, Error} ->
+            discard_fds(Call#dbus_message.fds, unknown_object),
+            send_own_reply(Error, State);
+        drop ->
+            discard_fds(Call#dbus_message.fds, unknown_object),
+            State
+    end.
+
+%% Where a method call goes, from its `PATH' and the exports alone. `INTERFACE'
+%% is optional in a call and `MEMBER' means nothing without the object, so
+%% neither is read: what an object does with a call is the object's business.
+%%
+%% Pure, so that it is tested without a transport.
+%%
+%% A call to `org.freedesktop.DBus.Peer' is to be answered here, before the
+%% exports are read: the specification has it answered on any path.
+-spec route(dbus_message(), exports()) ->
+    {deliver, pid()} | {reply, dbus_message()} | drop.
+route(Call, Exports) ->
+    case maps:find(dbus_message:find_field(?FIELD_PATH, Call), Exports) of
+        {ok, Pid} ->
+            {deliver, Pid};
+        error ->
+            %% "The application receiving the method should not send the reply
+            %% message (regardless of whether the reply would have been
+            %% METHOD_RETURN or ERROR)" -- Method Calls.
+            case dbus_method_call:no_reply_expected(Call) of
+                true -> drop;
+                false -> {reply, dbus_error:unknown_object(Call)}
+            end
+    end.
+
+%% A reply the connection sends for itself. Nobody is waiting for the outcome,
+%% and a transport that fails here fails for the reader too, which is what
+%% stops the connection.
+send_own_reply(Reply, State) ->
+    case send_message(Reply, State) of
+        {ok, _Sent, State1} ->
+            State1;
+        {error, Reason, State1} ->
+            ?LOG_WARNING("Failed to send ~p: ~p", [Reply, Reason]),
+            State1
     end.
 
 publish_message(Message) ->
@@ -354,6 +512,74 @@ publish_message(Message) ->
         self(),
         {dbus, self(), dbus_message:get_type(Message), dbus_message:get_serial(Message), Message}
     ).
+
+%%%
+%%% Exports
+%%%
+
+add_export(Path, Pid, #state{exports = Exports} = State) ->
+    case Exports of
+        #{Path := Pid} ->
+            {ok, State};
+        #{Path := Other} ->
+            {{error, {already_exported, Other}}, State};
+        _ ->
+            State1 = monitor_exporter(Pid, State),
+            {ok, State1#state{exports = Exports#{Path => Pid}}}
+    end.
+
+remove_export(Path, Pid, #state{exports = Exports} = State) ->
+    case Exports of
+        #{Path := Pid} ->
+            State1 = State#state{exports = maps:remove(Path, Exports)},
+            {ok, demonitor_idle_exporter(Pid, State1)};
+        _ ->
+            {{error, not_exported}, State}
+    end.
+
+remove_exports_of(Pid, #state{exports = Exports, monitors = Monitors} = State) ->
+    State#state{
+        exports = maps:filter(fun(_Path, Owner) -> Owner =/= Pid end, Exports),
+        monitors = maps:remove(Pid, Monitors)
+    }.
+
+monitor_exporter(Pid, #state{monitors = Monitors} = State) when is_map_key(Pid, Monitors) ->
+    State;
+monitor_exporter(Pid, #state{monitors = Monitors} = State) ->
+    State#state{monitors = Monitors#{Pid => erlang:monitor(process, Pid)}}.
+
+%% The monitor goes with the last path of a process, so that a process that
+%% stopped serving is not answered for when it exits much later.
+demonitor_idle_exporter(Pid, #state{exports = Exports, monitors = Monitors} = State) ->
+    case lists:member(Pid, maps:values(Exports)) of
+        true ->
+            State;
+        false ->
+            {Ref, Monitors1} = maps:take(Pid, Monitors),
+            true = erlang:demonitor(Ref, [flush]),
+            State#state{monitors = Monitors1}
+    end.
+
+%% "Valid Object Paths": the path begins with `/' and is made of elements
+%% separated by `/'; an element is one or more of `[A-Z][a-z][0-9]_'; no
+%% element is empty, so no `//' and no trailing `/', the root excepted.
+valid_path(<<"/">>) ->
+    true;
+valid_path(<<"/", Elements/binary>>) ->
+    lists:all(fun valid_path_element/1, binary:split(Elements, <<"/">>, [global]));
+valid_path(_) ->
+    false.
+
+valid_path_element(<<>>) ->
+    false;
+valid_path_element(Element) ->
+    lists:all(fun valid_path_char/1, binary_to_list(Element)).
+
+valid_path_char(C) when C >= $A, C =< $Z -> true;
+valid_path_char(C) when C >= $a, C =< $z -> true;
+valid_path_char(C) when C >= $0, C =< $9 -> true;
+valid_path_char($_) -> true;
+valid_path_char(_) -> false.
 
 %% What the owner never received, closed here. `m:dbus_fd' is a NIF because
 %% OTP has no `close(2)': `socket:close/1' closes a socket, and what D-Bus
@@ -439,9 +665,13 @@ stop_pubsub(Pid) ->
 
 %% A message whose body is a single `h' pointing at the first descriptor. Its
 %% `UNIX_FDS' field is synthesised from `fds' while marshalling.
+%%
+%% A signal, because framing is what these tests are about and a signal is
+%% what reaches a subscriber whatever it says. A method call is routed by its
+%% path, and has tests of its own further down.
 fd_message(Fds) ->
     #dbus_message{
-        header = #dbus_header{type = ?TYPE_METHOD_CALL, serial = 1},
+        header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1},
         body_sig = [unix_fd],
         body = [0],
         fds = Fds
@@ -554,7 +784,7 @@ sending_descriptors_unnegotiated_test() ->
     State = #state{agree_unix_fd = false, serial = 1},
     ?assertEqual(
         {reply, {error, unix_fd_not_negotiated}, State},
-        handle_call({send, method_call, fd_message([3])}, {self(), tag}, State)
+        handle_call({send, signal, fd_message([3])}, {self(), tag}, State)
     ).
 
 %% The two ways a message fails to marshal, each refused as above: before the
@@ -589,9 +819,216 @@ sending_a_header_field_of_the_wrong_type_test() ->
         handle_call({send, method_return, Message}, {self(), tag}, State)
     ).
 
+%%% What the tests below pin, which is who a method call belongs to:
+%%%
+%%%   * `route/2' reads the path and the exports, and nothing else of the
+%%%     call;
+%%%   * a path has one process, and loses it when the process says so or
+%%%     exits;
+%%%   * a call goes to that process and is not published; one nobody serves
+%%%     is not delivered to anybody, and its descriptors are closed.
+%%%
+%%% The reply to a call nobody serves needs a transport to be seen, and is in
+%%% `dbus_export_SUITE'.
+
+-define(OBJECT, <<"/org/example/Object">>).
+
+route_test_() ->
+    Call = received(call(?OBJECT, [{interface, <<"org.example.Iface">>}])),
+    [
+        ?_assertEqual({deliver, self()}, route(Call, #{?OBJECT => self()})),
+        %% `INTERFACE' is optional in a method call, and no business of the
+        %% connection's when it is there.
+        ?_assertEqual({deliver, self()}, route(received(call(?OBJECT, [])), #{?OBJECT => self()})),
+        %% A path is a name, not a prefix: this is not a subtree.
+        ?_assertMatch({reply, _}, route(Call, #{<<"/org/example">> => self()})),
+        ?_assertMatch({reply, _}, route(Call, #{<<?OBJECT/binary, "/Child">> => self()})),
+        ?_assertEqual(drop, route(received(call(?OBJECT, [no_reply_expected])), #{}))
+    ].
+
+route_answers_unknown_object_test() ->
+    Call = received(call(?OBJECT, [])),
+    {reply, Error} = route(Call, #{}),
+    ?assertEqual(error, dbus_message:get_type(Error)),
+    ?assertEqual(
+        {?DBUS_ERROR_UNKNOWN_OBJECT, <<"Unknown object '/org/example/Object'.">>},
+        dbus_error:cast(received(Error))
+    ),
+    ?assertEqual(
+        dbus_message:get_serial(Call),
+        dbus_message:find_field(?FIELD_REPLY_SERIAL, received(Error))
+    ).
+
+%% Nothing checks that a call has the fields the specification requires of
+%% it, and one without a path is still a call: it is answered, not crashed on.
+route_call_without_path_test() ->
+    Call = received(#dbus_message{
+        header = #dbus_header{
+            type = ?TYPE_METHOD_CALL,
+            fields = [{?FIELD_MEMBER, #dbus_variant{type = string, value = <<"Frob">>}}]
+        }
+    }),
+    ?assertMatch({reply, _}, route(Call, #{?OBJECT => self()})).
+
+export_test() ->
+    Other = spawn_idle(),
+    {reply, ok, State1} = handle_call({export, ?OBJECT, self()}, from, #state{}),
+    %% Asking twice is not a conflict, and not a second monitor.
+    ?assertEqual({reply, ok, State1}, handle_call({export, ?OBJECT, self()}, from, State1)),
+    ?assertEqual(
+        {reply, {error, {already_exported, self()}}, State1},
+        handle_call({export, ?OBJECT, Other}, from, State1)
+    ),
+    %% Only its holder gives a path up.
+    ?assertEqual(
+        {reply, {error, not_exported}, State1},
+        handle_call({unexport, ?OBJECT, Other}, from, State1)
+    ),
+    {reply, ok, State2} = handle_call({unexport, ?OBJECT, self()}, from, State1),
+    ?assertEqual({#{}, #{}}, {State2#state.exports, State2#state.monitors}),
+    ?assertEqual(
+        {reply, {error, not_exported}, State2},
+        handle_call({unexport, ?OBJECT, self()}, from, State2)
+    ),
+    {reply, ok, _} = handle_call({export, ?OBJECT, Other}, from, State2),
+    exit(Other, kill).
+
+export_validates_the_path_test_() ->
+    Valid = [<<"/">>, <<"/a">>, <<"/org/example/Object_1">>, <<"/_/0">>],
+    Invalid = [
+        <<>>,
+        <<"a">>,
+        <<"a/b">>,
+        <<"/a/">>,
+        <<"//">>,
+        <<"/a//b">>,
+        <<"/a.b">>,
+        <<"/a-b">>,
+        <<"/a b">>,
+        <<"/é"/utf8>>,
+        "/a",
+        '/a'
+    ],
+    [
+        ?_assertMatch({reply, ok, _}, handle_call({export, Path, self()}, from, #state{}))
+     || Path <- Valid
+    ] ++
+        [
+            ?_assertEqual(
+                {reply, {error, {invalid_path, Path}}, #state{}},
+                handle_call({export, Path, self()}, from, #state{})
+            )
+         || Path <- Invalid
+        ].
+
+%% The monitor is this process's, `handle_call/3' being called straight from
+%% the test, so the `DOWN' lands here and is handed on as the connection
+%% would receive it.
+exporter_exit_removes_its_exports_test() ->
+    Exporter = spawn_idle(),
+    {reply, ok, State1} = handle_call({export, <<"/a">>, Exporter}, from, #state{}),
+    {reply, ok, State2} = handle_call({export, <<"/b">>, Exporter}, from, State1),
+    {reply, ok, State3} = handle_call({export, <<"/c">>, self()}, from, State2),
+    exit(Exporter, kill),
+    Down =
+        receive
+            {'DOWN', _Ref, process, Exporter, killed} = Msg -> Msg
+        after 1000 -> error(no_down)
+        end,
+    {noreply, State4} = handle_info(Down, State3),
+    ?assertEqual(#{<<"/c">> => self()}, State4#state.exports),
+    ?assertEqual([self()], maps:keys(State4#state.monitors)),
+    %% The path is free again.
+    ?assertMatch({reply, ok, _}, handle_call({export, <<"/a">>, self()}, from, State4)).
+
+%% One monitor per process, kept for as long as it holds a path.
+monitor_lasts_as_long_as_the_exports_test() ->
+    {reply, ok, State1} = handle_call({export, <<"/a">>, self()}, from, #state{}),
+    {reply, ok, State2} = handle_call({export, <<"/b">>, self()}, from, State1),
+    ?assertEqual(State1#state.monitors, State2#state.monitors),
+    {reply, ok, State3} = handle_call({unexport, <<"/a">>, self()}, from, State2),
+    ?assertEqual(State1#state.monitors, State3#state.monitors),
+    {reply, ok, State4} = handle_call({unexport, <<"/b">>, self()}, from, State3),
+    ?assertEqual(#{}, State4#state.monitors).
+
+%% These two go through `handle_info/2', and so through `dbus_pubsub' for
+%% whatever would be published: same fixture as the framing tests.
+calls_test_() ->
+    {setup, fun start_pubsub/0, fun stop_pubsub/1, [
+        fun call_reaches_its_exporter_alone/0,
+        fun unserved_call_closes_its_descriptors/0
+    ]}.
+
+%% The exporter is another process than the test, which is the subscriber:
+%% the call arriving there and nothing arriving here is the whole claim.
+call_reaches_its_exporter_alone() ->
+    Test = self(),
+    Exporter = spawn_link(fun() ->
+        receive
+            {dbus, _Conn, method_call, _Serial, _Call} = Delivery -> Test ! {exporter_got, Delivery}
+        after 1000 -> ok
+        end
+    end),
+    {reply, ok, State} = handle_call({export, ?OBJECT, Exporter}, from, negotiated_state()),
+    Call = dbus_message:set_serial(5, call(?OBJECT, [])),
+    {noreply, State1} = handle_info(data(dbus_marshaller:marshal_message(Call), []), State),
+    receive
+        {exporter_got, {dbus, Conn, method_call, Serial, Delivered}} ->
+            ?assertEqual({self(), 5}, {Conn, Serial}),
+            ?assertEqual(?OBJECT, dbus_message:find_field(?FIELD_PATH, Delivered))
+    after 1000 -> error(not_delivered)
+    end,
+    ?assertEqual([], delivered()),
+    %% Nothing was sent for it: the reply is the exporter's.
+    ?assertEqual(State#state.serial, State1#state.serial).
+
+unserved_call_closes_its_descriptors() ->
+    with_fds(2, fun unserved_call_closes_its_descriptors/1).
+
+%% Flagged `NO_REPLY_EXPECTED', so that nothing is sent and no transport is
+%% needed: the descriptors are closed before the reply on the other branch too.
+unserved_call_closes_its_descriptors(Fds) ->
+    Call = (call(?OBJECT, [no_reply_expected]))#dbus_message{
+        body_sig = [unix_fd],
+        body = [0],
+        fds = [3, 4]
+    },
+    Bin = dbus_marshaller:marshal_message(dbus_message:set_serial(5, Call)),
+    State = negotiated_state(),
+    {noreply, State1} = handle_info(data(Bin, Fds), State),
+    ?assertEqual([], delivered()),
+    ?assertEqual({<<>>, [], State#state.serial}, {
+        State1#state.acc, State1#state.fds, State1#state.serial
+    }),
+    assert_closed(Fds).
+
 %%%
 %%% Helpers
 %%%
+call(Path, Options) ->
+    dbus_method_call:build(<<"Frob">>, Path, [], Options).
+
+%% A message as the connection frames it. The header fields of a decoded
+%% message are bare values, where those of a built one are variants, and
+%% `route/2' is given the first kind.
+received(#dbus_message{header = #dbus_header{serial = 0}} = Message) ->
+    received(dbus_message:set_serial(5, Message));
+received(Message) ->
+    {ok, [Decoded], <<>>} = dbus_marshaller:unmarshal_data(
+        dbus_marshaller:marshal_message(Message)
+    ),
+    Decoded.
+
+%% A process to export for, which does nothing with what it is sent, and
+%% does not outlive the run if a test forgets it.
+spawn_idle() ->
+    spawn(fun() ->
+        receive
+            stop -> ok
+        after 60000 -> ok
+        end
+    end).
+
 delivered() ->
     receive
         {dbus, _Conn, _Type, _Serial, Msg} -> [Msg | delivered()]

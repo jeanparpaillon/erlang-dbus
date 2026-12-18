@@ -202,10 +202,9 @@ echo_through_bus(Address, Fd) ->
         AName = hello(A),
         {ok, B} = dbus_connection:start_link([Address]),
         try
-            %% Subscribed before the `Hello', so the reply to that call is
-            %% proof the cast has been handled: what `B' is waited on for is
-            %% an incoming *call*, which reaches a subscriber and nobody else.
-            ok = dbus_connection:subscribe(B),
+            %% What `B' is waited on for is an incoming *call*, which reaches
+            %% the process that exported its path and nobody else.
+            ok = dbus_connection:export(B, ?ECHO_PATH),
             BName = hello(B),
             echo_through_bus(A, AName, B, BName, Fd)
         after
