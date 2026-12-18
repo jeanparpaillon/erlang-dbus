@@ -28,6 +28,7 @@ Helpers for accessing low-level message structures.
     get_body/1,
     find_field/2,
     find_field/3,
+    reply_fields/1,
     fd/2
 ]).
 
@@ -70,6 +71,27 @@ find_field(Code, #dbus_header{fields = Fields}, Default) ->
 
 find_field(Code, MessageOrHeader) ->
     find_field(Code, MessageOrHeader, undefined).
+
+-doc """
+The header fields every reply to `Call` carries, whatever its type.
+
+`REPLY_SERIAL` is what makes the message a reply to this call and to no other.
+`DESTINATION` is the `SENDER` of the call: on a bus it is what routes the reply
+back, and the bus sets `SENDER` on everything it delivers. A call with no
+`SENDER` came over a connection with no bus, and its reply is not addressed.
+
+`Call` is the message as delivered. `m:dbus_method_return` and `m:dbus_error`
+add what is their own.
+""".
+-spec reply_fields(Call :: dbus_message()) -> [dbus_header_field()].
+reply_fields(#dbus_message{} = Call) ->
+    ReplySerial = {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = get_serial(Call)}},
+    case find_field(?FIELD_SENDER, Call) of
+        undefined ->
+            [ReplySerial];
+        Sender ->
+            [ReplySerial, {?FIELD_DESTINATION, #dbus_variant{type = string, value = Sender}}]
+    end.
 
 -doc """
 Resolve a `unix_fd` value against the descriptors a message carries.

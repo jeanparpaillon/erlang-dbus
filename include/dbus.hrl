@@ -36,6 +36,13 @@
 -define(NO_AUTO_START, 2).
 -define(ALLOW_INTERACTIVE_AUTHORIZATION, 4).
 
+%% The errors a peer gets for a call nothing can take. The specification
+%% defines none of these names: they are the reference implementation's
+%% (`dbus-protocol.h'), and what the other bindings send.
+-define(DBUS_ERROR_UNKNOWN_OBJECT, <<"org.freedesktop.DBus.Error.UnknownObject">>).
+-define(DBUS_ERROR_UNKNOWN_INTERFACE, <<"org.freedesktop.DBus.Error.UnknownInterface">>).
+-define(DBUS_ERROR_UNKNOWN_METHOD, <<"org.freedesktop.DBus.Error.UnknownMethod">>).
+
 %% The number of file descriptors one message may carry. `libdbus' allows 16,
 %% and `dbus-daemon' publishes the number as `max_message_unix_fds' --
 %% `/usr/share/dbus-1/system.conf' carries the stock value, commented out, at
