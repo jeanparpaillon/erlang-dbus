@@ -1,0 +1,287 @@
+# Serving objects: one method call, one process, one reply
+
+**Feature:** [#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50),
+part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
+**Repository:** erlang-dbus only
+**State:** agreed on 2026-12-18, not implemented
+**Baseline:** `next` at `89a1f70`
+
+This is the design of how an incoming `METHOD_CALL` reaches the process that
+serves its object path, and of who answers when nobody does. It ends with the
+task list.
+
+## 1. Goal
+
+A process tells the connection which object path it serves. From then on:
+
+- a method call to that path is delivered to that process and to no other;
+- a method call to a path nobody serves is answered by the connection with
+  `org.freedesktop.DBus.Error.UnknownObject`;
+- a call flagged `NO_REPLY_EXPECTED` gets no reply, of either kind.
+
+Out of scope, each with its owner:
+
+| What | Where |
+|---|---|
+| `org.freedesktop.DBus.Peer` | [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51), answered by the connection before the routing described here |
+| Building and emitting signals | [#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
+| Interfaces, members, signatures of an object; `Introspectable`, `Properties`, `ObjectManager` | ex_dbus, from its interface contracts ([scope of the two repositories](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)) |
+| Requesting a name again after a connection restart | [#57](https://github.com/jeanparpaillon/erlang-dbus/issues/57) |
+
+## 2. Today
+
+[`dbus_connection`](../src/dbus_connection.erl) sends a reply to the process
+that made the call, and publishes everything else, method calls included, to
+every subscriber. Every [`dbus_proxy`](../src/dbus_proxy.erl) subscribes, so
+each one sees each call, and one that does not serve it returns
+`{noreply, State}`. A call nobody answers is never answered, and a call two
+proxies answer is answered twice.
+
+Three more defects were found while preparing this plan, with two connections
+on a private `dbus-daemon`. They sit under the feature, so they are tasks of
+it.
+
+- **`dbus_error:build/3` builds a message that does not marshal.** It sets
+  the body to the bare text where the marshaller takes a list of arguments,
+  and marshalling fails with `{invalid_parameters, [string]}`.
+- **`dbus_method_return:build/3` does not marshal either.** It sets the
+  `SIGNATURE` header field by hand, to the list of types. The marshaller
+  writes that field itself, and its documentation says a caller never sets
+  it. The hand-set one fails in `marshal_string/3`. `dbus_error:build/3` has
+  the same field.
+- **A message that does not marshal stops the connection.** The failure is
+  raised inside `handle_call({send, …})`, so the `gen_server` exits. Under
+  `dbus:start_link/1,2` the bus proxy goes with it, and every name the
+  connection owned is lost.
+
+With the `SIGNATURE` field removed and the body as a list, the same replies
+reach the caller: a `METHOD_RETURN`, then an `UnknownObject` error, then
+further calls on the same connection.
+
+Neither builder has a test, or a caller in `src/` or `test/`.
+
+## 3. Design
+
+### 3.1 Exporting a path
+
+New functions of `dbus_connection`:
+
+```erlang
+-type export_opt() :: subtree.
+
+-spec export(connection(), Path :: binary()) -> ok | {error, export_error()}.
+-spec export(connection(), Path :: binary(), [export_opt()]) ->
+    ok | {error, export_error()}.
+-spec unexport(connection(), Path :: binary()) -> ok | {error, not_exported}.
+
+-type export_error() ::
+    {invalid_path, binary()}
+    | {already_exported, pid()}.
+```
+
+- **It exports the calling process**, as `subscribe/1` subscribes it. The
+  process that receives a call is the one that owns its file descriptors and
+  sends its reply, so there is no pid argument.
+- **It is a call, not a cast.** When `export/2` returns, the path is served.
+  An application exports its objects, then requests its well-known name:
+  the other order leaves a window where the name answers `UnknownObject`.
+- **One process per path.** A second process gets
+  `{error, {already_exported, Pid}}`. The same process exporting twice gets
+  `ok`.
+- **The path is validated** against "Valid Object Paths" of the
+  specification: it starts with `/`, its elements are `[A-Za-z0-9_]+`, and
+  only the root ends with `/`. I found no validator for this in
+  `dbus_marshaller`, so the check is written here.
+- **The connection monitors the process.** When it exits, its exports are
+  removed, and its paths answer `UnknownObject` again.
+- **`subtree`** exports the path and every path below it. An exact export
+  and a subtree export of the same path are two entries, and may belong to
+  two processes.
+
+The table is a map in the connection's state. Only the connection reads it.
+
+### 3.2 Routing a call
+
+For each incoming `METHOD_CALL`, in this order:
+
+| # | Case | What happens |
+|---|---|---|
+| 1 | *(reserved for #51: a `Peer` call, on any path)* | answered by the connection |
+| 2 | a process exported exactly this path | delivered to it |
+| 3 | a process exported a subtree containing it | delivered to the owner of the longest such subtree |
+| 4 | nobody | the connection replies `UnknownObject`, and closes the descriptors the call carried |
+
+- **Routing reads `PATH` and nothing else.** `INTERFACE` is optional in a
+  method call ("Method Calls" in the specification), and what an object does
+  with a call that has none is the object's decision. The connection knows
+  nothing of interfaces.
+- **A subtree matches on whole elements**: a subtree at `/a/b` contains
+  `/a/b` and `/a/b/c`, not `/a/bc`. A subtree at `/` contains everything.
+- **The delivery is unchanged**: `{dbus, Conn, method_call, Serial, Message}`.
+- **A method call is no longer published to subscribers.** This is the
+  breaking change of the feature. Signals and unmatched replies are
+  published as before.
+- **Calls to one path arrive in order**, since one process sends them to one
+  process. The connection does not wait for a handler: a slow one delays
+  only its own calls.
+
+The routing decision is a pure function of the message and the table, kept
+apart from sending, so that EUnit covers it without a transport.
+
+### 3.3 The reply belongs to the process that got the call
+
+The connection answers only case 4. A process that receives a call answers
+it, whatever the call is: the result, `UnknownInterface`, `UnknownMethod`,
+`InvalidArgs` or its own error.
+
+```erlang
+-spec reply(connection(), Call :: dbus_message(), Reply :: dbus_message()) ->
+    ok | {error, term()}.
+```
+
+`dbus_connection:reply/3` is `send/2` for a reply. It sends nothing and
+returns `ok` when `Call` carries `NO_REPLY_EXPECTED`, so that rule is written
+once, for `dbus_proxy` and for any other serving process.
+
+`dbus_error` gains the three standard errors, each built from the call:
+`unknown_object/1`, `unknown_interface/1` and `unknown_method/1`. Their names
+are defined once, in `include/dbus.hrl`.
+
+### 3.4 `dbus_proxy`
+
+- A callback module that serves an object calls `dbus_connection:export/2`
+  in its `init/2`. There is no new start option.
+- `handle_dbus_method_call/2` is now called only for calls to a path the
+  proxy exported.
+- `{reply, Message, State}` goes through `reply/3`. A message that is
+  neither a `METHOD_RETURN` nor an `ERROR` is logged and replaced by
+  `org.freedesktop.DBus.Error.Failed`, where today it is logged and the
+  caller left waiting.
+- `{noreply, State}` means the callback answers later, with `reply/3` and
+  the call it kept.
+- **The undeclared `{error, Reason}` return is removed.** "Not handled" is
+  `{reply, dbus_error:unknown_method(Call), State}`: one way to answer, and
+  the error is a message like any other.
+
+A serving process does not have to be a `dbus_proxy`. Any process may export
+a path and handle the delivery itself.
+
+### 3.5 Lifetimes
+
+- **The process exits**: its exports go. Calls it had received and not
+  answered are not answered, and the caller waits for its own timeout (§7).
+- **The connection exits**: the exports go with it. A process that serves an
+  object monitors the connection, or is supervised after it, and exports
+  again on the new one.
+- **A descriptor in a call nobody serves** is closed by the connection, as
+  for every message nobody takes delivery of.
+
+## 4. Checked against the model
+
+| # | Check | Answer |
+|---|---|---|
+| 1 | Repository and layer | **Decided:** erlang-dbus, connection layer. It routes on `PATH` and never reads `INTERFACE` or `MEMBER`. |
+| 2 | Specification | **Decided:** one reply per call, none under `NO_REPLY_EXPECTED` ("Method Calls"). The error names are not in the specification: they come from the reference implementation's `dbus-protocol.h` (§5). |
+| 3 | Public API | **Decided:** new `export/2,3`, `unexport/2`, `reply/3`, three `dbus_error` functions. Breaking, before 1.0.0: method calls leave the subscribers' feed, the `{error, Reason}` return goes, and the body argument of the two reply builders becomes a list. |
+| 4 | Processes and delivery | **Decided:** §3.2 and §3.5. A call in flight when its process exits is not answered for it (§7). |
+| 5 | Wire | **Decided:** the builders stop setting `SIGNATURE`, and set no `DESTINATION` for a call that has no `SENDER` (a connection with no bus). Descriptors: §3.5. |
+| 6 | The chain | **Decided:** ex_dbus needs this for [#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53). Its `next` pins `98370cc` and dispatches the calls it receives as a subscriber, so it keeps that pin until #53 replaces the dispatcher. |
+| 7 | Failure | **Decided:** `send/2` returns `{error, {marshal, Reason}}` for a message that does not marshal, and the connection lives. A connection that eavesdrops is not handled (§7). |
+| 8 | Tests and docs | **Decided:** §6. |
+
+One consequence for #53, which asked whether each exported object is its own
+`dbus_proxy`: with exports held per process, each ex_dbus server exports its
+own path and the connection is the dispatcher. No service process stands
+between the bus and a server.
+
+## 5. Prior art
+
+Read on 2026-12-18 in the current sources of libdbus, sd-bus, GDBus, zbus 6.7
+and godbus 5.2, and in the specification 0.43.
+
+| | Registered by | Unknown path | Known path, unknown member | `NO_REPLY_EXPECTED` and library errors |
+|---|---|---|---|---|
+| libdbus | path, with fallback | `UnknownMethod` | `UnknownMethod` | not checked |
+| sd-bus | path, and (path, interface), with fallback | `UnknownObject` | `UnknownMethod` | suppressed |
+| GDBus | (path, interface), subtree of one level | `UnknownMethod` | `UnknownMethod` | checked for the handler's reply |
+| zbus | (path, interface), with fallback | `UnknownObject` | `UnknownMethod` | checked for the handler's reply |
+| godbus | (path, interface), with subtree | `UnknownInterface` | `UnknownMethod` | checked for a successful reply only |
+
+What they share, and what this design takes from them:
+
+- An exact registration is tried before any fallback. **Taken** (§3.2).
+- A call that reaches the dispatcher is answered. **Taken.**
+- A duplicate registration is refused by libdbus and GDBus, and silently
+  replaced by godbus. **Refused here.**
+- `UnknownObject` for an unknown path is sd-bus's and zbus's choice. **Taken**:
+  it is the name that says what happened.
+- Only sd-bus holds back its own errors under `NO_REPLY_EXPECTED`. **Taken**:
+  it is what the specification asks for.
+- All five answer `Peer` on any path. **That is #51.**
+- All five answer `Introspect` on an unexported parent of an exported path,
+  listing its children. **Not taken here**: ex_dbus does it, through a
+  subtree export (§7).
+
+## 6. Tests and checks
+
+- **EUnit**, inline: the routing function and the export table in
+  `dbus_connection` (exact, subtree, nobody, a process that exits, a
+  duplicate, an invalid path, descriptors closed); the builders in
+  `dbus_error` and `dbus_method_return`, each marshalled and unmarshalled.
+- **PropEr**, `test/prop_dbus_export.erl`: for any set of exports and any
+  path, the process chosen is the exact one, else the owner of the longest
+  subtree on whole elements, else none. The oracle is written from §3.2, not
+  from the code.
+- **Common Test**, `test/dbus_export_SUITE.erl`, two connections on the
+  session bus as in `dbus_bus_SUITE`: the three cases of #50's *Done when*;
+  two exported processes, each receiving only its own calls; a subtree; a
+  process that exits; a `NO_REPLY_EXPECTED` call to an unknown path, proved
+  by the order of what arrives, not by waiting; and one case where the
+  caller is `dbus-send`, because the library's own unmarshaller would accept
+  the library's own mistake. That case skips when `dbus-send` is missing.
+- Each task passes `make checks` and `make tests`, and
+  `dbus-run-session -- rebar3 ct`: the suite skips without a session bus, so
+  a green `make tests` alone does not show it ran.
+
+## 7. Decided on review
+
+The questions this plan left open, as answered on 2026-12-18.
+
+1. **Calls in flight when a serving process exits** are not answered for it:
+   the caller waits for its own timeout. The connection does not record the
+   calls it delivers. To look at again with what #53 shows.
+2. **A connection that eavesdrops** is not handled. The specification asks a
+   tool that receives calls addressed to others not to answer them
+   ("Eavesdropping"), and the connection cannot tell, since it does not know
+   its own names. An option to turn the automatic reply off can be added if
+   a monitoring tool is ever built on this library.
+3. **`Introspect` on an intermediate path is ex_dbus's.** `busctl tree`
+   walks down from `/`, and `Introspectable` is ex_dbus's: its service
+   answers for the paths above its objects through a subtree export.
+   erlang-dbus answers none of these nodes and exposes nothing more than
+   `subtree`. ex_dbus has a `subtree` option of its own, on top of this one
+   ([F3.6](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)).
+   Left to the plan of
+   [#54](https://github.com/jeanparpaillon/erlang-dbus/issues/54): two
+   services on one connection cannot both export the subtree at `/`.
+4. **The name is `export`**, the word of godbus, dbus-python and the ex_dbus
+   design.
+5. **Workstream 7 is "Serving objects".** #49 and #51 take their task
+   numbers in it too.
+
+## 8. Tasks
+
+Workstream **7 — Serving objects**. Each task is a sub-issue of
+#50.
+
+| # | Outcome | Requires |
+|---|---|---|
+| 7.1 | A reply built by `dbus_error` or `dbus_method_return` marshals and reaches its caller; the three standard errors exist | — |
+| 7.2 | `send/2` refuses a message that does not marshal, and the connection survives | — |
+| 7.3 | A method call reaches the process that exported its path and no other, or is answered `UnknownObject`; `dbus_export_SUITE` holds the cases of #50 | 7.1 |
+| 7.4 | One process serves a whole subtree | 7.3 |
+| 7.5 | A serving process answers with `reply/3`, and `dbus_proxy` uses it; the `{error, Reason}` return is gone | 7.1, 7.3 |
+| 7.6 | The README has "Serving an object"; `CLAUDE.md` and the `ChangeLog` describe the new delivery; #50 closes | 7.3, 7.4, 7.5 |
+
+7.1 and 7.2 can start now, in parallel. 7.4 and 7.5 are independent of each
+other.
