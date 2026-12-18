@@ -16,8 +16,11 @@ The erlang platform needs an erlang native implementation.
 Bus = system,  % or `session`, or an address as a binary: <<"unix:path=/run/user/1000/bus">>
 dbus:start_link(Bus),
 BusProxy = dbus:get_proxy(Bus),
-dbus_bus:request_name(BusProxy, <<"com.example">>).
+{ok, primary_owner} = dbus_bus:request_name(BusProxy, <<"com.example">>).
 ```
+
+`{ok, _}` is not ownership: `request_name/2,3` answers `{ok, in_queue}` or
+`{ok, exists}` for a name another connection holds.
 
 # Receiving signals
 
@@ -63,7 +66,8 @@ the bus started as in the example above:
 start(Bus) ->
     Conn = dbus:get_conn(Bus),
     ok = dbus_connection:export(Conn, <<"/com/example/Greeter">>),
-    {ok, _} = dbus_bus:request_name(dbus:get_proxy(Bus), <<"com.example.Greeter">>),
+    Proxy = dbus:get_proxy(Bus),
+    {ok, primary_owner} = dbus_bus:request_name(Proxy, <<"com.example.Greeter">>),
     loop(Conn).
 
 loop(Conn) ->

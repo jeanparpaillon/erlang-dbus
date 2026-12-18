@@ -18,6 +18,11 @@
 	  that did not marshal
 	- dbus_connection:send/2 returns {error, {marshal, Reason}} for a
 	  message that does not marshal, where the connection stopped
+	- dbus:start_link/1,2 did not connect to a bus whose address is in
+	  DBUS_SESSION_BUS_ADDRESS or DBUS_SYSTEM_BUS_ADDRESS (#67)
+	- dbus_bus:request_name/2,3 returns the reply its type declares,
+	  primary_owner, in_queue, exists or already_owner, where it
+	  returned the number the bus sent (#68)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path
@@ -25,6 +30,8 @@
 	  dbus_method_return:build/3 is the list of arguments
 	- handle_dbus_method_call/2 no longer accepts {error, Reason}:
 	  answer {reply, dbus_error:unknown_method(Call), State}
+	- dbus_bus:request_name/2,3 returns {ok, primary_owner} and not
+	  {ok, 1}: match the atom
 
 	Quality:
 	- Migrate to modern edoc

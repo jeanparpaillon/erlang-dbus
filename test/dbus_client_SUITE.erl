@@ -88,9 +88,7 @@ through(Bus) ->
         ?assert(is_pid(Proxy)),
         ?assert(is_pid(Conn)),
         Name = bus_name(Bus),
-        %% What the bus answered is not read here: the name is the case's own,
-        %% so the bus saying it has an owner is the bus saying who.
-        ?assertMatch({ok, _}, dbus_bus:request_name(Proxy, Name)),
+        ?assertEqual({ok, primary_owner}, dbus_bus:request_name(Proxy, Name)),
         ?assertEqual({ok, true}, dbus_rpc:call(Conn, name_has_owner(Name), ?CALL_TIMEOUT))
     after
         ok = dbus:stop(Bus)

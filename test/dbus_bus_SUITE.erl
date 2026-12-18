@@ -1,6 +1,6 @@
 -module(dbus_bus_SUITE).
 -moduledoc """
-Match rules, against a real `dbus-daemon`.
+`dbus_bus`, against a real `dbus-daemon`: match rules, and names.
 
 `dbus_match` has unit tests for the string it writes, and they prove only that
 the string is the one this side meant. Whether it *means* that is the bus's to
@@ -18,6 +18,10 @@ Non-delivery is never asserted by waiting. A signal that must not match is
 sent *before* one that must, on the same connection, and the bus keeps the
 order of one sender's messages: the first thing to arrive being the second one
 sent is the proof.
+
+The same two connections serve for `RequestName`, whose four replies take two
+of them to provoke: a name is owned, already owned, refused or queued for
+according to who asks, and after whom.
 
 The suite skips rather than fails without a `unix:` session bus.
 """.
@@ -44,7 +48,9 @@ The suite skips rather than fails without a `unix:` session bus.
     name_owner_changes_in_a_namespace/1,
     bus_refuses_an_invalid_rule/1,
     removing_an_unknown_rule_is_an_error/1,
-    unwritable_rule_is_not_sent/1
+    unwritable_rule_is_not_sent/1,
+    request_name_tells_the_replies_apart/1,
+    bus_refuses_an_invalid_name/1
 ]).
 
 -define(RECV_TIMEOUT, 5000).
@@ -69,7 +75,9 @@ all() ->
         name_owner_changes_in_a_namespace,
         bus_refuses_an_invalid_rule,
         removing_an_unknown_rule_is_an_error,
-        unwritable_rule_is_not_sent
+        unwritable_rule_is_not_sent,
+        request_name_tells_the_replies_apart,
+        bus_refuses_an_invalid_name
     ].
 
 init_per_suite(Config) ->
@@ -206,8 +214,8 @@ name_owner_changes_in_a_namespace(Config) ->
         {member, <<"NameOwnerChanged">>},
         {arg0_namespace, Namespace}
     ]),
-    {ok, _} = dbus_bus:request_name(EBus, Outside),
-    {ok, _} = dbus_bus:request_name(EBus, Inside),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Outside),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Inside),
     Msg = recv_signal(RConn, <<"NameOwnerChanged">>),
     ?assertMatch({Inside, <<>>, <<":", _/binary>>}, dbus_message:get_body(Msg)).
 
@@ -242,6 +250,27 @@ unwritable_rule_is_not_sent(Config) ->
     ?assertEqual(
         {error, path_and_path_namespace},
         dbus_bus:remove_match(RBus, [{path, <<"/a">>}, {path_namespace, <<"/a">>}])
+    ).
+
+%% The four replies of `RequestName', each provoked by what the specification
+%% says provokes it, in the one order that needs no release in between. Two of
+%% them are not ownership, and a caller that cannot tell which reply it got
+%% cannot tell whether it has the name.
+request_name_tells_the_replies_apart(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    {_EConn, EBus} = ?config(emitter, Config),
+    Name = <<"org.erlang.dbus.test.p", (list_to_binary(os:getpid()))/binary, ".request_name">>,
+    ?assertEqual({ok, primary_owner}, dbus_bus:request_name(EBus, Name)),
+    ?assertEqual({ok, already_owner}, dbus_bus:request_name(EBus, Name)),
+    ?assertEqual({ok, exists}, dbus_bus:request_name(RBus, Name, [do_not_queue])),
+    ?assertEqual({ok, in_queue}, dbus_bus:request_name(RBus, Name)).
+
+%% An error is the bus's, name and text, and not a fifth reply.
+bus_refuses_an_invalid_name(Config) ->
+    {_EConn, EBus} = ?config(emitter, Config),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.InvalidArgs">>, _}},
+        dbus_bus:request_name(EBus, <<"not a name">>)
     ).
 
 %%%

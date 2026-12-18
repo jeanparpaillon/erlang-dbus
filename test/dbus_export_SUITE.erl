@@ -105,7 +105,7 @@ init_per_testcase(Case, Config) ->
     Caller = connect(Address),
     {_Conn, Bus} = Callee = connect(Address),
     Name = bus_name(Case),
-    {ok, _} = dbus_bus:request_name(Bus, Name),
+    {ok, primary_owner} = dbus_bus:request_name(Bus, Name),
     [{caller, Caller}, {callee, Callee}, {name, Name} | Config].
 
 end_per_testcase(_Case, Config) ->
