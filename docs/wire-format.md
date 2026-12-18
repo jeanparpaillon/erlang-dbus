@@ -3,7 +3,8 @@
 **Feature:** [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** proposed
+**State:** agreed; tasks 6.13 to 6.18 are
+[#87](https://github.com/jeanparpaillon/erlang-dbus/issues/87) to [#92](https://github.com/jeanparpaillon/erlang-dbus/issues/92)
 
 This is the design of how `dbus_marshaller` decides that a message is
 complete, of which values it takes, and of what the connection does with a
