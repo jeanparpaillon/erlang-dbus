@@ -22,7 +22,8 @@ The laws, in the order they are stated below:
    canonical input they accept in place of;
 9. a value marshalled as a bare variant survives the round trip even though its
    type does not;
-10. the big-endian decode path agrees with the little-endian one.
+10. the big-endian decode path agrees with the little-endian one;
+11. an integer type accepts exactly the range the specification gives it.
 
 3 to 6 are the reason this is not just a round-trip suite: a padding rule that
 is wrong symmetrically on both sides satisfies law 2 and fails them. Laws 4 and
@@ -58,7 +59,8 @@ and every 8 lowered, is caught.
     prop_atom_string_input/0,
     prop_legacy_dict_input/0,
     prop_bare_variant_value_roundtrip/0,
-    prop_endian_agreement/0
+    prop_endian_agreement/0,
+    prop_integer_range/0
 ]).
 
 %% The ten types the specification gives a fixed width, in the order of its
@@ -458,5 +460,28 @@ prop_endian_agreement() ->
             Big = list_to_binary(lists:reverse(binary_to_list(Little))),
             dbus_marshaller:unmarshal(Type, Big, 0, $B) =:=
                 dbus_marshaller:unmarshal(Type, Little, 0, $l)
+        end
+    ).
+
+%%%
+%%% 11. Integer ranges
+%%%
+
+%% Stated both ways, so that a bound is caught whichever side it is moved to: a
+%% value in range that is refused, and one out of range that is sent as the
+%% number its low bits make.
+prop_integer_range() ->
+    ?FORALL(
+        {Type, Value},
+        dbus_marshaller_gen:integer_around_range(),
+        begin
+            {Min, Max} = dbus_marshaller_gen:integer_range(Type),
+            Accepted =
+                try dbus_marshaller:marshal(Type, Value, 0) of
+                    {_Io, _Pos} -> true
+                catch
+                    error:{marshaling, Type, Value} -> false
+                end,
+            Accepted =:= (Value >= Min andalso Value =< Max)
         end
     ).

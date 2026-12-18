@@ -982,6 +982,20 @@ sending_a_body_off_its_signature_test() ->
         handle_call({send, method_call, Message}, {self(), tag}, State)
     ).
 
+%% An integer out of the range of its type is refused, and not sent as the number
+%% its low bits make.
+sending_an_integer_out_of_range_test() ->
+    State = #state{serial = 1},
+    Message = #dbus_message{
+        header = #dbus_header{type = ?TYPE_METHOD_CALL},
+        body_sig = [byte],
+        body = [-1]
+    },
+    ?assertEqual(
+        {reply, {error, {marshal, {invalid_parameters, [byte]}}}, State},
+        handle_call({send, method_call, Message}, {self(), tag}, State)
+    ).
+
 %% A header field is marshalled outside that `try', so its error comes back
 %% as the marshaller raised it. No body, so that the field is the only thing
 %% that can fail.

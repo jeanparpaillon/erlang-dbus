@@ -267,7 +267,10 @@ marshal_list([Type | T], [Value | V], Pos, Res) ->
     {Res1, Pos1} = marshal(Type, Value, Pos),
     marshal_list(T, V, Pos1, [Res, Res1]).
 
-marshal(byte, Value, Pos) when is_integer(Value) andalso 255 >= Value ->
+%% Each integer type takes the range "Summary of types" gives it, and nothing
+%% else: the bit syntax that writes a value keeps its low bits without a word, so
+%% one out of range would be sent as another number.
+marshal(byte, Value, Pos) when is_integer(Value) andalso Value >= 0 andalso Value =< 255 ->
     marshal_uint(1, Value, Pos);
 marshal(boolean, Value, Pos) when is_boolean(Value) ->
     Int =
@@ -276,17 +279,19 @@ marshal(boolean, Value, Pos) when is_boolean(Value) ->
             false -> 0
         end,
     marshal(uint32, Int, Pos);
-marshal(int16, Value, Pos) when Value > -32767 andalso Value =< 32767 ->
+marshal(int16, Value, Pos) when Value >= -32768 andalso Value =< 32767 ->
     marshal_int(2, Value, Pos);
 marshal(uint16, Value, Pos) when Value >= 0 andalso Value =< 65535 ->
     marshal_uint(2, Value, Pos);
-marshal(int32, Value, Pos) when Value >= -2147483647 andalso Value =< 2147483647 ->
+marshal(int32, Value, Pos) when Value >= -2147483648 andalso Value =< 2147483647 ->
     marshal_int(4, Value, Pos);
 marshal(uint32, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
     marshal_uint(4, Value, Pos);
-marshal(int64, Value, Pos) ->
+marshal(int64, Value, Pos) when
+    Value >= -9223372036854775808 andalso Value =< 9223372036854775807
+->
     marshal_int(8, Value, Pos);
-marshal(uint64, Value, Pos) when Value >= 0 ->
+marshal(uint64, Value, Pos) when Value >= 0 andalso Value =< 18446744073709551615 ->
     marshal_uint(8, Value, Pos);
 marshal(double, Value, Pos) when is_integer(Value) ->
     Pad = pad(8, Pos),
@@ -332,10 +337,6 @@ marshal(variant, false = Value, Pos) ->
     marshal_variant(boolean, Value, Pos);
 marshal(variant, Value, Pos) when is_float(Value) ->
     marshal_variant(double, Value, Pos);
-marshal(variant, Value, Pos) when is_integer(Value) andalso Value < 0 ->
-    marshal_int_variant(Value, Pos);
-marshal(variant, Value, Pos) when is_integer(Value) andalso Value >= 0 ->
-    marshal_uint_variant(Value, Pos);
 marshal(variant, Value, Pos) when is_list(Value) ->
     marshal(variant, list_to_binary(Value), Pos);
 marshal(variant, Value, Pos) when is_atom(Value) ->
@@ -375,13 +376,17 @@ infer_struct([], Res) ->
 infer_struct([Value | R], Res) ->
     infer_struct(R, [infer_type(Value) | Res]).
 
-infer_int(Value) when Value >= -32767 ->
+%% The first signed type that holds the value. The last clause of each function
+%% has no bound: what no type holds is refused by `marshal/3'.
+infer_int(Value) when Value >= -32768 ->
     int16;
-infer_int(Value) when Value >= -2147483647 ->
+infer_int(Value) when Value >= -2147483648 ->
     int32;
 infer_int(_Value) ->
     int64.
 
+%% `uint16' could hold twice as much. The type is what a peer sees of a bare
+%% integer, so the choice is kept.
 infer_uint(Value) when Value < 32768 ->
     uint16;
 infer_uint(Value) when Value < 4294967296 ->
@@ -392,20 +397,6 @@ infer_uint(_Value) ->
 infer_dict(_Value) ->
     %% Can do better without going through all keys ?...
     {dict, variant, variant}.
-
-marshal_int_variant(Value, Pos) when Value >= -32768 ->
-    marshal_variant(int16, Value, Pos);
-marshal_int_variant(Value, Pos) when Value >= -4294967296 ->
-    marshal_variant(int32, Value, Pos);
-marshal_int_variant(Value, Pos) ->
-    marshal_variant(int64, Value, Pos).
-
-marshal_uint_variant(Value, Pos) when Value < 32768 ->
-    marshal_variant(uint16, Value, Pos);
-marshal_uint_variant(Value, Pos) when Value < 4294967296 ->
-    marshal_variant(uint32, Value, Pos);
-marshal_uint_variant(Value, Pos) ->
-    marshal_variant(uint64, Value, Pos).
 
 marshal_variant(Type, Value, Pos) ->
     {Value1, Pos1} = marshal(signature, marshal_signature(Type), Pos),
@@ -1394,5 +1385,75 @@ array_of_dicts_test_() ->
             >>}
         ]
     ].
+
+%% The ranges of "Summary of types".
+integer_range_test_() ->
+    [
+        {atom_to_list(Type), [
+            [
+                ?_assertEqual({ok, {V}, <<>>, Size}, through([Type], [V]))
+             || V <- [Min, Max]
+            ],
+            [
+                [
+                    ?_assertError({marshaling, Type, V}, marshal(Type, V, 0)),
+                    ?_assertError(
+                        {marshaling, Type, V},
+                        marshal(variant, #dbus_variant{type = Type, value = V}, 0)
+                    )
+                ]
+             || V <- [Min - 1, Max + 1]
+            ]
+        ]}
+     || {Type, Size, Min, Max} <- [
+            {byte, 1, 0, 255},
+            {int16, 2, -32768, 32767},
+            {uint16, 2, 0, 65535},
+            {int32, 4, -2147483648, 2147483647},
+            {uint32, 4, 0, 4294967295},
+            {int64, 8, -9223372036854775808, 9223372036854775807},
+            {uint64, 8, 0, 18446744073709551615},
+            {unix_fd, 4, 0, 4294967295}
+        ]
+    ].
+
+%% A bare integer in a variant, on both sides of each change of type.
+inferred_integer_test_() ->
+    [
+        {integer_to_list(V), [
+            ?_assertMatch(
+                <<1, Code, 0, _/binary>>, iolist_to_binary(element(1, marshal(variant, V, 0)))
+            ),
+            ?_assertMatch({ok, {V}, <<>>, _}, through([variant], [V])),
+            %% A struct infers the type of its fields on its own path.
+            ?_assertEqual({struct, [infer_type(V)]}, infer_type({V})),
+            ?_assertMatch({ok, {{V}}, <<>>, _}, through([variant], [{V}]))
+        ]}
+     || {V, Code} <- [
+            {-9223372036854775808, $x},
+            {-2147483649, $x},
+            {-2147483648, $i},
+            {-32769, $i},
+            {-32768, $n},
+            {-1, $n},
+            {0, $q},
+            {32767, $q},
+            {32768, $u},
+            {4294967295, $u},
+            {4294967296, $t},
+            {18446744073709551615, $t}
+        ]
+    ].
+
+%% No type of the specification holds these.
+integer_beyond_every_type_test_() ->
+    [
+        ?_assertError({marshaling, int64, _}, marshal(variant, -9223372036854775809, 0)),
+        ?_assertError({marshaling, uint64, _}, marshal(variant, 18446744073709551616, 0))
+    ].
+
+through(Types, Values) ->
+    {Io, _Pos} = marshal_list(Types, Values),
+    unmarshal_tuple(Types, iolist_to_binary(Io), $l).
 
 -endif.

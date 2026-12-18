@@ -51,6 +51,8 @@ existing defects that this suite is not chartered to fix.
     messages/0,
     body_size/2,
     fixed_width/1,
+    integer_range/1,
+    integer_around_range/0,
     alignment/1,
     align/2,
     spec_figure/0,
@@ -161,31 +163,27 @@ Canonical means: the shape `unmarshal/4' produces, modulo the shape changes
 tuples for structs, maps for dicts, `#dbus_variant{}' for variants.
 """.
 value(byte) ->
-    integer(0, 255);
+    in_range(byte);
 value(boolean) ->
     boolean();
 value(int16) ->
-    %% BUG-1: the guard is `Value > -32767', so the two smallest int16 values the
-    %% specification allows are rejected. Spec range is -32768..32767.
-    integer(-32766, 32767);
+    in_range(int16);
 value(uint16) ->
-    integer(0, 65535);
+    in_range(uint16);
 value(int32) ->
-    %% BUG-2: the guard is `Value >= -2147483647'; the spec minimum is
-    %% -2147483648.
-    integer(-2147483647, 2147483647);
+    in_range(int32);
 value(uint32) ->
-    integer(0, 4294967295);
+    in_range(uint32);
 value(int64) ->
-    integer(-9223372036854775808, 9223372036854775807);
+    in_range(int64);
 value(uint64) ->
-    integer(0, 18446744073709551615);
+    in_range(uint64);
 value(double) ->
     float();
 value(unix_fd) ->
     %% An index into the message's descriptor array, encoded as a `uint32'. No
     %% descriptor is involved, so the whole range is generated.
-    integer(0, 4294967295);
+    in_range(unix_fd);
 value(string) ->
     text();
 value(object_path) ->
@@ -208,6 +206,53 @@ value({dict, KeyType, ValueType}) ->
     );
 value(variant) ->
     ?LET(T, type(), ?LET(V, value(T), #dbus_variant{type = T, value = V})).
+
+%% The ends are drawn on their own: one value in four billion is never drawn by
+%% chance, and the ends are where a bound is wrong.
+in_range(Type) ->
+    {Min, Max} = integer_range(Type),
+    weighted_union([{8, integer(Min, Max)}, {1, Min}, {1, Max}]).
+
+-doc """
+The least and the greatest value of an integer type.
+
+Transcribed from the specification's "Summary of types", and not read from the
+guards of `dbus_marshaller:marshal/3', which are under test.
+""".
+integer_range(byte) -> {0, 255};
+integer_range(int16) -> {-32768, 32767};
+integer_range(uint16) -> {0, 65535};
+integer_range(int32) -> {-2147483648, 2147483647};
+integer_range(uint32) -> {0, 4294967295};
+integer_range(int64) -> {-9223372036854775808, 9223372036854775807};
+integer_range(uint64) -> {0, 18446744073709551615};
+integer_range(unix_fd) -> {0, 4294967295}.
+
+-doc """
+An integer type, and an integer that may be out of its range.
+
+Drawn around both ends, where a bound off by one shows, and as far beyond them
+as a value twice as wide as the widest type.
+""".
+integer_around_range() ->
+    ?LET(
+        Type,
+        union([byte, int16, uint16, int32, uint32, int64, uint64, unix_fd]),
+        begin
+            {Min, Max} = integer_range(Type),
+            Far = integer(1, 1 bsl 128),
+            {Type,
+                union([
+                    Min - 1,
+                    Min,
+                    Max,
+                    Max + 1,
+                    integer(Min, Max),
+                    ?LET(N, Far, Min - N),
+                    ?LET(N, Far, Max + N)
+                ])}
+        end
+    ).
 
 %% Collections are kept short deliberately. `list/1' at PropEr's default size
 %% draws around forty elements, and a value of a three-deep nested type is then
@@ -425,12 +470,13 @@ bare_variant_value() ->
         boolean(),
         float(),
         text(),
-        %% BUG-3: `marshal_int_variant/2' sends -32768 and -32767 to `int16' and
-        %% everything down to -4294967296 to `int32', both of which `marshal/3'
-        %% then rejects. Only the values outside those two windows encode.
-        integer(-32766, 4294967295),
-        integer(-9223372036854775808, -4294967297),
-        integer(4294967296, 18446744073709551615)
+        %% Every integer some type holds, and the first one past each change of
+        %% the type inferred.
+        in_range(int16),
+        in_range(int32),
+        in_range(int64),
+        in_range(uint64),
+        union([-32769, -2147483649, 32768, 4294967296])
     ]).
 
 text() ->
