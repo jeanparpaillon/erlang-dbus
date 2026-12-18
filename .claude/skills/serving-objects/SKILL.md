@@ -1,6 +1,6 @@
 ---
 name: serving-objects
-description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
+description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, the arguments of a call with dbus_message:get_args/1, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
 ---
 
 # Workstream 7: Serving objects
@@ -18,7 +18,7 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50 |
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for #53 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -80,14 +80,14 @@ From `docs/serving-objects.md`, §2 and §6.
 - **The error names are not in the specification.** They come from the
   reference implementation's `dbus-protocol.h`; do not cite a section for
   them.
-- **ex_dbus is not touched by this workstream.** It keeps its pin on
-  erlang-dbus until #53.
+- **ex_dbus is not touched by this workstream.** Its own is workstream 8
+  (`server-api` skill), which moves its pin on erlang-dbus.
 
 ## Order and checks
 
-The tasks of #50 are 7.1 to 7.6, and those of #49 and #51 take the numbers
-after them: the next one is asked of the tracker (`draft-issue`, "Workstreams
-and numbers").
+The tasks of #50 are 7.1 to 7.6, 7.7 is what #53 needs here, and those of #49
+and #51 take the numbers after them: the next one is asked of the tracker
+(`draft-issue`, "Workstreams and numbers").
 
 Before a task is done:
 
@@ -106,5 +106,5 @@ proves they ran: read its output for skipped cases.
   does, and is corrected with the code.
 - The row of workstream 7 stays in the `draft-issue` skill: its numbers are
   used.
-- This skill is removed once #49, #50 and #51 are closed. Until then, the
+- This skill is removed once #49, #50, #51 and 7.7 are closed. Until then, the
   rules above serve the tasks of #49 and #51.

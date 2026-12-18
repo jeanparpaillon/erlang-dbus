@@ -5,7 +5,9 @@ part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
 **Repository:** erlang-dbus only
 **State:** implemented on `next`, by the tasks
 [#61](https://github.com/jeanparpaillon/erlang-dbus/issues/61) to
-[#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66)
+[#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66). §2.6 is
+agreed and not yet implemented: task 7.7 (§7), for
+[#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
 serves its object path, and of who answers when nobody does. The README
@@ -152,6 +154,41 @@ a path and handle the delivery itself.
 - **A descriptor in a call nobody serves** is closed by the connection, as
   for every message nobody takes delivery of.
 
+### 2.6 The arguments of a call (task 7.7)
+
+A process that serves an object reads the arguments of the calls it gets.
+`dbus_message:get_body/1` does not give them: a body with no argument decodes
+to `undefined`, one argument to the bare value, several to a tuple. So
+`{<<"a">>, <<"b">>}` is two strings (`ss`) or one structure (`(ss)`), and
+only the `SIGNATURE` header field says which. Every serving process would
+have to read that field and count its complete types.
+
+```erlang
+-spec get_args(dbus_message()) -> [term()].
+```
+
+`dbus_message:get_args/1` returns the arguments as a list, one element per
+complete type of the signature, for any message type:
+
+| Message | Body | `get_args/1` |
+|---|---|---|
+| decoded, no `SIGNATURE` field | `undefined` | `[]` |
+| decoded, signature `s` | `<<"a">>` | `[<<"a">>]` |
+| decoded, signature `(ss)` | `{<<"a">>, <<"b">>}` | `[{<<"a">>, <<"b">>}]` |
+| decoded, signature `ss` | `{<<"a">>, <<"b">>}` | `[<<"a">>, <<"b">>]` |
+| built, `body_sig` set | the list given to the builder | that list |
+
+- A decoded message has no `body_sig` (`undefined`): that is how the two
+  cases are told apart. A built message with no body gives `[]`.
+- `get_body/1` and the result of `dbus_rpc:call/2,3` do not change.
+- It is the reading side of the convention the builders already have: a body
+  given to a builder is the list of its arguments.
+
+ex_dbus hands this list to a method handler
+([method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md)).
+Nothing else of #53 is erlang-dbus's: the plan is
+[docs/plans/server-methods.md](plans/server-methods.md).
+
 ## 3. Checked against the model
 
 | # | Check | Answer |
@@ -247,3 +284,12 @@ The questions this plan left open, as answered on 2026-12-18.
    design.
 5. **Workstream 7 is "Serving objects".** #49 and #51 take their task
    numbers in it too.
+
+## 7. Open task
+
+| Task | Outcome | Requires |
+|---|---|---|
+| 7.7 | `dbus_message:get_args/1` returns the arguments of a message as a list, built or decoded (§2.6). EUnit on the five rows of the table, and a case of `dbus_export_SUITE` where a serving process reads a call sent with `ss` and one sent with `(ss)` | none |
+
+It passes `make checks` and `dbus-run-session -- make tests`. The README
+section "Serving an object" shows it in its example.
