@@ -124,6 +124,13 @@ delivered to the process that sent it, as `{dbus, Conn, Type, Serial, Message}`.
 `#dbus_message.fds` travel with it. On a connection that did not negotiate
 `AGREE_UNIX_FD` a message carrying descriptors is `{error, unix_fd_not_negotiated}`
 and nothing is written; the descriptors stay open and stay the caller's.
+
+A message that does not marshal is `{error, {marshal, Reason}}`, `Reason` being
+what `dbus_marshaller:marshal_message/1` raised: `{invalid_parameters, Types}`
+for a body that does not fit its signature, `{marshaling, Type, Value}` for a
+header field whose value is not of its type, `{too_many_fds, N}` for more
+descriptors than a message may carry. Nothing is written for it either, no
+serial is spent, and the connection goes on serving its other users.
 """.
 -spec send(connection(), dbus_message()) ->
     {ok, dbus_serial()} | {error, term()}.
@@ -162,16 +169,23 @@ handle_call(
 %% serial counts *our* messages and a zero one does not marshal, so it is not
 %% the caller's to set. What a reply answers is `REPLY_SERIAL', a field the
 %% caller does fill in, and this leaves it alone.
+%%
+%% The serial is spent only once the message has marshalled: one that does not
+%% was never written, so the next message takes the number it would have had.
 handle_call({send, Type, Message}, From, #state{transport = Conn} = State) ->
     Message1 = dbus_message:set_serial(State#state.serial, Message),
-    State1 = incr_serial(State),
-    Data = dbus_marshaller:marshal_message(Message1),
-    case dbus_transport:send(Conn, Data, Message1#dbus_message.fds) of
-        ok ->
-            {reply, {ok, dbus_message:get_serial(Message1)},
-                expect_reply(Type, Message1, From, State1)};
+    case marshal(Message1) of
+        {ok, Data} ->
+            State1 = incr_serial(State),
+            case dbus_transport:send(Conn, Data, Message1#dbus_message.fds) of
+                ok ->
+                    {reply, {ok, dbus_message:get_serial(Message1)},
+                        expect_reply(Type, Message1, From, State1)};
+                {error, Reason} ->
+                    {reply, {error, Reason}, State1}
+            end;
         {error, Reason} ->
-            {reply, {error, Reason}, State1}
+            {reply, {error, Reason}, State}
     end;
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
@@ -228,6 +242,26 @@ code_change(_OldVsn, State, _Extra) ->
 %%%
 %%% Private
 %%%
+
+%% `marshal_message/1' raises for a message it cannot encode, and this runs in
+%% the connection: uncaught, one caller's malformed message would stop the
+%% `gen_server', and with it, under `dbus:start_link/1,2', the bus proxy and
+%% every name the connection owns. So the mistake goes back to the caller that
+%% made it.
+%%
+%% The whole `error' class, not a list of reasons: the marshaller's own `try'
+%% covers the body alone and turns what it raises into
+%% `{invalid_parameters, Types}'. The header fields and the signature are
+%% marshalled outside it, and raise as they are -- `{marshaling, Type, Value}',
+%% `{bad_signature, _}', or a `function_clause' for a field list that is not
+%% one.
+marshal(Message) ->
+    try
+        {ok, dbus_marshaller:marshal_message(Message)}
+    catch
+        error:Reason ->
+            {error, {marshal, Reason}}
+    end.
 
 %% Only a method call is answered, and only one that asked to be: the entry is
 %% what routes the reply back to this caller, and an entry nothing will ever
@@ -521,6 +555,38 @@ sending_descriptors_unnegotiated_test() ->
     ?assertEqual(
         {reply, {error, unix_fd_not_negotiated}, State},
         handle_call({send, method_call, fd_message([3])}, {self(), tag}, State)
+    ).
+
+%% The two ways a message fails to marshal, each refused as above: before the
+%% transport, which `transport = undefined' asserts, and with the state as it
+%% was, serial included, which the equality on `State' asserts.
+%%
+%% A body that does not fit its signature is raised by the marshaller's own
+%% `try', which names the signature.
+sending_a_body_off_its_signature_test() ->
+    State = #state{serial = 1},
+    Message = #dbus_message{
+        header = #dbus_header{type = ?TYPE_METHOD_CALL},
+        body_sig = [uint32],
+        body = [<<"not a number">>]
+    },
+    ?assertEqual(
+        {reply, {error, {marshal, {invalid_parameters, [uint32]}}}, State},
+        handle_call({send, method_call, Message}, {self(), tag}, State)
+    ).
+
+%% A header field is marshalled outside that `try', so its error comes back
+%% as the marshaller raised it. No body, so that the field is the only thing
+%% that can fail.
+sending_a_header_field_of_the_wrong_type_test() ->
+    State = #state{serial = 1},
+    Field = {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = <<"not a serial">>}},
+    Message = #dbus_message{
+        header = #dbus_header{type = ?TYPE_METHOD_RETURN, fields = [Field]}
+    },
+    ?assertEqual(
+        {reply, {error, {marshal, {marshaling, uint32, <<"not a serial">>}}}, State},
+        handle_call({send, method_return, Message}, {self(), tag}, State)
     ).
 
 %%%
