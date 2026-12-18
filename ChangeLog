@@ -30,6 +30,8 @@
 	- dbus_bus:request_name/2,3 returns the reply its type declares,
 	  primary_owner, in_queue, exists or already_owner, where it
 	  returned the number the bus sent (#68)
+	- dbus:get_conn/1, get_proxy/1 and stop/1 called functions that OTP 27
+	  does not have, and for stop/1 OTP 28 neither (#78)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path

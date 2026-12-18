@@ -42,8 +42,9 @@ jobs:
       - name: Lint code
         run: rebar3 lint
 
+      # On every release: a call to an OTP function that one of them does not
+      # have compiles there, and fails when it runs.
       - name: Run EUnit
-        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
         run: rebar3 eunit --cover
 
       - name: Run PropEr
@@ -54,7 +55,6 @@ jobs:
       # needs; without one the group skips and the flip of
       # `dbus_transport_unix:support_unix_fd/0' goes unguarded.
       - name: Run Common Test
-        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
         run: dbus-run-session -- rebar3 ct
 
       - name: Creates Cobertura coverage report

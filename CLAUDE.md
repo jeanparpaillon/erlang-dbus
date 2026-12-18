@@ -30,8 +30,8 @@ specification; the code comments cite its section names.
 ## Commands
 
 Requires OTP 27+ (the code uses `-moduledoc`/`-doc`), `rebar3`, and a C compiler
-for the `dbus_fd` NIF. CI runs OTP 27, 28 and 29; tests, coverage and Dialyzer
-run on 29 only.
+for the `dbus_fd` NIF. CI runs OTP 27, 28 and 29, EUnit and Common Test
+included; PropEr, coverage and Dialyzer run on 29 only.
 
 ```sh
 make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc plugin)

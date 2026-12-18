@@ -60,7 +60,8 @@ get_proxy(Address) ->
 
 -spec stop(address()) -> ok.
 stop(Address) ->
-    supervisor:stop(sup_ref(Address)).
+    %% A supervisor is a `gen_server', and `supervisor:stop/1' came with OTP 29.
+    gen_server:stop(sup_ref(Address)).
 
 %%%
 %%% gen_server callbacks
@@ -152,13 +153,12 @@ env_address(Name) ->
     | pid().
 get_children(Address, Id) ->
     SupRef = sup_ref(Address),
-    try
-        case supervisor:which_child(SupRef, Id) of
-            {error, not_found} ->
-                undefined;
-            {ok, {_Id, Child, _Type, _Module}} ->
-                Child
-        end
+    %% Not `supervisor:which_child/2', which came with OTP 28.
+    try lists:keyfind(Id, 1, supervisor:which_children(SupRef)) of
+        {Id, Child, _Type, _Modules} ->
+            Child;
+        false ->
+            undefined
     catch
         exit:_Reason ->
             undefined
