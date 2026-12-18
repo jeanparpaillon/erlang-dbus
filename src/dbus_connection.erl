@@ -89,7 +89,10 @@ to `send/2` are still open here when it returns.
     reader :: pid() | undefined,
     acc = <<>> :: binary(),
     fds = [] :: [dbus_fd:fd()],
-    pubsub :: pid(),
+    %% Who called `subscribe/1', each with its monitor. They are this
+    %% connection's own, as its exports are: nothing is shared with the other
+    %% connections of the VM, so that one can end without the others.
+    subscribers = #{} :: #{pid() => reference()},
     %% Who serves which object path. Only this process reads it: a call is
     %% routed where it is framed.
     exports = #{} :: exports(),
@@ -303,8 +306,7 @@ init(
 ) ->
     process_flag(trap_exit, true),
     Callers = ets:new(?MODULE, [set, private]),
-    {ok, PubSub} = dbus_pubsub:start_link(),
-    State = #state{auth_ctx = AuthCtx, callers = Callers, pubsub = PubSub},
+    State = #state{auth_ctx = AuthCtx, callers = Callers},
     try_connect(Addresses, State).
 
 handle_call(get_guid, _From, #state{guid = Guid} = State) ->
@@ -348,8 +350,7 @@ handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
 handle_cast({subscribe, Subscriber}, State) ->
-    dbus_pubsub:subscribe(self(), Subscriber),
-    {noreply, State};
+    {noreply, add_subscriber(Subscriber, State)};
 handle_cast(_Request, State) ->
     {noreply, State}.
 
@@ -384,13 +385,16 @@ handle_info(
     end;
 handle_info({'EXIT', Reader, Reason}, #state{reader = Reader} = State) ->
     {stop, {reader_exit, Reason}, State};
-handle_info({'EXIT', PubSub, Reason}, #state{pubsub = PubSub} = State) ->
-    {stop, {pubsub_exit, Reason}, State};
 %% An exporting process is gone, and what it served with it: its paths answer
-%% `UnknownObject' again, rather than swallowing calls nobody will answer.
-handle_info({'DOWN', Ref, process, Pid, _Reason}, #state{monitors = Monitors} = State) ->
-    case Monitors of
-        #{Pid := Ref} -> {noreply, remove_exports_of(Pid, State)};
+%% `UnknownObject' again, rather than swallowing calls nobody will answer. Or
+%% it is a subscriber. A process that is both has a monitor for each.
+handle_info(
+    {'DOWN', Ref, process, Pid, _Reason},
+    #state{monitors = Monitors, subscribers = Subscribers} = State
+) ->
+    case {Monitors, Subscribers} of
+        {#{Pid := Ref}, _} -> {noreply, remove_exports_of(Pid, State)};
+        {_, #{Pid := Ref}} -> {noreply, State#state{subscribers = maps:remove(Pid, Subscribers)}};
         _ -> {noreply, State}
     end;
 handle_info(_Info, State) ->
@@ -508,7 +512,7 @@ dispatch_message(#dbus_message{} = Message, State) ->
         method_call ->
             dispatch_call(Message, State);
         _ ->
-            publish_message(Message),
+            publish_message(Message, State),
             State
     end.
 
@@ -528,7 +532,7 @@ dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
             ets:delete(Callers, Serial),
             State;
         [] ->
-            publish_message(Message),
+            publish_message(Message, State),
             State
     end.
 
@@ -590,11 +594,16 @@ send_own_reply(Reply, State) ->
             State1
     end.
 
-publish_message(Message) ->
-    dbus_pubsub:publish(
-        self(),
-        {dbus, self(), dbus_message:get_type(Message), dbus_message:get_serial(Message), Message}
-    ).
+publish_message(Message, #state{subscribers = Subscribers}) ->
+    Delivery =
+        {dbus, self(), dbus_message:get_type(Message), dbus_message:get_serial(Message), Message},
+    lists:foreach(fun(Pid) -> Pid ! Delivery end, maps:keys(Subscribers)).
+
+%% Subscribing twice is subscribing once: one delivery, and one monitor.
+add_subscriber(Pid, #state{subscribers = Subscribers} = State) when is_map_key(Pid, Subscribers) ->
+    State;
+add_subscriber(Pid, #state{subscribers = Subscribers} = State) ->
+    State#state{subscribers = Subscribers#{Pid => erlang:monitor(process, Pid)}}.
 
 %%%
 %%% Exports
@@ -776,12 +785,8 @@ exporter_of(Path, Exports) ->
 %%%     the front, so several messages in one `recv' each get their own;
 %%%   * every path where nobody takes delivery closes the descriptors.
 
-%% `dbus_pubsub' is a `pg' scope a connection starts on demand in `init/1',
-%% not something the application brings up, and every test here reaches it --
-%% through `publish_message/2' on the way out, or through `negotiated_state/0'
-%% subscribing on the way in -- so the group starts the scope itself.
 framing_test_() ->
-    {setup, fun start_pubsub/0, fun stop_pubsub/1, [
+    [
         fun descriptors_reach_the_owner/0,
         fun bytes_split_across_two_recvs/0,
         fun descriptors_still_in_flight/0,
@@ -790,16 +795,7 @@ framing_test_() ->
         fun unnegotiated_descriptors_stop_the_connection/0,
         fun unmarshal_failure_closes_the_queue/0,
         fun terminate_closes_the_queue/0
-    ]}.
-
-%% `start_link/0' links the scope to the setup process, which is the process
-%% the tests then run in: the scope cannot outlive the group by accident.
-start_pubsub() ->
-    {ok, Pid} = dbus_pubsub:start_link(),
-    Pid.
-
-stop_pubsub(Pid) ->
-    gen_server:stop(Pid).
+    ].
 
 %% A message whose body is a single `h' pointing at the first descriptor. Its
 %% `UNIX_FDS' field is synthesised from `fds' while marshalling.
@@ -816,18 +812,13 @@ fd_message(Fds) ->
     }.
 
 %% The owner and the reader are both the test process: what the connection
-%% sends the owner lands in the test's own mailbox. `publish_message/2' goes
-%% through `dbus_pubsub', so the registry has to be up -- hence the fixture --
-%% and the test has to be a member of the group the connection publishes to,
-%% which, `handle_info/2' being called straight from the test, is the test
-%% process itself.
-%%
-%% The whole fixture runs in one process, so `negotiated_state/0' subscribes
-%% the same pid on every test; `dbus_pubsub:subscribe/2' is idempotent and one
-%% delivery is what arrives.
+%% sends its subscribers lands in the test's own mailbox.
 negotiated_state() ->
-    dbus_pubsub:subscribe(self(), self()),
-    #state{reader = self(), agree_unix_fd = true}.
+    subscribed(self(), #state{reader = self(), agree_unix_fd = true}).
+
+subscribed(Pid, State) ->
+    {noreply, State1} = handle_cast({subscribe, Pid}, State),
+    State1.
 
 data(Data, Fds) ->
     {data, Data, Fds, self()}.
@@ -1163,14 +1154,41 @@ monitor_lasts_as_long_as_the_exports_test() ->
     {reply, ok, State4} = handle_call({unexport, <<"/b">>, self()}, from, State3),
     ?assertEqual(#{}, State4#state.monitors).
 
-%% These two go through `handle_info/2', and so through `dbus_pubsub' for
-%% whatever would be published: same fixture as the framing tests.
+%% Subscribing twice is one delivery, and one monitor.
+subscribing_twice_test() ->
+    State = negotiated_state(),
+    ?assertEqual(State, subscribed(self(), State)),
+    Bin = dbus_marshaller:marshal_message(fd_message([])),
+    {noreply, _} = handle_info(data(Bin, []), State),
+    ?assertMatch([_], delivered()).
+
+%% A process may subscribe and export: when it exits it is forgotten as both,
+%% and the other subscriber stays.
+subscriber_exit_removes_it_test() ->
+    Pid = spawn_idle(),
+    {reply, ok, State1} = handle_call(
+        {export, exact, ?OBJECT, Pid}, from, subscribed(Pid, negotiated_state())
+    ),
+    exit(Pid, kill),
+    Down = fun() ->
+        receive
+            {'DOWN', _Ref, process, Pid, killed} = Msg -> Msg
+        after 1000 -> error(no_down)
+        end
+    end,
+    {noreply, State2} = handle_info(Down(), State1),
+    {noreply, State3} = handle_info(Down(), State2),
+    ?assertEqual([self()], maps:keys(State3#state.subscribers)),
+    ?assertEqual({#{}, #{}}, {State3#state.exports, State3#state.monitors}).
+
+%% These go through `handle_info/2', with the test as the subscriber that
+%% must not get the call.
 calls_test_() ->
-    {setup, fun start_pubsub/0, fun stop_pubsub/1, [
+    [
         fun call_reaches_its_exporter_alone/0,
         fun unserved_call_closes_its_descriptors/0,
         fun peer_call_closes_its_descriptors/0
-    ]}.
+    ].
 
 %% The exporter is another process than the test, which is the subscriber:
 %% the call arriving there and nothing arriving here is the whole claim.

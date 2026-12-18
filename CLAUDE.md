@@ -140,9 +140,10 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   (`dbus_peer`), and one to a path nobody exported, with
   `org.freedesktop.DBus.Error.UnknownObject`. A method call is never published
   to subscribers.
-- **Everything else** (signals, unmatched replies) is published through
-  `dbus_pubsub` (a `pg` scope) to **every** process that called
-  `dbus_connection:subscribe/1`. There is no filtering by path, interface or
+- **Everything else** (signals, unmatched replies) goes to **every** process
+  that called `dbus_connection:subscribe/1`. The connection holds its
+  subscribers itself, as it does its exports: connections share no process, so
+  one ends without the others. There is no filtering by path, interface or
   member on this side: a match rule added through `dbus_bus` belongs to the
   connection, so every subscriber sees what any rule matches.
 

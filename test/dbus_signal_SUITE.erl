@@ -40,6 +40,7 @@ skips without `dbus-monitor`.
     broadcast_reaches_a_matching_connection/1,
     body_shapes_survive_the_bus/1,
     unicast_reaches_its_destination_alone/1,
+    subscriber_outlives_other_connections/1,
     foreign_listener_reads_the_signal/1
 ]).
 
@@ -58,6 +59,7 @@ all() ->
         broadcast_reaches_a_matching_connection,
         body_shapes_survive_the_bus,
         unicast_reaches_its_destination_alone,
+        subscriber_outlives_other_connections,
         foreign_listener_reads_the_signal
     ].
 
@@ -147,6 +149,36 @@ unicast_reaches_its_destination_alone(Config) ->
         ?assertEqual(<<"for all">>, next_signal(BConn))
     after
         disconnect(Bystander)
+    end.
+
+%% Connections of one VM have nothing in common. One that its supervisor shuts
+%% down, then one that is killed, leave the receiver as it was: the same
+%% process, with its rule and its subscriber. It and the emitter are linked to
+%% the case, which would fail with the reason they ended for.
+subscriber_outlives_other_connections(Config) ->
+    {RConn, RBus, _RName} = ?config(receiver, Config),
+    {EConn, _EBus, _EName} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+    lists:foreach(
+        fun(Reason) ->
+            ok = end_a_connection(?config(address, Config), Reason),
+            Arg = atom_to_binary(Reason),
+            emit(EConn, {[string], [Arg]}, []),
+            ?assertEqual(Arg, next_signal(RConn))
+        end,
+        [shutdown, kill]
+    ).
+
+end_a_connection(Address, Reason) ->
+    {ok, Conn} = dbus_connection:start_link([Address]),
+    true = unlink(Conn),
+    Ref = monitor(process, Conn),
+    case Reason of
+        kill -> exit(Conn, kill);
+        _ -> gen_server:stop(Conn, Reason, ?RECV_TIMEOUT)
+    end,
+    receive
+        {'DOWN', Ref, process, Conn, _} -> ok
     end.
 
 %% Every other case reads the signal with this library's own unmarshaller,

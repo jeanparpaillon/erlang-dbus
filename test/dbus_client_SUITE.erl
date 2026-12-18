@@ -33,7 +33,8 @@ The suite skips rather than fails without a `unix:` session bus.
 
 -export([
     session_bus_from_the_environment/1,
-    system_bus_from_the_environment/1
+    system_bus_from_the_environment/1,
+    stopping_one_bus_leaves_the_other/1
 ]).
 
 -define(CALL_TIMEOUT, 5000).
@@ -47,7 +48,8 @@ suite() ->
 all() ->
     [
         session_bus_from_the_environment,
-        system_bus_from_the_environment
+        system_bus_from_the_environment,
+        stopping_one_bus_leaves_the_other
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -73,6 +75,25 @@ session_bus_from_the_environment(_Config) ->
 %% environment holds it.
 system_bus_from_the_environment(_Config) ->
     with_env(?SYSTEM_VAR, os:getenv(?SESSION_VAR), fun() -> through(system) end).
+
+%% An application on two buses that leaves one keeps the other: the same
+%% processes, and the name it owned. The second bus is the session's again,
+%% under its address, which is another name to `dbus'.
+stopping_one_bus_leaves_the_other(_Config) ->
+    Other = iolist_to_binary(os:getenv(?SESSION_VAR)),
+    {ok, _} = dbus:start_link(session),
+    {ok, _} = dbus:start_link(Other),
+    try
+        Conn = dbus:get_conn(Other),
+        Proxy = dbus:get_proxy(Other),
+        Name = bus_name(other),
+        ?assertEqual({ok, primary_owner}, dbus_bus:request_name(Proxy, Name)),
+        ok = dbus:stop(session),
+        ?assertEqual({ok, already_owner}, dbus_bus:request_name(Proxy, Name)),
+        ?assertEqual({Conn, Proxy}, {dbus:get_conn(Other), dbus:get_proxy(Other)})
+    after
+        ok = dbus:stop(Other)
+    end.
 
 %%%
 %%% Helpers
