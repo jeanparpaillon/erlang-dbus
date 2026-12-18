@@ -37,7 +37,6 @@ existing defects that this suite is not chartered to fix.
     value/1,
     values/1,
     sig_and_values/0,
-    guarded_sig_and_values/0,
     typed_value/0,
     dict_typed_value/0,
     fixed_width_typed_value/0,
@@ -55,7 +54,8 @@ existing defects that this suite is not chartered to fix.
     alignment/1,
     align/2,
     spec_figure/0,
-    corrupted/1
+    corrupted/1,
+    overwritten/2
 ]).
 
 %%%
@@ -233,21 +233,6 @@ values(Sig) ->
 -doc "A signature and a matching value list.".
 sig_and_values() ->
     ?LET(Sig, signature(), ?LET(Vs, values(Sig), {Sig, Vs})).
-
--doc """
-A signature and value list ending in a `uint64' guard element.
-
-BUG-4: `unmarshal/4' answers `more' for a struct whenever fewer than 8 bytes
-remain in the buffer, complete or not. Eight bytes of trailing scalar keep every
-struct clear of the end. A message body cannot be padded from the outside -- its
-length is in the header -- so the guard has to be part of the signature.
-""".
-guarded_sig_and_values() ->
-    ?LET(
-        {Sig, Vs},
-        sig_and_values(),
-        ?LET(Guard, value(uint64), {Sig ++ [uint64], Vs ++ [Guard]})
-    ).
 
 -doc "A type, a value of it, and a starting position to encode it at.".
 typed_value() ->
@@ -599,7 +584,7 @@ its own unconditionally, so a caller-supplied one is emitted twice.
 message() ->
     ?LET(
         {Sig, Vs},
-        guarded_sig_and_values(),
+        sig_and_values(),
         ?LET(
             {Type, Flags, Serial, Extra},
             {message_type(), integer(0, 255), integer(1, 4294967295), extra_fields()},
@@ -676,6 +661,9 @@ message_type() ->
     union([?TYPE_METHOD_CALL, ?TYPE_METHOD_RETURN, ?TYPE_ERROR, ?TYPE_SIGNAL]).
 
 extra_fields() ->
+    ?LET({Unknown, Known}, {unknown_fields(), known_fields()}, Unknown ++ Known).
+
+known_fields() ->
     ?LET(
         {Path, Iface, Member, Serial},
         {object_path(), text(), text(), integer(0, 4294967295)},
@@ -686,6 +674,26 @@ extra_fields() ->
                 extra_field(W, Path, Iface, Member, Serial)
              || W <- lists:usort(Which)
             ]
+        )
+    ).
+
+%% "Header fields with an unknown or unexpected field code must be ignored,
+%% though again they must still be well-formed" -- Invalid Protocol and Spec
+%% Extensions. They are also the only fields with padding *inside* them: every
+%% known one holds a value aligned to 4 or less, which is where the signature
+%% of its variant ends. An 8-byte value has four bytes of padding before it, and
+%% a stream may be cut there.
+unknown_fields() ->
+    ?LET(
+        N,
+        integer(0, 2),
+        vector(
+            N,
+            ?LET(
+                {Code, Type},
+                {integer(?FIELD_UNIX_FDS + 1, 255), union([uint64, double, byte, string])},
+                {Code, ?LET(V, value(Type), #dbus_variant{type = Type, value = V})}
+            )
         )
     ).
 
@@ -842,12 +850,21 @@ from something valid.
 """.
 corrupted(Bin) ->
     ?LET(
-        {Overwrites, Cut},
-        {
-            list({integer(0, byte_size(Bin) - 1), integer(0, 255)}),
-            integer(0, byte_size(Bin))
-        },
-        binary:part(lists:foldl(fun overwrite/2, Bin, Overwrites), 0, Cut)
+        {Damaged, Cut},
+        {overwritten(Bin, 0), integer(0, byte_size(Bin))},
+        binary:part(Damaged, 0, Cut)
+    ).
+
+-doc """
+A binary of the same length, with bytes overwritten at `From' and after it.
+
+`Bin' must be longer than `From'.
+""".
+overwritten(Bin, From) ->
+    ?LET(
+        Overwrites,
+        list({integer(From, byte_size(Bin) - 1), integer(0, 255)}),
+        lists:foldl(fun overwrite/2, Bin, Overwrites)
     ).
 
 overwrite({Index, Byte}, Bin) ->

@@ -204,7 +204,7 @@ expected_error(Name, undefined) -> Name;
 expected_error(Name, Body) when is_binary(Body) -> {Name, Body};
 expected_error(Name, _Body) -> Name.
 
-%% Header fields as they come off the wire: `unmarshal_header_fields/2' unwraps
+%% Header fields as they come off the wire: `unmarshal_header/1' unwraps
 %% the `#dbus_variant{}' every field is encoded in.
 return_message(Serial, Body) ->
     #dbus_message{

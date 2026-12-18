@@ -792,6 +792,8 @@ framing_test_() ->
         fun descriptors_still_in_flight/0,
         fun two_messages_one_recv/0,
         fun unclaimed_descriptors_stay_queued/0,
+        fun short_struct_is_not_awaited/0,
+        fun short_body_stops_the_connection/0,
         fun unnegotiated_descriptors_stop_the_connection/0,
         fun unmarshal_failure_closes_the_queue/0,
         fun terminate_closes_the_queue/0
@@ -872,6 +874,52 @@ unclaimed_descriptors_stay_queued() ->
     {noreply, State} = handle_info(data(Bin, [7, 8]), negotiated_state()),
     ?assertMatch([#dbus_message{fds = [7]}], delivered()),
     ?assertEqual([8], State#state.fds).
+
+%% A struct of one byte ends the body. It was taken for one cut short, and the
+%% connection waited for bytes that nobody was to send, with every later
+%% message behind it.
+short_struct_is_not_awaited() ->
+    Signal = fun(Types, Values) ->
+        dbus_marshaller:marshal_message(#dbus_message{
+            header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1},
+            body_sig = Types,
+            body = Values
+        })
+    end,
+    {noreply, State1} = handle_info(
+        data(Signal([{struct, [byte]}], [{7}]), []), negotiated_state()
+    ),
+    ?assertMatch([#dbus_message{body = {7}}], delivered()),
+    {noreply, State2} = handle_info(data(Signal([string], [<<"after">>]), []), State1),
+    ?assertMatch([#dbus_message{body = <<"after">>}], delivered()),
+    ?assertEqual(<<>>, State2#state.acc).
+
+%% The other way to wait for nothing: two bytes of body for a `UINT32'.
+short_body_stops_the_connection() ->
+    Bin = <<
+        $l,
+        ?TYPE_SIGNAL,
+        0,
+        1,
+        2:32/little,
+        1:32/little,
+        7:32/little,
+        8,
+        1,
+        "g",
+        0,
+        1,
+        "u",
+        0,
+        0,
+        1,
+        2
+    >>,
+    ?assertMatch(
+        {stop, {unmarshal_error, body_parse_error}, _},
+        handle_info(data(Bin, []), negotiated_state())
+    ),
+    ?assertEqual([], delivered()).
 
 unnegotiated_descriptors_stop_the_connection() ->
     with_fds(2, fun unnegotiated_descriptors_stop_the_connection/1).

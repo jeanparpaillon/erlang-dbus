@@ -12,12 +12,15 @@ a byte stream off a socket behaves:
 3. decoding arbitrary and corrupted input terminates and returns one of the
    three documented answers, rather than raising. `unmarshal_data/1' is fed
    straight off the socket and the lengths it trusts are written by the peer;
-4. a marshalled header is a multiple of 8 bytes long, so the body begins on an
+4. a message whose bytes are all here is never `more', however damaged. The
+   connection answers `more' by waiting for the next `recv', so a `more' that no
+   further byte can settle freezes it, without an error to show for it;
+5. a marshalled header is a multiple of 8 bytes long, so the body begins on an
    8-byte boundary.
 
-Law 4 is the one thing here that law 1 does not already imply: `marshal_header/1'
-and `unmarshal_header_fields/2' agree with each other about the padding that ends
-the header, and a round trip is satisfied by any amount of it they agree on.
+Law 5 is the one thing here that law 1 does not already imply: `marshal_header/1'
+and `unmarshal_header/1' agree with each other about the padding that ends the
+header, and a round trip is satisfied by any amount of it they agree on.
 """.
 
 -include_lib("proper/include/proper.hrl").
@@ -27,6 +30,7 @@ the header, and a round trip is satisfied by any amount of it they agree on.
     prop_message_roundtrip/0,
     prop_incremental_decode/0,
     prop_never_crashes/0,
+    prop_complete_is_never_more/0,
     prop_header_is_multiple_of_8/0
 ]).
 
@@ -120,7 +124,35 @@ marshal_all(Msgs) ->
     iolist_to_binary([dbus_marshaller:marshal_message(M) || M <- Msgs]).
 
 %%%
-%%% 4. Header length
+%%% 4. Completeness
+%%%
+
+%% The length of a message is in its first 16 bytes: the length of the body, the
+%% length of the header fields, and nothing else ("Message Format"). Those are
+%% left alone, so that the damaged message is as long as the original says, and
+%% everything after them is fair game: the length of a string or of an array, a
+%% signature, the bytes of a value.
+%%
+%% The queue holds as many descriptors as a message may carry. Damage can write
+%% a `UNIX_FDS' field, and `more' is the right answer to a message whose
+%% descriptors are in flight.
+prop_complete_is_never_more() ->
+    ?FORALL(
+        Bin,
+        ?LET(
+            {Msg, _Decoded},
+            dbus_marshaller_gen:message(),
+            dbus_marshaller_gen:overwritten(dbus_marshaller:marshal_message(Msg), 16)
+        ),
+        case dbus_marshaller:unmarshal_data(Bin, lists:seq(1, ?MAX_UNIX_FDS)) of
+            {ok, [_Msg], <<>>, _Fds} -> true;
+            {error, _} -> true;
+            _Other -> false
+        end
+    ).
+
+%%%
+%%% 5. Header length
 %%%
 
 %% "The length of the header must be a multiple of 8, allowing the body to begin

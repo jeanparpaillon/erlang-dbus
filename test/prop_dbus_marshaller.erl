@@ -37,9 +37,6 @@ alignment of an array's own length word, which law 4 checks at every position,
 and where that array's elements begin -- and that always follows the 4-aligned
 length word, so 1, 2 and 4 cannot be told apart there. Every entry raised to 8,
 and every 8 lowered, is caught.
-
-`?SLACK' and the trailing `uint64' guard element both work around BUG-4 in
-`docs/marshaller-property-triage.md'.
 """.
 
 -include_lib("proper/include/proper.hrl").
@@ -63,11 +60,6 @@ and every 8 lowered, is caught.
     prop_bare_variant_value_roundtrip/0,
     prop_endian_agreement/0
 ]).
-
-%% BUG-4: `unmarshal/4' reports `more' for a struct whenever fewer than 8 bytes
-%% remain in the buffer, whether or not the struct is complete. Eight trailing
-%% bytes keep every struct clear of the end of the buffer.
--define(SLACK, <<0:64>>).
 
 %% The ten types the specification gives a fixed width, in the order of its
 %% "Summary of D-Bus marshalling" table.
@@ -224,7 +216,7 @@ corrupted_signature() ->
 prop_value_roundtrip() ->
     ?FORALL(
         {Sig, Vs},
-        dbus_marshaller_gen:guarded_sig_and_values(),
+        dbus_marshaller_gen:sig_and_values(),
         aggregate(
             with_title("type shapes"),
             [shape(T) || T <- Sig],
@@ -364,10 +356,10 @@ prop_offset_agreement() ->
         dbus_marshaller_gen:typed_value(),
         begin
             {Io, Pos1} = dbus_marshaller:marshal(Type, Value, Pos),
-            Bin = <<(iolist_to_binary(Io))/binary, ?SLACK/binary>>,
+            Bin = iolist_to_binary(Io),
             Expected = dbus_marshaller_gen:canon(Type, Value),
             case dbus_marshaller:unmarshal(Type, Bin, Pos, $l) of
-                {ok, Decoded, ?SLACK, Pos2} -> Pos2 =:= Pos1 andalso Decoded =:= Expected;
+                {ok, Decoded, <<>>, Pos2} -> Pos2 =:= Pos1 andalso Decoded =:= Expected;
                 _Other -> false
             end
         end
@@ -416,10 +408,10 @@ prop_legacy_dict_input() ->
         begin
             Legacy = dict:from_list(maps:to_list(Map)),
             {Io, Pos1} = dbus_marshaller:marshal(Type, Legacy, Pos),
-            Bin = <<(iolist_to_binary(Io))/binary, ?SLACK/binary>>,
+            Bin = iolist_to_binary(Io),
             Expected = dbus_marshaller_gen:canon(Type, Map),
             case dbus_marshaller:unmarshal(Type, Bin, Pos, $l) of
-                {ok, Decoded, ?SLACK, Pos2} -> Pos2 =:= Pos1 andalso Decoded =:= Expected;
+                {ok, Decoded, <<>>, Pos2} -> Pos2 =:= Pos1 andalso Decoded =:= Expected;
                 _Other -> false
             end
         end
@@ -435,7 +427,7 @@ prop_bare_variant_value_roundtrip() ->
         dbus_marshaller_gen:bare_variant_value(),
         begin
             {Io, _Pos} = dbus_marshaller:marshal(variant, Value, 0),
-            Bin = <<(iolist_to_binary(Io))/binary, ?SLACK/binary>>,
+            Bin = iolist_to_binary(Io),
             %% `infer_type/1' picks the encoded type from the value, and a list
             %% is inferred to be a byte array rather than a string.
             Expected =
@@ -444,7 +436,7 @@ prop_bare_variant_value_roundtrip() ->
                     false -> Value
                 end,
             case dbus_marshaller:unmarshal(variant, Bin, 0, $l) of
-                {ok, Decoded, ?SLACK, _} -> Decoded =:= Expected;
+                {ok, Decoded, <<>>, _} -> Decoded =:= Expected;
                 _Other -> false
             end
         end

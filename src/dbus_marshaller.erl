@@ -137,9 +137,14 @@ Decode messages, from a stream carrying no file descriptors.
 
 Returns:
 
-- `{ok, [dbus_message()], binary()}`: if the binary describes a complete list of
-  messages, eventually with a remaining binary.
-- `more`: if no complete message could be decoded.
+- `{ok, [dbus_message()], binary()}`: the messages that are complete, and the
+  bytes after them, which may be the start of another one.
+- `more`: not one message is complete yet. The length of a message is in its
+  first 16 bytes, so this is said of bytes that are missing from it, and never of
+  a message that is all here.
+- `{error, error()}`: a message that does not decode. One whose body is not what
+  its signature says is `body_parse_error`, and waiting for more bytes would not
+  mend it.
 """.
 -spec unmarshal_data(binary()) ->
     {ok, Msgs :: [dbus_message()], Rest :: binary()}
@@ -609,7 +614,6 @@ unmarshal_message_body(#dbus_message{header = Header} = Msg, MsgType, BodyBin, E
         Signature ->
             case unmarshal_body(MsgType, Signature, BodyBin, Endian) of
                 {ok, Body} -> {ok, Msg#dbus_message{body = Body}, Rest, Fds};
-                more -> more;
                 {error, Err} -> error(Err)
             end
     end.
@@ -643,6 +647,9 @@ unix_fds_field(#dbus_header{fields = Fields} = Header, Fds) ->
     Field = {?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = length(Fds)}},
     Header#dbus_header{fields = [Field | Fields]}.
 
+%% `BodyBin' is the whole body, so neither `more' below is the caller's to see:
+%% a signature that is cut short stays so, and a value that wants more bytes than
+%% the body has does not fit it.
 unmarshal_body(?TYPE_INVALID, _, _, _) ->
     {ok, undefined};
 unmarshal_body(_, SigBin, BodyBin, Endian) ->
@@ -651,47 +658,66 @@ unmarshal_body(_, SigBin, BodyBin, Endian) ->
             Err;
         {ok, Sig} ->
             case unmarshal_tuple(Sig, BodyBin, Endian) of
-                more -> more;
+                more -> {error, body_parse_error};
                 {ok, {}, <<>>, _Pos} -> {ok, undefined};
                 {ok, {Body}, <<>>, _Pos} -> {ok, Body};
                 {ok, Body, <<>>, _Pos} -> {ok, Body};
                 {ok, _Body, _, _} -> {error, body_parse_error}
             end;
         more ->
-            more
+            {error, body_parse_error}
     end.
 
+%% Whether a message is complete is decided here and nowhere else, from its
+%% first 16 bytes: the length of the body is at offset 4 and the length of the
+%% header fields at offset 12 ("Message Format").
+%%
+%% Below here `more' only says that a value wants bytes its slice does not have.
+%% That is an error, because the slice is all there will ever be: passed up as
+%% `more', it would have the connection wait for bytes nobody is to send.
 unmarshal_header(Bin) when byte_size(Bin) < 16 ->
     more;
-unmarshal_header(<<Endian/integer, Type/integer, Flags/integer, ?DBUS_VERSION_MAJOR, Rest/bits>>) ->
-    unmarshal_header2(Rest, #dbus_header{endian = Endian, type = Type, flags = Flags});
+unmarshal_header(
+    <<
+        $l,
+        Type,
+        Flags,
+        ?DBUS_VERSION_MAJOR,
+        Size:32/little,
+        Serial:32/little,
+        Len:32/little,
+        _/binary
+    >> = Bin
+) ->
+    Header = #dbus_header{endian = $l, type = Type, flags = Flags, size = Size, serial = Serial},
+    unmarshal_header_fields(Bin, Len, Header);
+unmarshal_header(
+    <<$B, Type, Flags, ?DBUS_VERSION_MAJOR, Size:32/big, Serial:32/big, Len:32/big, _/binary>> =
+        Bin
+) ->
+    Header = #dbus_header{endian = $B, type = Type, flags = Flags, size = Size, serial = Serial},
+    unmarshal_header_fields(Bin, Len, Header);
 unmarshal_header(_Data) ->
     error(bad_header).
 
-unmarshal_header2(
-    <<Length:4/unsigned-little-integer-unit:8, Serial:4/unsigned-little-integer-unit:8, Bin/bits>>,
-    #dbus_header{endian = $l} = Header
-) ->
-    unmarshal_header_fields(Bin, Header#dbus_header{size = Length, serial = Serial});
-unmarshal_header2(
-    <<Length:4/unsigned-big-integer-unit:8, Serial:4/unsigned-big-integer-unit:8, Bin/bits>>,
-    #dbus_header{endian = $B} = Header
-) ->
-    unmarshal_header_fields(Bin, Header#dbus_header{size = Length, serial = Serial}).
-
-unmarshal_header_fields(Bin, #dbus_header{endian = Endian, size = Size} = Header) ->
-    case unmarshal({array, {struct, [byte, variant]}}, Bin, 12, Endian) of
-        more ->
+%% `Len' does not count the padding that takes the header to a multiple of 8.
+%% The fields are cut out with their length word, which is where their array
+%% starts: at 12, the position their alignment is counted from.
+unmarshal_header_fields(Bin, Len, #dbus_header{endian = Endian, size = Size} = Header) ->
+    Pad = pad(8, 16 + Len),
+    ArraySize = 4 + Len,
+    case Bin of
+        _ when byte_size(Bin) < 16 + Len + Pad div 8 + Size ->
             more;
-        {ok, Fields, Rest, Pos} ->
-            Pad = pad(8, Pos),
-            case byte_size(Rest) < Pad / 8 + Size of
-                true ->
-                    more;
-                false ->
-                    <<0:Pad, Body:Size/binary, Rest2/binary>> = Rest,
-                    {ok, Header#dbus_header{fields = Fields}, Body, Rest2}
-            end
+        <<_:12/binary, Array:ArraySize/binary, 0:Pad, Body:Size/binary, Rest/binary>> ->
+            case unmarshal({array, {struct, [byte, variant]}}, Array, 12, Endian) of
+                {ok, Fields, <<>>, _Pos} ->
+                    {ok, Header#dbus_header{fields = Fields}, Body, Rest};
+                more ->
+                    error(bad_header)
+            end;
+        _ ->
+            error(bad_header)
     end.
 
 %% The signature of a variant, which the specification restricts to a single
@@ -762,17 +788,20 @@ unmarshal({array, SubType}, Data, Pos, Endian) ->
         {ok, Length, Rest, NewPos} ->
             unmarshal_array(SubType, Length, Rest, NewPos, Endian)
     end;
-unmarshal({struct, _}, Data, _, _) when byte_size(Data) < 8 ->
-    more;
+%% Aligned to 8, which says where a struct starts and not how long it is: one
+%% byte is a whole `(y)'.
 unmarshal({struct, SubTypes}, Data, Pos, Endian) ->
     Pad = pad(8, Pos),
-    <<0:Pad, Data1/binary>> = Data,
-    Pos1 = Pos + Pad div 8,
-    case unmarshal_struct(SubTypes, Data1, Pos1, Endian) of
-        more ->
+    case Data of
+        _ when byte_size(Data) < Pad div 8 ->
             more;
-        {ok, Res, Data2, Pos2} ->
-            {ok, list_to_tuple(Res), Data2, Pos2}
+        <<0:Pad, Data1/binary>> ->
+            case unmarshal_struct(SubTypes, Data1, Pos + Pad div 8, Endian) of
+                more ->
+                    more;
+                {ok, Res, Data2, Pos2} ->
+                    {ok, list_to_tuple(Res), Data2, Pos2}
+            end
     end;
 unmarshal({dict, KeyType, ValueType}, Data, Pos, Endian) ->
     case unmarshal(uint32, Data, Pos, Endian) of
@@ -1048,7 +1077,7 @@ unmarshal_tuple(Types, Data, Endian) when is_list(Types), is_binary(Data) ->
 
 unmarshal_tuple([], Rest, Acc, Pos, _) ->
     {ok, list_to_tuple(lists:reverse(Acc)), Rest, Pos};
-unmarshal_tuple([Type | T], Data, Acc, Pos, Endian) when byte_size(Data) > 0 ->
+unmarshal_tuple([Type | T], Data, Acc, Pos, Endian) ->
     case unmarshal(Type, Data, Pos, Endian) of
         more ->
             more;
@@ -1216,5 +1245,118 @@ too_many_fds_on_the_wire_test() ->
     },
     Bin = marshal_message(#dbus_message{header = Header}),
     ?assertEqual({error, {too_many_fds, 17}}, unmarshal_data(Bin, [])).
+
+%%% When a message is complete. Its length is in its first 16 bytes ("Message
+%%% Format"), so `more' is for what is missing from that length, and for nothing
+%%% a value wants beyond it.
+%%%
+%%% The messages are laid out here from the specification, and not by the
+%%% encoder: it cannot write a body that does not fit its signature.
+
+%% A signal with a `SIGNATURE' header field, then `Fields' already encoded.
+wire_message(SigBin, Body, Fields) ->
+    SigField = <<?FIELD_SIGNATURE, 1, "g", 0, (byte_size(SigBin)), SigBin/binary, 0>>,
+    AllFields =
+        case Fields of
+            <<>> -> SigField;
+            _ -> <<(pad8(SigField))/binary, Fields/binary>>
+        end,
+    Header = <<
+        $l,
+        ?TYPE_SIGNAL,
+        0,
+        ?DBUS_VERSION_MAJOR,
+        (byte_size(Body)):32/little,
+        1:32/little,
+        (byte_size(AllFields)):32/little,
+        AllFields/binary
+    >>,
+    <<(pad8(Header))/binary, Body/binary>>.
+
+pad8(Bin) ->
+    <<Bin/binary, 0:((8 - byte_size(Bin) rem 8) rem 8 * 8)>>.
+
+%% A struct is aligned to 8 bytes, and is as long as its fields.
+body_ending_in_a_short_struct_test_() ->
+    Decoded = fun(SigBin, Body) ->
+        {ok, [#dbus_message{body = Value}], <<>>} =
+            unmarshal_data(wire_message(SigBin, Body, <<>>)),
+        Value
+    end,
+    [
+        ?_assertEqual({7}, Decoded(<<"(y)">>, <<7>>)),
+        ?_assertEqual({1, {7}}, Decoded(<<"y(y)">>, <<1, 0:56, 7>>)),
+        ?_assertEqual([{1}, {2}], Decoded(<<"a(y)">>, <<9:32/little, 0:32, 1, 0:56, 2>>)),
+        %% The entry is at 8, its key ends at 14 and its value is at 16.
+        ?_assertEqual(
+            #{<<"k">> => {7}},
+            Decoded(<<"a{s(y)}">>, <<9:32/little, 0:32, 1:32/little, "k", 0, 0:16, 7>>)
+        )
+    ].
+
+%% Waiting would not help: all the bytes of the message are here.
+body_off_its_signature_test_() ->
+    [
+        {
+            Name,
+            ?_assertEqual(
+                {error, body_parse_error}, unmarshal_data(wire_message(SigBin, Body, <<>>))
+            )
+        }
+     || {Name, SigBin, Body} <- [
+            {"a short integer", <<"u">>, <<1, 2>>},
+            {"no byte for the second argument", <<"uu">>, <<1:32/little>>},
+            {"a string longer than the body", <<"s">>, <<100:32/little, "abc", 0>>},
+            {"an array longer than the body", <<"ay">>, <<100:32/little, 1, 2>>},
+            {"padding and no struct", <<"y(y)">>, <<1, 0:8>>},
+            {"a signature cut short", <<"a">>, <<0:32>>},
+            {"a variant whose signature is cut short", <<"v">>, <<1, "a", 0, 0:8, 0:32>>},
+            {"bytes left over", <<"y">>, <<1, 2>>}
+        ]
+    ].
+
+%% The length of a string in the header fields reaches past them, into bytes
+%% that are the body's.
+header_field_longer_than_the_header_test() ->
+    Field = <<?FIELD_MEMBER, 1, "s", 0, 100:32/little, "abc", 0>>,
+    Body = binary:copy(<<"x">>, 200),
+    ?assertEqual(
+        {error, bad_header},
+        unmarshal_data(wire_message(<<"ay">>, <<196:32/little, Body/binary>>, Field))
+    ).
+
+%% The padding that ends the header is "nul-initialized".
+header_padding_is_zero_test() ->
+    <<Fixed:23/binary, 0:8, Body/binary>> = wire_message(<<"y">>, <<1>>, <<>>),
+    ?assertEqual({error, bad_header}, unmarshal_data(<<Fixed/binary, 1:8, Body/binary>>)).
+
+bad_fixed_header_test_() ->
+    <<_, Type, Flags, Version, Rest/binary>> = wire_message(<<"y">>, <<1>>, <<>>),
+    [
+        {"byte order",
+            ?_assertEqual(
+                {error, bad_header}, unmarshal_data(<<$x, Type, Flags, Version, Rest/binary>>)
+            )},
+        {"version",
+            ?_assertEqual(
+                {error, bad_header}, unmarshal_data(<<$l, Type, Flags, (Version + 1), Rest/binary>>)
+            )}
+    ].
+
+%% A field of a code nobody knows yet, holding a `UINT64': its signature ends
+%% at 4 and its value is at 8. Every cut is `more', those inside of that padding
+%% too, and the second message of a stream waits without holding the first.
+every_cut_is_more_test_() ->
+    Field = <<200, 1, "t", 0, 0:32, 5:64/little>>,
+    Bin = wire_message(<<"s(y)">>, <<1:32/little, "a", 0, 0:16, 7>>, Field),
+    {ok, [#dbus_message{body = {<<"a">>, {7}}} = Msg], <<>>} = unmarshal_data(Bin),
+    [
+        {"cut at " ++ integer_to_list(N), fun() ->
+            Cut = binary:part(Bin, 0, N),
+            ?assertEqual(more, unmarshal_data(Cut)),
+            ?assertEqual({ok, [Msg], Cut}, unmarshal_data(<<Bin/binary, Cut/binary>>))
+        end}
+     || N <- lists:seq(1, byte_size(Bin) - 1)
+    ].
 
 -endif.
