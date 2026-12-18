@@ -188,6 +188,46 @@ ex_dbus hands this list to a method handler
 ([method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md)).
 Nothing else of ex_dbus#2 is erlang-dbus's.
 
+### 2.7 What is exported below a path (task 7.8, not yet implemented)
+
+A process that answers `Introspect` lists the children of its path. Only the
+connection knows them: the paths are exported by several processes, which do
+not know each other.
+
+```erlang
+-spec children(connection(), Path :: binary()) -> [binary()].
+```
+
+`dbus_connection:children/2` returns the next path element of every path
+exported below `Path`, sorted, each once. With `/org/example/a` and
+`/org/example/b/c` exported:
+
+| `Path` | `children/2` |
+|---|---|
+| `/` | `[<<"org">>]` |
+| `/org/example` | `[<<"a">>, <<"b">>]` |
+| `/org/example/b` | `[<<"c">>]` |
+| `/org/example/a`, `/org/ex`, `/nowhere` | `[]` |
+
+- **Both kinds of export count**, and whoever made them. The paths inside of a
+  subtree are known to its owner only, so they are not there.
+- **`Path` itself is not looked at**: it may be exported or not. Its children say
+  whether it leads to something. A path that is not valid leads to nothing.
+- **It matches on whole elements**, as a subtree does (§2.2): `/org/ex` is not
+  above `/org/example`.
+- It returns names and not paths because that is what the specification has in a
+  `<node>` ("Introspection Data Format"), and what GDBus
+  (`g_dbus_connection_list_registered`) and libdbus
+  (`dbus_connection_list_registered`) give.
+- **It says nothing of interfaces**, and the connection still answers
+  `Introspect` nowhere: that is ex_dbus's
+  ([introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md)).
+
+It is a pure function of the table, like `route/2`. EUnit covers the table
+above. A property in `prop_dbus_export` compares it with an oracle that splits
+every exported path into its elements, and one case of `dbus_export_SUITE` has
+two processes export, one of which exits.
+
 ## 3. Checked against the model
 
 | # | Check | Answer |

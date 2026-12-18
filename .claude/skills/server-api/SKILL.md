@@ -1,6 +1,6 @@
 ---
 name: server-api
-description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features ex_dbus#2 to ex_dbus#7, which take their numbers in the same workstream.
+description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, introspection (DBus.Introspection, DBus.Interface.to_xml/1, annotation, DBus.Interfaces.Introspectable and Peer, DBus.Tree, busctl introspect and busctl tree), the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features ex_dbus#2 to ex_dbus#7, which take their numbers in the same workstream.
 ---
 
 # Workstream 8: ex_dbus: server API
@@ -22,8 +22,10 @@ and errors.
    | Repository | Doc | Tasks |
    |---|---|---|
    | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for ex_dbus#2 |
+   | ex_dbus | `docs/introspection.md` | 8.8 to 8.10, for ex_dbus#3 |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
-   | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs |
+   | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs; 7.8 (§2.7), which 8.9 needs |
+   | both | erlang-dbus `docs/plans/introspection.md` | the order, for ex_dbus#3 |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
    descriptors".
@@ -41,7 +43,8 @@ gh issue list -R jeanparpaillon/ex_dbus --state all \
 
 ## Decided, not to reopen
 
-From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
+From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8) and
+`docs/introspection.md` (§7, §8).
 
 - One process per exported object. It exports its own path, and the
   connection delivers each call to it. The service dispatches nothing: it
@@ -63,6 +66,16 @@ From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
 - The name is asked with `do_not_queue`, and is not released before ex_dbus#6.
 - A lost connection stops the service, and its supervisor starts it again.
 - A deferred call that is never answered, or answered twice, is not tracked.
+- An object answers `Introspect` in its own process. The paths above the
+  objects are answered by one process per connection, `DBus.Tree`, which
+  `DBus.start_link/2` starts: not by a service, two of which may share a
+  connection, and not by erlang-dbus. It holds the subtree at `/`.
+- The children of a path are asked of the connection at each call. ex_dbus
+  keeps no list of them.
+- A server that declares a contract named like a standard interface the library
+  answers does not start.
+- The introspection XML says what a contract can declare. ex_dbus#4 adds the
+  properties and ex_dbus#5 the signals, each with its macro.
 
 ## Rules that are easy to break
 
@@ -87,6 +100,11 @@ From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
   connection, and look it up again when they start.
 - **Non-delivery is never shown by waiting.** A test sends what must not be
   answered before something that must, and looks at what arrives first.
+- **`DBus.Tree` cannot call `DBus.get_conn/1`** when it starts: that calls the
+  supervisor that is starting it. It is given the registered name of the
+  connection.
+- **Every value written in the XML is escaped.** Names are not checked, and may
+  hold anything.
 - **Nothing is pushed to ex_dbus's `main`**, and the pull request from `next`
   is the user's to open.
 
@@ -96,6 +114,9 @@ From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
 other. 8.2 needs 7.7 pushed on erlang-dbus `next`, and takes it with
 `mix deps.update dbus`. From 8.1 to 8.6, ex_dbus `next` serves no object.
 
+7.8 (erlang-dbus) and 8.8 in any order, then 8.9 and 8.10. 8.9 needs 7.8 pushed
+on erlang-dbus `next`, and takes it the same way.
+
 Before a task is done, in ex_dbus:
 
 ```sh
@@ -104,6 +125,7 @@ mix format --check-formatted
 dbus-run-session -- mix test
 mix credo --strict
 mix dialyzer
+mix docs --warnings-as-errors
 ```
 
 Without a session bus, the tests tagged `:bus` are excluded with a warning:
@@ -114,8 +136,9 @@ closed by hand once it is pushed (`draft-issue`, §5).
 
 ## When the workstream is done
 
-- `docs/method-calls.md` and `docs/api-design.md` stay in ex_dbus, as the
-  design, corrected with the code.
+- `docs/method-calls.md`, `docs/introspection.md` and `docs/api-design.md` stay in
+  ex_dbus, as the design, corrected with the code.
+- `docs/plans/introspection.md` is removed from erlang-dbus with ex_dbus#3.
 - The row of workstream 8 stays in the `draft-issue` skill: its numbers are
   used.
 - This skill is removed once ex_dbus#2 to ex_dbus#7 are closed.
