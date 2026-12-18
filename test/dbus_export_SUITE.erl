@@ -51,6 +51,7 @@ The suite skips rather than fails without a `unix:` session bus.
     exports_go_with_the_process/1,
     second_export_is_refused/1,
     subtree_serves_the_paths_below/1,
+    children_of_a_path/1,
     foreign_caller_reads_the_error/1,
     peer_ping_is_answered_on_any_path/1,
     peer_machine_id_is_the_one_the_bus_gives/1,
@@ -90,6 +91,7 @@ all() ->
         exports_go_with_the_process,
         second_export_is_refused,
         subtree_serves_the_paths_below,
+        children_of_a_path,
         foreign_caller_reads_the_error,
         peer_ping_is_answered_on_any_path,
         peer_machine_id_is_the_one_the_bus_gives,
@@ -310,6 +312,32 @@ subtree_serves_the_paths_below(Config) ->
         {error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}},
         call_path(Config, <<"/org/erlang/dbus">>, <<"Who">>)
     ).
+
+%% The names below a path are those of every process, and go with the process
+%% that exported them. The process that asks has exported nothing.
+%%
+%% Nothing says that the connection has heard of the exit when this process has.
+%% It has once it answers `UnknownObject' for the path, so that is read first.
+children_of_a_path(Config) ->
+    {Conn, _Bus} = ?config(callee, Config),
+    Answer = fun(Call) -> dbus_method_return:build(Call, [], []) end,
+    Near = <<?PATH/binary, "/Near">>,
+    Far = <<?PATH/binary, "/Some/Where">>,
+    _ = serve(Config, Near, Answer),
+    Leaving = serve(Config, Far, [subtree], Answer),
+    ?assertEqual([<<"org">>], dbus_connection:children(Conn, <<"/">>)),
+    ?assertEqual([<<"Near">>, <<"Some">>], dbus_connection:children(Conn, ?PATH)),
+    ?assertEqual([<<"Where">>], dbus_connection:children(Conn, <<?PATH/binary, "/Some">>)),
+    ?assertEqual([], dbus_connection:children(Conn, Near)),
+    unlink(Leaving),
+    Ref = monitor(process, Leaving),
+    exit(Leaving, kill),
+    receive
+        {'DOWN', Ref, process, Leaving, killed} -> ok
+    end,
+    ?assertMatch({error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}}, call_path(Config, Far, <<"Who">>)),
+    ?assertEqual([<<"Near">>], dbus_connection:children(Conn, ?PATH)),
+    ?assertEqual([], dbus_connection:children(Conn, <<?PATH/binary, "/Some">>)).
 
 %% Every other case reads the replies with this library's own unmarshaller,
 %% which would accept this library's own mistake. `dbus-send' is libdbus: it

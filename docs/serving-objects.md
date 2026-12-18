@@ -188,7 +188,7 @@ ex_dbus hands this list to a method handler
 ([method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md)).
 Nothing else of ex_dbus#2 is erlang-dbus's.
 
-### 2.7 What is exported below a path (task 7.8, not yet implemented)
+### 2.7 What is exported below a path
 
 A process that answers `Introspect` lists the children of its path. Only the
 connection knows them: the paths are exported by several processes, which do

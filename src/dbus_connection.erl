@@ -50,10 +50,11 @@ to `send/2` are still open here when it returns.
 -include_lib("eunit/include/eunit.hrl").
 
 %% Which process a path belongs to is decided inside `handle_info/2', behind a
-%% transport. This export lets `test/prop_dbus_export.erl' state the rule over
-%% any set of exports, given as a list so that the property knows nothing of
-%% how they are kept.
--export([exporter_of/2]).
+%% transport, and what is exported below one inside `handle_call/3'. These
+%% exports let `test/prop_dbus_export.erl' state both rules over any set of
+%% exports, given as a list so that the property knows nothing of how they are
+%% kept.
+-export([exporter_of/2, exported_below/2]).
 -endif.
 
 -behaviour(gen_server).
@@ -67,6 +68,7 @@ to `send/2` are still open here when it returns.
     export/2,
     export/3,
     unexport/2,
+    children/2,
     send/2,
     reply/3
 ]).
@@ -235,6 +237,31 @@ unexport(Connection, Path) ->
     gen_server:call(Connection, {unexport, Path, self()}).
 
 -doc """
+The names of what is exported below an object path.
+
+They are the next path element of every path exported below `Path`, sorted, each
+once: names and not paths, as the `<node>` elements of the introspection data
+hold them. With `/org/example/a` and `/org/example/b/c` exported:
+
+| `Path` | `children/2` |
+|---|---|
+| `/` | `[<<"org">>]` |
+| `/org/example` | `[<<"a">>, <<"b">>]` |
+| `/org/example/b` | `[<<"c">>]` |
+| `/org/example/a` | `[]` |
+
+Every export of the connection counts, whichever process made it, with
+`export/2` or with `subtree`. The paths inside of a subtree are known to its
+owner only, and are not there.
+
+`Path` need not be exported. One that leads to no export has no children, and
+neither has one that is not a valid object path.
+""".
+-spec children(connection(), Path :: binary()) -> [Name :: binary()].
+children(Connection, Path) ->
+    gen_server:call(Connection, {children, Path}).
+
+-doc """
 Send given message to the D-Bus peer.
 
 The serial is allocated here, whatever the message type: calls, replies and
@@ -347,6 +374,8 @@ handle_call({export, Kind, Path, Pid}, _From, State) ->
 handle_call({unexport, Path, Pid}, _From, State) ->
     {Reply, State1} = remove_export(Path, Pid, State),
     {reply, Reply, State1};
+handle_call({children, Path}, _From, #state{exports = Exports} = State) ->
+    {reply, children_of(Path, Exports), State};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
@@ -679,6 +708,31 @@ parent_path(<<"/", _/binary>> = Path) ->
 parent_path(_NotAPath) ->
     none.
 
+%% The next element of every exported path that is below this one. The separator
+%% is part of what they share, which is what keeps `/a/b' from being above
+%% `/a/bc'. The root ends with it already, and is the one path that can be found
+%% below itself.
+%%
+%% The path is checked first: the empty binary would be taken for the root.
+-spec children_of(term(), exports()) -> [binary()].
+children_of(Path, Exports) ->
+    case valid_path(Path) of
+        true ->
+            Above = with_separator(Path),
+            Size = byte_size(Above),
+            lists:usort([
+                hd(binary:split(Below, <<"/">>))
+             || {_Kind, <<Start:Size/binary, Below/binary>>} <- maps:keys(Exports),
+                Start =:= Above,
+                Below =/= <<>>
+            ]);
+        false ->
+            []
+    end.
+
+with_separator(<<"/">>) -> <<"/">>;
+with_separator(Path) -> <<Path/binary, "/">>.
+
 remove_exports_of(Pid, #state{exports = Exports, monitors = Monitors} = State) ->
     State#state{
         exports = maps:filter(fun(_Path, Owner) -> Owner =/= Pid end, Exports),
@@ -775,7 +829,16 @@ reader_loop(Conn, Parent) ->
 -spec exporter_of(Path :: binary(), [{export_kind(), Path :: binary(), Owner}]) ->
     {ok, Owner} | error.
 exporter_of(Path, Exports) ->
-    find_exporter(Path, #{{Kind, Exported} => Owner || {Kind, Exported, Owner} <- Exports}).
+    find_exporter(Path, export_table(Exports)).
+
+-doc false.
+-spec exported_below(Path :: binary(), [{export_kind(), Path :: binary(), Owner :: term()}]) ->
+    [binary()].
+exported_below(Path, Exports) ->
+    children_of(Path, export_table(Exports)).
+
+export_table(Exports) ->
+    #{{Kind, Exported} => Owner || {Kind, Exported, Owner} <- Exports}.
 
 %%% What these pin, which is the framing contract rather than the socket:
 %%%
@@ -1114,6 +1177,48 @@ route_to_a_subtree_test_() ->
             {deliver, tree},
             route(Call, #{{exact, <<"/org/example">>} => object, {subtree, <<"/org">>} => tree})
         )
+    ].
+
+%% The table of `docs/serving-objects.md', "What is exported below a path".
+children_test_() ->
+    State = #state{
+        exports = #{
+            {exact, <<"/org/example/a">>} => one,
+            {exact, <<"/org/example/b/c">>} => other
+        }
+    },
+    [
+        {
+            binary_to_list(Path),
+            ?_assertEqual({reply, Names, State}, handle_call({children, Path}, from, State))
+        }
+     || {Path, Names} <- [
+            {<<"/">>, [<<"org">>]},
+            {<<"/org/example">>, [<<"a">>, <<"b">>]},
+            {<<"/org/example/b">>, [<<"c">>]},
+            {<<"/org/example/a">>, []},
+            {<<"/org/ex">>, []},
+            {<<"/nowhere">>, []}
+        ]
+    ].
+
+children_of_both_kinds_test_() ->
+    Both = #{{exact, <<"/a/b">>} => object, {subtree, <<"/a/b">>} => tree},
+    [
+        %% One path exported twice is one name.
+        ?_assertEqual([<<"b">>], children_of(<<"/a">>, Both)),
+        ?_assertEqual([<<"b">>], children_of(<<"/a">>, maps:with([{subtree, <<"/a/b">>}], Both))),
+        %% What a subtree holds is its owner's to say.
+        ?_assertEqual([], children_of(<<"/a/b">>, Both)),
+        %% The root is not below itself.
+        ?_assertEqual([<<"a">>], children_of(<<"/">>, Both#{{subtree, <<"/">>} => root}))
+    ].
+
+children_of_an_invalid_path_test_() ->
+    Exports = #{{exact, <<"/a/b">>} => object},
+    [
+        ?_assertEqual([], children_of(Path, Exports))
+     || Path <- [<<>>, <<"a">>, <<"/a/">>, <<"//">>, "/a", undefined]
     ].
 
 %% `Peer' is the connection's whatever is exported, and it is the interface

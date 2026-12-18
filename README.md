@@ -151,7 +151,8 @@ that sees the name can call an object that is not there yet.
 `dbus_connection:export/3` with `[subtree]` serves a path and every path below
 it, and a more specific export inside the subtree takes its own calls. A path
 has one process: a second one that exports it gets
-`{error, {already_exported, Pid}}`.
+`{error, {already_exported, Pid}}`. `dbus_connection:children/2` lists the names
+exported below a path, by any process, for an object that answers `Introspect`.
 
 An export lasts as long as its process and as its connection. When the
 connection is restarted the exports are gone, as are the names: a process that

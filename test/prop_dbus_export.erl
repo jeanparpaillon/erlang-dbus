@@ -1,6 +1,6 @@
 -module(prop_dbus_export).
 -moduledoc """
-Which process a method call belongs to.
+Which process a method call belongs to, and what is exported below a path.
 
 `dbus_connection` routes a call from its object path and from what was
 exported, and `docs/serving-objects.md`, "Routing a call", says how: the
@@ -14,6 +14,10 @@ to the root and takes the first subtree it meets, and the oracle takes every
 subtree that is a prefix of the path and keeps the longest. Do not replace it
 with a call into `dbus_connection`.
 
+"What is exported below a path", in the same document, has its oracle too: it
+splits every exported path into its elements and takes the one that follows
+those of the path, where the connection compares the bytes of the two paths.
+
 The paths are drawn from four element names, two of which share a prefix, and
 are at most four elements deep, so that a path meets its own exports, their
 parents, and names that only look alike, far more often than random strings
@@ -23,7 +27,8 @@ would.
 -include_lib("proper/include/proper.hrl").
 
 -export([
-    prop_route_picks_the_most_specific_export/0
+    prop_route_picks_the_most_specific_export/0,
+    prop_children_are_the_next_elements/0
 ]).
 
 prop_route_picks_the_most_specific_export() ->
@@ -42,8 +47,24 @@ prop_route_picks_the_most_specific_export() ->
         end
     ).
 
+prop_children_are_the_next_elements() ->
+    ?FORALL(
+        {Exports, Path},
+        {exports(), path()},
+        begin
+            Expected = expected_children(Path, Exports),
+            Actual = dbus_connection:exported_below(Path, Exports),
+            ?WHENFAIL(
+                io:format("path ~ts~nexports ~p~nexpected ~p, got ~p~n", [
+                    Path, Exports, Expected, Actual
+                ]),
+                collect({children, length(Expected)}, Expected =:= Actual)
+            )
+        end
+    ).
+
 %%%
-%%% The oracle
+%%% The oracles
 %%%
 
 expected(Path, Exports) ->
@@ -61,6 +82,16 @@ expected(Path, Exports) ->
                 Sorted -> {ok, element(2, lists:last(Sorted))}
             end
     end.
+
+expected_children(Path, Exports) ->
+    Above = path_elements(Path),
+    lists:usort([
+        lists:nth(length(Above) + 1, Elements)
+     || {_Kind, Exported, _Owner} <- Exports,
+        Elements <- [path_elements(Exported)],
+        length(Elements) > length(Above),
+        lists:prefix(Above, Elements)
+    ]).
 
 path_elements(<<"/">>) ->
     [];

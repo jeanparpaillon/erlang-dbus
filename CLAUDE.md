@@ -139,7 +139,8 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   `org.freedesktop.DBus.Peer`, on any path and before the exports are read
   (`dbus_peer`), and one to a path nobody exported, with
   `org.freedesktop.DBus.Error.UnknownObject`. A method call is never published
-  to subscribers.
+  to subscribers. `dbus_connection:children/2` lists the names exported below a
+  path, by any process; answering `Introspect` with them is the exporter's.
 - **Everything else** (signals, unmatched replies) goes to **every** process
   that called `dbus_connection:subscribe/1`. The connection holds its
   subscribers itself, as it does its exports: connections share no process, so
