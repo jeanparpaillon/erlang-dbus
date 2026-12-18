@@ -49,6 +49,74 @@ bus unchanged.
 Rules belong to the connection: every subscriber of a connection receives what
 any of its rules matches, and they are gone when the connection closes.
 
+# Serving an object
+
+A process serves an object by exporting its path on the connection. The method
+calls to that path are then delivered to that process, and to no other. With
+the bus started as in the example above:
+
+```erlang
+-module(greeter).
+-include_lib("dbus/include/dbus.hrl").
+-export([start/1]).
+
+start(Bus) ->
+    Conn = dbus:get_conn(Bus),
+    ok = dbus_connection:export(Conn, <<"/com/example/Greeter">>),
+    {ok, _} = dbus_bus:request_name(dbus:get_proxy(Bus), <<"com.example.Greeter">>),
+    loop(Conn).
+
+loop(Conn) ->
+    receive
+        {dbus, Conn, method_call, _Serial, Call} ->
+            ok = dbus_connection:reply(Conn, Call, answer(Call)),
+            loop(Conn)
+    end.
+
+answer(Call) ->
+    case dbus_message:find_field(?FIELD_MEMBER, Call) of
+        <<"Hello">> ->
+            dbus_method_return:build(Call, [string], [<<"Hello, world">>]);
+        _ ->
+            dbus_error:unknown_method(Call)
+    end.
+```
+
+```sh
+$ dbus-send --session --print-reply --dest=com.example.Greeter \
+    /com/example/Greeter com.example.Greeter.Hello
+   string "Hello, world"
+```
+
+Who answers what:
+
+- **A path nobody exported** is answered by the connection, with
+  `org.freedesktop.DBus.Error.UnknownObject`.
+- **Everything on an exported path** is answered by its process, the calls it
+  does not take included: the connection knows nothing of interfaces and
+  members. `dbus_error:unknown_method/1` and `unknown_interface/1` build those
+  refusals, `dbus_error:build/3` any other error, and
+  `dbus_method_return:build/3` a result, whose body is the list of its
+  arguments.
+- **A call flagged `NO_REPLY_EXPECTED`** gets no reply of either kind.
+  `dbus_connection:reply/3` sends nothing for one, so a handler builds its
+  answer without looking at the flag.
+
+Export the objects first and request the name last: in the other order, a peer
+that sees the name can call an object that is not there yet.
+
+`dbus_connection:export/3` with `[subtree]` serves a path and every path below
+it, and a more specific export inside the subtree takes its own calls. A path
+has one process: a second one that exports it gets
+`{error, {already_exported, Pid}}`.
+
+An export lasts as long as its process and as its connection. When the
+connection is restarted the exports are gone, as are the names: a process that
+serves an object watches the connection and exports again on the new one.
+
+A `dbus_proxy` callback module serves an object in the same way, by exporting
+its path in `init/2` and answering in `handle_dbus_method_call/2`.
+
 # Unix file descriptor passing
 
 Supported on `unix:` transports, and only there: `tcp:` and `nonce-tcp:` sockets

@@ -57,7 +57,8 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE` and
 `dbus_client_SUITE`. They **skip rather than fail**
 when those are missing, so a green run is not proof they ran; CI wraps it as
-`dbus-run-session -- rebar3 ct`.
+`dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE` also skips
+without `dbus-send`.
 
 ## Tests
 
@@ -69,17 +70,21 @@ Three kinds, in three places:
   holds the generators and the oracles transcribed from the specification
   (`alignment/1`, `fixed_width/1`, `spec_figure/0`). Those oracles deliberately
   duplicate knowledge the marshaller has: do not replace them with calls into
-  `dbus_marshaller`.
+  `dbus_marshaller`. The oracle of `prop_dbus_export` is written the same way,
+  from `docs/serving-objects.md`.
 - **Common Test** suites are `test/*_SUITE.erl` and talk to a real `dbus-daemon`.
   `dbus_client_SUITE` is the one that goes through the entry point,
   `dbus:start_link/1,2`; the others start `dbus_connection` themselves. All of
   them skip without a `unix:` session bus, the `tcp` group of
-  `dbus_unix_fd_SUITE` excepted.
+  `dbus_unix_fd_SUITE` excepted. `dbus_export_object` is the `dbus_proxy`
+  callback module `dbus_export_SUITE` serves an object with.
+- **Non-delivery is never asserted by waiting.** A case sends what must not
+  arrive before something that must, and looks at what arrives first.
 
 PropEr is GPL-3.0 and this application is Apache-2.0, so PropEr must stay in the
 `test` profile. `rebar.config` defines `TEST` explicitly for that profile because
-`rebar3 proper` does not inject it; the properties call internal marshaller
-functions that are only exported under `TEST`.
+`rebar3 proper` does not inject it; the properties call internal functions
+that are only exported under `TEST`.
 
 ## Architecture
 
@@ -105,9 +110,11 @@ The layers, bottom up. Each one only knows the one below it.
 5. **Connection** — `dbus_connection` is a `gen_server` owning one transport. It
    connects and authenticates **synchronously in `init/1`**, trying each address
    in turn, then spawns a linked reader process that forwards raw data to it.
-   It frames messages, allocates every outgoing serial, and dispatches.
+   It frames messages, allocates every outgoing serial, and dispatches. It
+   also holds which process exported which object path.
 6. **Proxy** — `dbus_proxy` is a behaviour (a `gen_server` wrapping a callback
-   module) that subscribes to a connection and receives its messages.
+   module) that subscribes to a connection and receives its messages. A
+   callback module that exports a path in `init/2` serves that object.
    `dbus_bus` is the one implementation shipped: it sends `Hello` in `init/2`
    and exposes `RequestName`, `AddMatch` and `RemoveMatch` (`dbus_match` writes
    the rule string).
@@ -124,11 +131,25 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
 - **Replies** (`method_return`, `error`): `dbus_connection:send/2` records
   `{Serial, From}` in an ETS table for each method call that expects a reply.
   The reply goes straight to the process that called `send/2`.
-- **Everything else** (signals, incoming method calls, unmatched replies) is
-  published through `dbus_pubsub` (a `pg` scope) to **every** process that
-  called `dbus_connection:subscribe/1`. There is no filtering by path,
-  interface or member on this side: a match rule added through `dbus_bus`
-  belongs to the connection, so every subscriber sees what any rule matches.
+- **Method calls** go to the one process that exported their object path with
+  `dbus_connection:export/2,3`: the exact export first, then the longest
+  subtree that contains the path. Routing reads `PATH` and nothing else. A
+  call to a path nobody exported is answered by the connection, with
+  `org.freedesktop.DBus.Error.UnknownObject`, and is the only call the
+  connection answers. A method call is never published to subscribers.
+- **Everything else** (signals, unmatched replies) is published through
+  `dbus_pubsub` (a `pg` scope) to **every** process that called
+  `dbus_connection:subscribe/1`. There is no filtering by path, interface or
+  member on this side: a match rule added through `dbus_bus` belongs to the
+  connection, so every subscriber sees what any rule matches.
+
+The process that receives a method call owns its reply, whatever the call is,
+`UnknownInterface` and `UnknownMethod` included. It answers with
+`dbus_connection:reply/3`, which sends nothing for a call flagged
+`NO_REPLY_EXPECTED`. An export lasts as long as its process and as the
+connection: after a connection restart, a serving process exports again.
+`docs/serving-objects.md` has the design, and the README section "Serving an
+object" is the user-facing contract.
 
 Because replies go to the sending process, `dbus_rpc:call/2,3` must run in the
 process that will wait for the answer: it does a selective `receive` on the
@@ -150,8 +171,6 @@ README section "Unix file descriptor passing" is the user-facing contract.
 Do not assume these exist; each has an open GitHub issue.
 
 - Building and emitting signals: `dbus_signal` only has `cast/1` (#49).
-- Routing incoming method calls to one object, and replying
-  `UnknownObject`/`UnknownMethod` when nobody handles a call (#50).
 - `org.freedesktop.DBus.Peer` (#51). The other standard interfaces
   (`Properties`, `Introspectable`, `ObjectManager`) need an interface contract
   and are ex_dbus's, not this library's (#52 has the scope of each repository).
@@ -160,6 +179,9 @@ Do not assume these exist; each has an open GitHub issue.
 
 - Names, paths, interfaces and members are **binaries**, not atoms or strings.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
+  A body given to a builder is always the list of its arguments.
+- A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
+  marshaller writes both.
 - Code is formatted with `erlfmt` and compiled with `warning_as_error`.
 - `elvis.config`: every disabled rule is deliberate and commented. Fix a new
   violation in the code, not by relaxing the config.

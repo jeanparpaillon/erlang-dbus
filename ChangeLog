@@ -1,11 +1,30 @@
 1.0.0 Jean Parpaillon <jean@parpaillon.info>
 
 	Features:
+	- Serve objects: dbus_connection:export/2,3 and unexport/2 route a
+	  method call to the one process that exported its path or a subtree
+	  containing it; a path nobody exported is answered UnknownObject;
+	  dbus_connection:reply/3 answers a call, and keeps quiet for
+	  NO_REPLY_EXPECTED (#50)
+	- dbus_error:unknown_object/1, unknown_interface/1, unknown_method/1
 	- Support UNIX FD passing
 	- Match rules: dbus_bus:add_match/2 and remove_match/2 (#46)
 	- Enable multiple auth mechanisms negotiation
 	- Connection now loop over possible addresses
 	- Support transport nonce-tcp 
+
+	Fixes:
+	- dbus_error:build/3 and dbus_method_return:build/3 built replies
+	  that did not marshal
+	- dbus_connection:send/2 returns {error, {marshal, Reason}} for a
+	  message that does not marshal, where the connection stopped
+
+	Breaking, for code written against earlier commits of this branch:
+	- A subscriber no longer receives method calls: export the path
+	- The body given to dbus_error:build/3 and
+	  dbus_method_return:build/3 is the list of arguments
+	- handle_dbus_method_call/2 no longer accepts {error, Reason}:
+	  answer {reply, dbus_error:unknown_method(Call), State}
 
 	Quality:
 	- Migrate to modern edoc

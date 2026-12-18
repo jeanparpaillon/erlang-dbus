@@ -18,7 +18,7 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6 |
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -35,7 +35,7 @@ gh issue list -R jeanparpaillon/erlang-dbus --state all \
 
 ## Decided, not to reopen
 
-From `docs/serving-objects.md`, §3 and §7.
+From `docs/serving-objects.md`, §2 and §6.
 
 - Exports are held by the connection, per process. The calling process is the
   one exported; there is no pid argument.
@@ -83,8 +83,9 @@ From `docs/serving-objects.md`, §3 and §7.
 
 ## Order and checks
 
-7.1 and 7.2 first, in either order. 7.3 needs 7.1. 7.4 and 7.5 need 7.3 and
-are independent of each other. 7.6 is last and closes #50.
+The tasks of #50 are 7.1 to 7.6, and those of #49 and #51 take the numbers
+after them: the next one is asked of the tracker (`draft-issue`, "Workstreams
+and numbers").
 
 Before a task is done:
 
@@ -99,8 +100,8 @@ proves they ran: read its output for skipped cases.
 
 ## When the workstream is done
 
-- `docs/serving-objects.md` stays, as the design: its state line says
-  implemented, and its "Today" and "Tasks" sections are removed (7.6).
+- `docs/serving-objects.md` stays, as the design: it says what the code
+  does, and is corrected with the code.
 - The row of workstream 7 stays in the `draft-issue` skill: its numbers are
   used.
 - This skill is removed once #49, #50 and #51 are closed. Until then, the
