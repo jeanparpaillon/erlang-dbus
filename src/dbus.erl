@@ -109,26 +109,42 @@ proxy_ref(Address) ->
 conn_ref(Address) ->
     derive_name(Address, <<"_conn">>).
 
+-spec resolve_address(address()) -> binary().
 resolve_address(system) ->
-    case os:getenv("DBUS_SYSTEM_BUS_ADDRESS") of
+    case env_address("DBUS_SYSTEM_BUS_ADDRESS") of
         false ->
             % As of https://dbus.freedesktop.org/doc/dbus-specification.html#message-bus-overview
             % If the environment variable is not set, fall back to the default system bus socket.
             <<"unix:path=/var/run/dbus/system_bus_socket">>;
-        Addr ->
-            Addr
+        Address ->
+            Address
     end;
 resolve_address(session) ->
-    case os:getenv("DBUS_SESSION_BUS_ADDRESS") of
+    case env_address("DBUS_SESSION_BUS_ADDRESS") of
         false ->
             {ok, Uid} = dbus_auth:detect_uid(),
             BinUid = integer_to_binary(Uid),
             <<"unix:path=/run/user/", BinUid/binary, "/bus">>;
-        Addr ->
-            Addr
+        Address ->
+            Address
     end;
 resolve_address(Address) when is_binary(Address) ->
     Address.
+
+%% `os:getenv/1' answers a character list, and an address is a binary
+%% everywhere in this library: `dbus_address:parse/1' answers
+%% `{error, {badarg, _}}' for the list, so a bus named by its variable -- the
+%% first place "Well-known Message Bus Instances" says to look -- could not be
+%% reached at all, while the fallbacks above, written as binaries, could.
+%%
+%% Nothing is lost on the way: an address is ASCII, "Server Addresses" having
+%% every other byte of a value percent-escaped.
+-spec env_address(string()) -> binary() | false.
+env_address(Name) ->
+    case os:getenv(Name) of
+        false -> false;
+        Value -> unicode:characters_to_binary(Value)
+    end.
 
 -spec get_children(address(), child_id()) ->
     undefined
@@ -147,3 +163,67 @@ get_children(Address, Id) ->
         exit:_Reason ->
             undefined
     end.
+
+%%%
+%%% Tests
+%%%
+-ifdef(TEST).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%%% What these pin is the type, not the address: `os:getenv/1' answers a
+%%% character list and `dbus_address:parse/1' takes a binary. So each variable
+%%% is read set and unset, and what comes back set is given to the parser.
+%%%
+%%% The environment is the VM's: every test puts back what it found.
+
+session_address_from_the_environment_test() ->
+    with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/dbus-test,guid=00ff", fun() ->
+        Address = resolve_address(session),
+        ?assertEqual(<<"unix:path=/tmp/dbus-test,guid=00ff">>, Address),
+        ?assertMatch({ok, [#dbus_address{scheme = <<"unix">>}]}, dbus_address:parse(Address))
+    end).
+
+system_address_from_the_environment_test() ->
+    with_env("DBUS_SYSTEM_BUS_ADDRESS", "tcp:host=localhost,port=1234", fun() ->
+        Address = resolve_address(system),
+        ?assertEqual(<<"tcp:host=localhost,port=1234">>, Address),
+        ?assertMatch({ok, [#dbus_address{scheme = <<"tcp">>}]}, dbus_address:parse(Address))
+    end).
+
+%% `DBUS_SESSION_BUS_ADDRESS' "holds alternatives to be tried in order"
+%% (docs/arch.md): the list survives the conversion as a list.
+several_addresses_from_the_environment_test() ->
+    with_env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/a;tcp:host=localhost,port=1", fun() ->
+        ?assertMatch({ok, [_, _]}, dbus_address:parse(resolve_address(session)))
+    end).
+
+session_fallback_test() ->
+    with_env("DBUS_SESSION_BUS_ADDRESS", false, fun() ->
+        {ok, Uid} = dbus_auth:detect_uid(),
+        Expected = iolist_to_binary(["unix:path=/run/user/", integer_to_list(Uid), "/bus"]),
+        ?assertEqual(Expected, resolve_address(session))
+    end).
+
+system_fallback_test() ->
+    with_env("DBUS_SYSTEM_BUS_ADDRESS", false, fun() ->
+        ?assertEqual(<<"unix:path=/var/run/dbus/system_bus_socket">>, resolve_address(system))
+    end).
+
+given_address_is_left_alone_test() ->
+    ?assertEqual(<<"unix:path=/tmp/given">>, resolve_address(<<"unix:path=/tmp/given">>)).
+
+%% `false' for a variable that must not be set.
+with_env(Name, Value, Fun) ->
+    Was = os:getenv(Name),
+    set_env(Name, Value),
+    try
+        Fun()
+    after
+        set_env(Name, Was)
+    end.
+
+set_env(Name, false) -> os:unsetenv(Name);
+set_env(Name, Value) -> os:putenv(Name, Value).
+
+-endif.

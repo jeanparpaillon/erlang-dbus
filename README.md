@@ -13,7 +13,7 @@ The erlang platform needs an erlang native implementation.
 # Example
 
 ```erlang
-Bus = system,  % or `session` or any valid D-Bus address string
+Bus = system,  % or `session`, or an address as a binary: <<"unix:path=/run/user/1000/bus">>
 dbus:start_link(Bus),
 BusProxy = dbus:get_proxy(Bus),
 dbus_bus:request_name(BusProxy, <<"com.example">>).

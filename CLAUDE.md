@@ -54,7 +54,8 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 ```
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
-session bus, as does all of `dbus_bus_SUITE`. They **skip rather than fail**
+session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE` and
+`dbus_client_SUITE`. They **skip rather than fail**
 when those are missing, so a green run is not proof they ran; CI wraps it as
 `dbus-run-session -- rebar3 ct`.
 
@@ -70,8 +71,10 @@ Three kinds, in three places:
   duplicate knowledge the marshaller has: do not replace them with calls into
   `dbus_marshaller`.
 - **Common Test** suites are `test/*_SUITE.erl` and talk to a real `dbus-daemon`.
-  `dbus_client_SUITE` is an empty placeholder. Both real suites skip without
-  a `unix:` session bus.
+  `dbus_client_SUITE` is the one that goes through the entry point,
+  `dbus:start_link/1,2`; the others start `dbus_connection` themselves. All of
+  them skip without a `unix:` session bus, the `tcp` group of
+  `dbus_unix_fd_SUITE` excepted.
 
 PropEr is GPL-3.0 and this application is Apache-2.0, so PropEr must stay in the
 `test` profile. `rebar.config` defines `TEST` explicitly for that profile because
