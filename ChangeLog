@@ -38,6 +38,8 @@
 	  (y), or is shorter than its signature says, froze the connection: it
 	  was taken for one still arriving. And a message cut by the socket
 	  inside its header could stop it (#87)
+	- An array of dicts, such as aa{sv}, stopped the connection that
+	  received it, and could not be sent (#88)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path

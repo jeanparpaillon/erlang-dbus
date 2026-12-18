@@ -1118,7 +1118,9 @@ padding(signature) -> 1;
 padding({array, _Type}) -> 4;
 padding({struct, _Types}) -> 8;
 padding(variant) -> 1;
-padding(dict) -> 4.
+%% `a{kv}' is an array: it is its entries that are aligned to 8, as structs are
+%% ("Marshalling containers").
+padding({dict, _KeyType, _ValueType}) -> 4.
 
 -spec pad(Size :: dbus_type() | integer(), MessagePos :: integer()) ->
     PaddingBits :: integer().
@@ -1139,7 +1141,8 @@ pad(Size, Pos) when is_integer(Size) ->
 pad(Type, Pos) when
     is_atom(Type);
     array =:= element(1, Type);
-    struct =:= element(1, Type)
+    struct =:= element(1, Type);
+    dict =:= element(1, Type)
 ->
     pad(padding(Type), Pos).
 
@@ -1357,6 +1360,39 @@ every_cut_is_more_test_() ->
             ?assertEqual({ok, [Msg], Cut}, unmarshal_data(<<Bin/binary, Cut/binary>>))
         end}
      || N <- lists:seq(1, byte_size(Bin) - 1)
+    ].
+
+%% `aa{sv}', laid out by hand from "Marshalling containers": a dict is aligned to
+%% 4 by its length word and its entries to 8. The padding between the two is in
+%% the length of the outer array, and not in that of the dict.
+array_of_dicts_test_() ->
+    Type = {array, {dict, string, variant}},
+    Seven = #{<<"a">> => #dbus_variant{type = byte, value = 7}},
+    Two = #{<<"b">> => #dbus_variant{type = uint32, value = 2}},
+    [
+        {Name, [
+            ?_assertEqual(Bytes, iolist_to_binary(element(1, marshal_list([Type], [Dicts])))),
+            ?_assertEqual(
+                {ok, {Decoded}, <<>>, byte_size(Bytes)}, unmarshal_tuple([Type], Bytes, $l)
+            )
+        ]}
+     || {Name, Dicts, Decoded, Bytes} <- [
+            {"none", [], [], <<0:32>>},
+            {"an empty one", [#{}], [#{}], <<4:32/little, 0:32>>},
+            %% The second length word ends at 12, and is padded to 16 although no
+            %% entry follows.
+            {"two empty ones", [#{}, #{}], [#{}, #{}], <<12:32/little, 0:32, 0:32, 0:32>>},
+            %% The entries start at 8 and at 24. The first dict ends at 18, and the
+            %% length word of the second is at 20.
+            {"two", [Seven, Two], [#{<<"a">> => 7}, #{<<"b">> => 2}], <<
+                36:32/little,
+                10:32/little,
+                (<<1:32/little, "a", 0, 1, "y", 0, 7>>)/binary,
+                0:16,
+                16:32/little,
+                (<<1:32/little, "b", 0, 1, "u", 0, 0:24, 2:32/little>>)/binary
+            >>}
+        ]
     ].
 
 -endif.

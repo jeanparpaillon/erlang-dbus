@@ -116,7 +116,7 @@ type(Size) ->
     ?LAZY(
         union([
             type(0),
-            ?LET(T, ?SUCHTHAT(T0, type(Size div 2), is_array_element(T0)), {array, T}),
+            ?LET(T, type(Size div 2), {array, T}),
             ?LET(Ts, sub_types(Size), {struct, Ts}),
             ?LET({K, V}, {basic_type(), type(Size div 2)}, {dict, K, V})
         ])
@@ -124,16 +124,6 @@ type(Size) ->
 
 sub_types(Size) ->
     ?LET(N, integer(1, 3), vector(N, type(Size div 2))).
-
-%% One element type an array may not have here. It is a defect, not a rule of
-%% the protocol, and it is confined to arrays -- a dict nested anywhere else is
-%% generated as normal.
-%%
-%% BUG-5: `padding/1' has no `{dict,_,_}' clause and `pad/2' has no guard
-%% matching one, and an array is the only construct that consults the padding of
-%% its element type. An array of dicts is a function_clause in both directions.
-is_array_element({dict, _, _}) -> false;
-is_array_element(_) -> true.
 
 -doc """
 A complete signature.
@@ -266,10 +256,11 @@ fixed_width_typed_value() ->
 -doc """
 An array type, a value of it, and a starting position.
 
-The three element types `prop_array_length_excludes_padding' is stated over are
+The four element types `prop_array_length_excludes_padding' is stated over are
 drawn explicitly beside a general one: `byte' and `int64' are the extremes of
-element padding after the length word -- none and four bytes -- and a struct is
-the case where the element's alignment is stricter than anything it contains.
+element padding after the length word -- none and four bytes --, a struct is the
+case where the element's alignment is stricter than anything it contains, and a
+dict is the one aligned to 4 whose own content is aligned to 8.
 """.
 array_typed_value() ->
     ?LET(
@@ -283,7 +274,8 @@ array_element_type() ->
         byte,
         int64,
         ?LET(Ts, sub_types(4), {struct, Ts}),
-        ?SUCHTHAT(T, type(), is_array_element(T))
+        ?LET({K, V}, {basic_type(), type(2)}, {dict, K, V}),
+        type()
     ]).
 
 -doc """
