@@ -106,6 +106,7 @@ A task number is `<workstream>.<n>`. A workstream belongs to one repository.
 | Workstream | Repository |
 |---|---|
 | 6 — Testing | erlang-dbus |
+| 7 — Serving objects | erlang-dbus |
 
 - Numbers 1 to 5 were used before this table and are recorded nowhere in the
   repository or the tracker: do not reuse them without asking the user.

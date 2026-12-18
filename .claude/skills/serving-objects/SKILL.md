@@ -1,0 +1,107 @@
+---
+name: serving-objects
+description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
+---
+
+# Workstream 7: Serving objects
+
+The feature is
+[#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50): one method
+call, one process, one reply. It is a prerequisite of ex_dbus's server side
+(story #52, feature #53), and touches erlang-dbus only.
+
+## Read first
+
+1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then the
+   `draft-issue` skill, §5, to assign it and to close it.
+2. The design:
+
+   | Repository | Doc | Tasks |
+   |---|---|---|
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6 |
+
+3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
+
+**The code wins over the design** once a task is merged: read `src/` before
+relying on a section of the doc, and correct the doc where they differ.
+
+Whether a task is open or done is asked of `gh`, never read here:
+
+```sh
+gh issue list -R jeanparpaillon/erlang-dbus --state all \
+  --search "\"7.\" in:title" --json number,title,state \
+  --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
+```
+
+## Decided, not to reopen
+
+From `docs/serving-objects.md`, §3 and §7.
+
+- Exports are held by the connection, per process. The calling process is the
+  one exported; there is no pid argument.
+- Routing reads `PATH` and nothing else. The connection knows nothing of
+  interfaces, members or signatures.
+- The order is: `Peer` (#51), the exact export, the longest subtree, nobody.
+- The connection answers only for a path nobody exported, with
+  `UnknownObject`. Everything on an exported path is answered by its process.
+- No reply of either kind under `NO_REPLY_EXPECTED`.
+- A method call is not published to subscribers.
+- A second process exporting the same entry is refused.
+- The name is `export`.
+- The `{error, Reason}` return of `handle_dbus_method_call/2` is removed, not
+  declared.
+- A call in flight when its process exits is not answered for it.
+- A connection that eavesdrops is not handled.
+- `Introspect` on a path above an exported object is ex_dbus's, through a
+  subtree export. erlang-dbus answers none of these nodes and does not list
+  its exports.
+
+## Rules that are easy to break
+
+- **A caller never sets `SIGNATURE` or `UNIX_FDS`.** `marshal_message/1`
+  writes both. A builder that sets one builds a message that does not
+  marshal.
+- **A body is a list of arguments** on the way out, even for one argument.
+  It is on the way in that a one-argument body decodes to the bare value.
+- **Every outgoing message takes a serial from the connection's state**, the
+  connection's own `UnknownObject` included. A dispatch function that drops
+  the state reuses a serial.
+- **A call nobody takes delivery of still carries descriptors.** They are
+  closed with `discard_fds/2`, as for every undelivered message.
+- **A subtree matches on whole elements.** `/a/b` does not contain `/a/bc`.
+- **The oracle of `prop_dbus_export` is written from the doc**, not by
+  calling the routing function, as the oracles of `dbus_marshaller_gen` are
+  written from the specification.
+- **Non-delivery is never asserted by waiting.** The suites send the message
+  that must not arrive before one that must, and look at what arrives first
+  (`dbus_bus_SUITE`'s moduledoc).
+- **The error names are not in the specification.** They come from the
+  reference implementation's `dbus-protocol.h`; do not cite a section for
+  them.
+- **ex_dbus is not touched by this workstream.** It keeps its pin on
+  erlang-dbus until #53.
+
+## Order and checks
+
+7.1 and 7.2 first, in either order. 7.3 needs 7.1. 7.4 and 7.5 need 7.3 and
+are independent of each other. 7.6 is last and closes #50.
+
+Before a task is done:
+
+```sh
+make checks
+make tests
+dbus-run-session -- rebar3 ct
+```
+
+The suites skip without a session bus, so the third command is the one that
+proves they ran: read its output for skipped cases.
+
+## When the workstream is done
+
+- `docs/serving-objects.md` stays, as the design: its state line says
+  implemented, and its "Today" and "Tasks" sections are removed (7.6).
+- The row of workstream 7 stays in the `draft-issue` skill: its numbers are
+  used.
+- This skill is removed once #49, #50 and #51 are closed. Until then, the
+  rules above serve the tasks of #49 and #51.
