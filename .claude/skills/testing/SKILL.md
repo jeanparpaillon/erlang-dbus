@@ -1,0 +1,82 @@
+---
+name: testing
+description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant, marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
+---
+
+# Workstream 6: Testing
+
+It holds the property suite of the marshaller and the defects the tests found
+or should have found. It touches erlang-dbus only.
+
+## Read first
+
+1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, or
+   `docs/issues/6_<n>.md` before it is filed; then the `draft-issue` skill, §5,
+   to assign it and to close it.
+2. The design:
+
+   | Repository | Doc | Tasks |
+   |---|---|---|
+   | erlang-dbus | `docs/wire-format.md` | 6.13 to 6.18, for [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80) |
+   | erlang-dbus | none yet: to plan with [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) | 6.6 to 6.8 |
+
+3. `CLAUDE.md`, "Tests", and the moduledocs of `prop_dbus_marshaller` and
+   `dbus_marshaller_gen`.
+4. `docs/specifications.html`, "Marshaling (Wire Format)" and "Message Format".
+
+**The code wins over the design** once a task is merged: correct the doc where
+they differ. Whether a task is open or done is asked of `gh`, never read here:
+
+```sh
+gh issue list -R jeanparpaillon/erlang-dbus --state all \
+  --search "\"6.\" in:title" --json number,title,state \
+  --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
+```
+
+## Decided, not to reopen
+
+From `docs/wire-format.md`, §3.
+
+- Whether a message is complete is decided once, from its 16 fixed bytes. Past
+  that, a value that is too short is an error, never `more`.
+- An integer out of the range of its type is refused, not truncated.
+- The type a bare non-negative integer gets in a variant does not change: peers
+  see it.
+- A bare map in a variant is refused. No type is guessed for it.
+- A message of an unknown type is dropped by the connection, not by the
+  decoder, and `get_type/1` gets no new answer.
+- What is *invalid* in content (sizes, paths, names, UTF-8, type 0, serial 0)
+  is #83's, not #80's.
+
+## Rules that are easy to break
+
+- **`more` has two causes**: bytes missing from the message, and descriptors
+  still in flight. A third one freezes a connection without an error.
+- **The oracles never call the marshaller.** `alignment/1`, `fixed_width/1`,
+  `spec_figure/0` and the integer ranges are transcribed from the
+  specification.
+- **A fix takes its `BUG-n` workaround out** in the same commit: the property is
+  the test that was missing. Grep for the number in `test/`.
+- **`{dict, K, V}` is an array**, aligned to 4. Its entries are structs, aligned
+  to 8.
+- **A round trip proves nothing alone**: both halves can be wrong together. Add
+  bytes from the specification, from GLib, or a case that crosses a bus.
+- **The bus does not answer an invalid message**: it closes the connection of
+  its sender. A test of what is sent makes a call afterwards.
+- **`unmarshal_body/4` raises or returns an error; `unmarshal_data/1,2` only
+  return.** An error there stops the connection, which is wanted.
+- **PropEr stays in the `test` profile.**
+
+## Order and checks
+
+6.13 first. 6.13 to 6.16 all change `dbus_marshaller`: one after the other. 6.17
+is apart. 6.18 once 6.13 to 6.16 are merged.
+
+Before a task is done: `make checks`, `make tests PROPS_ITER=1000`, and
+`dbus-run-session -- rebar3 ct`, whose output has to show that no suite was
+skipped.
+
+## When the workstream is done
+
+- `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go.
+- This skill is removed once no task of the workstream is open.
