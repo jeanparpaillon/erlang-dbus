@@ -1,0 +1,221 @@
+---
+name: draft-issue
+description: Use when planning a task for erlang-dbus or ex_dbus, writing an issue draft in erlang-dbus docs/issues/, or filing one as a GitHub issue with gh - and when starting work on a filed issue or closing it from the commit that finishes it (Closes #NN, Part of #NN). Gives where issues go (one tracker, jeanparpaillon/erlang-dbus, for both repositories), the draft's fixed format, the workstream numbers, the workstream skill to create or update once the drafts are written, the submit steps, and the steps when a task is taken and when it is done.
+---
+
+# Drafting, filing, taking and closing a task
+
+Kept in erlang-dbus, the hub of the two repositories; ex_dbus links it as
+`.claude/skills/draft-issue`. Commands below run from the root of erlang-dbus
+(`../erlang-dbus` from ex_dbus).
+
+| Step | Skill | From → to |
+|---|---|---|
+| 1 | `user-story` | a story → features, ordered, in milestones |
+| 2 | `plan-feature` | one feature → its design and task list |
+| **3** | **`draft-issue`** | **one task → one issue** |
+
+## 1. One tracker
+
+**Every issue of both repositories is filed in `jeanparpaillon/erlang-dbus`.**
+
+- ex_dbus is a fork whose issues are disabled, and `gh` run inside it has no
+  default repository: it may offer the upstream. **Every `gh` call names
+  `-R jeanparpaillon/erlang-dbus`**, and nothing is ever filed in the upstream
+  of ex_dbus.
+- A task done in ex_dbus carries the label `ex_dbus`, and belongs to a
+  workstream whose name starts with `ex_dbus:` (§2).
+- Both repositories are public: code, docs, commit messages, issues and their
+  comments. Write a draft for a reader who was not in the session and knows
+  nothing outside the two repositories. No link to a private page.
+
+These are settings, and settings change: ask `gh repo view <repo> --json
+hasIssuesEnabled,defaultBranchRef` before relying on them.
+
+## 2. Draft
+
+A draft is `docs/issues/<number>.md` in erlang-dbus, named after the task's
+dotted number with underscores (`docs/issues/6_6.md` for task 6.6), whichever
+repository does the work. It links to its design doc and does not repeat it.
+The directory is tracked; a draft is removed once filed, the issue being the
+record.
+
+The commands of §4 read the draft line by line, so the format is fixed:
+
+```markdown
+# 6.6 — <title, phrased as the outcome>
+
+**Workstream:** 6 — Testing
+**Context:** [docs/arch.md](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/arch.md) §Transport
+**Requires:** [6.5]
+**State:** draft
+**Labels:** ex_dbus
+**Milestone:** <milestone title>
+**Parent:** #<feature issue>
+
+## What
+
+The problem, why it matters, what is deliberately out of scope.
+
+## Checklist
+
+- [ ] Concrete steps, naming modules and functions.
+
+## Acceptance
+
+- [ ] Observable results that prove the task is done.
+```
+
+- The first line is `# <number> — <title>`. That line, minus `# `, becomes the
+  issue title, so the number ends up in the title.
+- The header lines must start with exactly `**Workstream:** `, `**Context:** `,
+  `**Requires:** ` and `**State:** `, each on its own line.
+- `**Context:**` is copied into the issue as written, and a relative link does
+  not resolve there: cite a doc by its GitHub URL, on branch `next` in both
+  repositories
+  (`https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md`).
+  The D-Bus specification is cited by section name, as the code comments do
+  (`docs/specifications.html` §Header Fields).
+- `**Requires:**` lists task numbers in brackets (`[6.5]`). Each becomes a
+  blocked-by link to the issue whose title holds that number. Write
+  `none — <reason>` when there are none. An issue filed without a number
+  (#49, #50, #51) cannot be named there: link it in the body, and add the
+  relation after filing (`gh issue edit <n> -R <tracker> --add-blocked-by 50`).
+- `**Labels:**`, `**Milestone:**` and `**Parent:**` are optional, each at most
+  once, after `State:`. They are not copied into the issue's body: they say
+  which flags to pass when the issue is filed (§4). Labels and milestones must
+  exist on GitHub. `Parent:` is the feature issue the task belongs to
+  (`user-story`).
+- Everything from the first `## ` line onward becomes the issue body, with
+  Workstream and Context added above it. The other header lines are not
+  copied.
+- A line of code is cited by a permalink (with the commit's hash), as #49 to
+  #51 do: a link on a branch moves with the next commit.
+- **Acceptance names the test that proves it**: a Common Test case run under
+  `dbus-run-session`, a property at a given `-n`, an ExUnit test. In
+  erlang-dbus the suites that need a bus *skip* without one, so "the tests
+  pass" proves nothing by itself (CLAUDE.md, "Commands").
+- Iterate on the draft as much as needed: nothing is filed until it is
+  submitted.
+
+### Workstreams and numbers
+
+A task number is `<workstream>.<n>`. A workstream belongs to one repository.
+
+| Workstream | Repository |
+|---|---|
+| 6 — Testing | erlang-dbus |
+
+- Numbers 1 to 5 were used before this table and are recorded nowhere in the
+  repository or the tracker: do not reuse them without asking the user.
+- A new workstream takes the next free number, from 7, and a row here. An
+  ex_dbus workstream is named `ex_dbus: <subject>`.
+- The next task number in a workstream is one above the highest in use, in the
+  drafts and in the tracker:
+
+  ```sh
+  ls docs/issues
+  gh issue list -R jeanparpaillon/erlang-dbus --state all --limit 200 \
+    --search "6. in:title" --json number,title --jq '.[] | "#\(.number) \(.title)"'
+  ```
+
+## 3. Workstream skill
+
+Once the drafts of a batch are written, the workstream gets a skill, so that a
+session picking up any of its tasks starts with the context the planning
+session had.
+
+- **New workstream:** create `.claude/skills/<name>/SKILL.md` in erlang-dbus,
+  `<name>` being the workstream's subject in kebab case, not its number. For
+  an ex_dbus workstream, link it there too:
+  `ln -s ../../../erlang-dbus/.claude/skills/<name> .claude/skills/<name>`.
+- **Tasks added to an existing workstream:** find its skill
+  (`grep -l "Workstream <n>" .claude/skills/*/SKILL.md`) and update it. Do not
+  create a second skill for the same workstream.
+
+What the skill holds, and what it does not:
+
+- `description:` (frontmatter) says *when* to use it: "a workstream <n> task
+  (<name>) in <repository>", then the concepts, modules and functions a
+  request would mention. It decides whether the skill loads; make it specific.
+- **Read first:** the task (`gh issue view <n> -R jeanparpaillon/erlang-dbus`,
+  or `docs/issues/<n>_*.md` before it is filed; then §5), the plan and each
+  repository's doc, as a table of repository, doc and task numbers. **The code
+  wins over a plan** once a task is merged.
+- **Never a task's state.** A skill names tasks; whether one is open or done
+  is asked of `gh` when it matters, never written. Rules that depend on a task
+  ("7.4 once 7.2 is merged") are not states and stay.
+- **Decided, not to reopen:** the plan's settled items and its out of scope,
+  one line each.
+- **Rules that are easy to break**, per task or per topic. Check them against
+  the code while writing; a list the code contradicts is written as "grep for
+  it, do not trust the list".
+- The order, and the checks before a task is done.
+- **When the workstream is done:** what is kept, moved and removed, including
+  this skill and its links.
+- Pointers, not copies: the skill links the plan and the docs.
+
+## 4. Submit
+
+Submitting is the user's decision: file a draft when they ask, not when it is
+written. There is no script: the issue is filed with `gh`, from the root of
+erlang-dbus.
+
+```sh
+R=jeanparpaillon/erlang-dbus
+f=docs/issues/7_1.md
+title=$(sed -n '1s/^# //p' "$f")
+ws=$(sed -n 's/^\*\*Workstream:\*\* //p' "$f")
+ctx=$(sed -n 's/^\*\*Context:\*\* //p' "$f")
+
+# The issue of each Requires: number. Read the titles: the search is loose.
+for n in $(sed -n 's/^\*\*Requires:\*\* //p' "$f" | grep -o '\[[0-9.]*\]' | tr -d '[]'); do
+  gh issue list -R $R --state all --search "\"$n\" in:title" \
+    --json number,title --jq ".[] | \"$n: #\(.number) \(.title)\""
+done
+
+{ printf '## Workstream: %s\n## Context: %s\n\n' "$ws" "$ctx"; sed -n '/^## /,$p' "$f"; } |
+  gh issue create -R $R --title "$title" --body-file - --type Task \
+    --label ex_dbus --milestone "<title>" --parent <feature URL> --blocked-by <n>,<n>
+```
+
+- `--label`, `--milestone` and `--parent` come from the draft's optional
+  lines; leave out the flags it has no line for. The issue types of the
+  tracker are `Task`, `Bug` and `Feature`.
+- `--blocked-by` takes the issue numbers the loop printed, one per `Requires:`
+  entry. A number with no issue stops here: **file dependencies before the
+  tasks that need them.**
+- Create a missing label or milestone first, and say so:
+  `gh label create ex_dbus -R $R --description "Done in ex_dbus"`.
+- Keep the URL `gh` prints. Do not look the issue up by search right after
+  filing it: the index lags.
+- Then `git rm` the draft, and commit the removal.
+- The commands use no positional shell parameter, and none must be added: when
+  this skill is run with arguments, they are replaced by the arguments' words.
+
+## 5. Taking a task, closing it
+
+**When you start on an issue, assign it**, before the first change:
+
+```sh
+gh issue edit <n> -R jeanparpaillon/erlang-dbus --add-assignee @me
+```
+
+If it is already assigned, another session may hold it: ask before working on
+it too.
+
+**The commit that finishes the task closes the issue.**
+
+- **In erlang-dbus:** `Closes #NN` on a line of its own at the end of the
+  message, before the `Co-Authored-By:` line. GitHub closes the issue once the
+  commit reaches the default branch, `next`.
+- **In ex_dbus:** a closing keyword acts only from a repository's default
+  branch, which is `main` there while the work is on `next`. Write
+  `Part of jeanparpaillon/erlang-dbus#NN`, push, then close by hand:
+  `gh issue close NN -R jeanparpaillon/erlang-dbus --comment "Done in <commit URL>"`.
+- Only the commit that completes the task. An earlier commit of the same task
+  says `Part of #NN`, so that a push does not close it half done.
+- A task whose Acceptance needs the user (a check on a real desktop, an
+  approval) is closed after the user's yes, not before.
+- A feature or a story (`user-story`) closes when its *Done when* holds, not
+  when its tasks are closed.
