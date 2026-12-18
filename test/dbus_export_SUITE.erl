@@ -50,7 +50,11 @@ The suite skips rather than fails without a `unix:` session bus.
     exports_go_with_the_process/1,
     second_export_is_refused/1,
     subtree_serves_the_paths_below/1,
-    foreign_caller_reads_the_error/1
+    foreign_caller_reads_the_error/1,
+    proxy_answers_its_path/1,
+    proxy_declines_with_unknown_method/1,
+    proxy_keeps_quiet_for_no_reply_expected/1,
+    proxy_answers_failed_for_what_is_no_reply/1
 ]).
 
 -define(CALL_TIMEOUT, 5000).
@@ -78,7 +82,11 @@ all() ->
         exports_go_with_the_process,
         second_export_is_refused,
         subtree_serves_the_paths_below,
-        foreign_caller_reads_the_error
+        foreign_caller_reads_the_error,
+        proxy_answers_its_path,
+        proxy_declines_with_unknown_method,
+        proxy_keeps_quiet_for_no_reply_expected,
+        proxy_answers_failed_for_what_is_no_reply
     ].
 
 init_per_suite(Config) ->
@@ -312,6 +320,70 @@ dbus_send(DbusSend, Config, Path) ->
     ).
 
 %%%
+%%% The same, served by a `dbus_proxy'
+%%%
+%%% `dbus_export_object' is the callback module, and its documentation says
+%%% which member answers how.
+
+%% At once, with `{reply, _, _}', and later, with `{noreply, _}' and
+%% `dbus_connection:reply/3' from another process. Its neighbours are still
+%% nobody's.
+proxy_answers_its_path(Config) ->
+    start_object(Config),
+    ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)),
+    ?assertEqual({ok, <<"later">>}, call(Config, <<"Later">>)),
+    ?assertEqual(?UNKNOWN_NOWHERE, call_path(Config, ?NOWHERE, <<"Ping">>)).
+
+%% There is no "not mine" for a callback module to return: the object says so
+%% itself, with an error like any other, and goes on answering.
+proxy_declines_with_unknown_method(Config) ->
+    start_object(Config),
+    ?assertEqual(
+        {error, {
+            ?DBUS_ERROR_UNKNOWN_METHOD,
+            <<"Unknown method 'Frob' on interface 'org.erlang.dbus.ExportTest'.">>
+        }},
+        call(Config, <<"Frob">>)
+    ),
+    ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
+
+%% A flagged call to a member the object answers, then `Count'. As in
+%% `no_reply_expected_gets_no_error/1', a reply to the flagged call would be
+%% published to this process, ahead of the other: the first return to arrive
+%% answering `Count' is the proof there was none. And its body is the proof
+%% the flagged call was not simply lost: the object counted two calls.
+proxy_keeps_quiet_for_no_reply_expected(Config) ->
+    start_object(Config),
+    {Conn, _Bus} = ?config(caller, Config),
+    ok = dbus_connection:subscribe(Conn),
+    Options = [{interface, ?IFACE}, {destination, ?config(name, Config)}],
+    Flagged = dbus_method_call:build(<<"Ping">>, ?PATH, [], [no_reply_expected | Options]),
+    {ok, _FlaggedSerial} = dbus_connection:send(Conn, Flagged),
+    {ok, Serial} = dbus_connection:send(
+        Conn, dbus_method_call:build(<<"Count">>, ?PATH, [], Options)
+    ),
+    receive
+        {dbus, Conn, method_return, _, Return} ->
+            ?assertEqual(Serial, dbus_message:find_field(?FIELD_REPLY_SERIAL, Return)),
+            ?assertEqual(2, dbus_message:get_body(Return))
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_reply)
+    end.
+
+%% The callback module hands back a method call where a reply was due. The
+%% caller is owed an answer all the same, and gets the error that says the
+%% fault is not its own; the proxy is still there for the next call.
+proxy_answers_failed_for_what_is_no_reply(Config) ->
+    start_object(Config),
+    ?assertMatch({error, {?DBUS_ERROR_FAILED, _}}, call(Config, <<"NotAReply">>)),
+    ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
+
+start_object(Config) ->
+    {Conn, _Bus} = ?config(callee, Config),
+    {ok, Proxy} = dbus_proxy:start_link(dbus_export_object, ?PATH, Conn, []),
+    Proxy.
+
+%%%
 %%% Calling
 %%%
 
@@ -363,7 +435,7 @@ serve(Config, Path, Options, Handler) ->
 serve_loop(Conn, Handler) ->
     receive
         {dbus, Conn, method_call, _Serial, Call} ->
-            {ok, _ReplySerial} = dbus_connection:send(Conn, Handler(Call)),
+            ok = dbus_connection:reply(Conn, Call, Handler(Call)),
             serve_loop(Conn, Handler)
     end.
 

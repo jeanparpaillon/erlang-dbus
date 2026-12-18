@@ -17,9 +17,9 @@ message, always as `{dbus, Conn, Type, Serial, Message}`:
 A method call to a path nobody exported is answered here, with
 `org.freedesktop.DBus.Error.UnknownObject`. That is the only call the
 connection answers: on an exported path every call is delivered, whatever its
-interface and member, and the reply is the exporting process's to send --
-`dbus_method_return:build/3` for a result, `dbus_error:unknown_method/1` and
-its neighbours for a call it does not take.
+interface and member, and the reply is the exporting process's to send, with
+`reply/3` -- `dbus_method_return:build/3` for a result,
+`dbus_error:unknown_method/1` and its neighbours for a call it does not take.
 
 ## File descriptors
 
@@ -65,7 +65,8 @@ to `send/2` are still open here when it returns.
     export/2,
     export/3,
     unexport/2,
-    send/2
+    send/2,
+    reply/3
 ]).
 -export([
     init/1,
@@ -170,9 +171,8 @@ Serve an object path: the calling process receives the method calls to it.
 Each call is delivered as `{dbus, Conn, method_call, Serial, Message}`, to
 this process and to no other, in the order the peer sent them. The process
 owns the reply, and the file descriptors the call carried. It answers every
-call it is given, unless the call says not to
-(`dbus_method_call:no_reply_expected/1`): the connection answers only for the
-paths nobody exported.
+call it is given, with `reply/3`: the connection answers only for the paths
+nobody exported.
 
 The path is served when this returns. Export the objects of a service before
 requesting its name: in the other order, a peer that sees the name can call
@@ -252,6 +252,43 @@ serial is spent, and the connection goes on serving its other users.
 send(Connection, Message) ->
     Type = dbus_message:get_type(Message),
     gen_server:call(Connection, {send, Type, Message}).
+
+-doc """
+Answer a method call: send `Reply`, unless `Call` asked for no reply.
+
+`Call` is the method call as it was delivered, and `Reply` what
+`dbus_method_return:build/3` or one of the `m:dbus_error` functions built from
+it. This is how a process that serves an object answers, at once or later: it
+needs the call and nothing else, and it may be made from any process.
+
+A call flagged `NO_REPLY_EXPECTED` gets none: the specification has the
+receiver "not send the reply message (regardless of whether the reply would
+have been `METHOD_RETURN` or `ERROR`)". Nothing is sent for it and the answer
+is `ok`, so the rule is kept here and a handler builds its reply without
+looking at the flag.
+
+`{error, {not_a_reply, Type}}` for a `Reply` that is a method call or a
+signal, which is refused before anything is sent. Any other error is
+`send/2`'s.
+""".
+-spec reply(connection(), Call :: dbus_message(), Reply :: dbus_message()) ->
+    ok | {error, term()}.
+reply(Connection, #dbus_message{} = Call, #dbus_message{} = Reply) ->
+    case dbus_message:get_type(Reply) of
+        Type when Type =:= method_return; Type =:= error ->
+            case dbus_method_call:no_reply_expected(Call) of
+                true -> ok;
+                false -> send_reply(Connection, Reply)
+            end;
+        Type ->
+            {error, {not_a_reply, Type}}
+    end.
+
+send_reply(Connection, Reply) ->
+    case send(Connection, Reply) of
+        {ok, _Serial} -> ok;
+        {error, Reason} -> {error, Reason}
+    end.
 
 %%%
 %%% Callbacks implementation
@@ -1163,6 +1200,32 @@ unserved_call_closes_its_descriptors(Fds) ->
         State1#state.acc, State1#state.fds, State1#state.serial
     }),
     assert_closed(Fds).
+
+%%% `reply/3' runs in the caller, before the connection is reached. What it
+%%% decides there is pinned here with a connection that does not exist: an
+%%% attempt to send would exit with `noproc', so a value coming back is the
+%%% proof nothing was sent.
+
+reply_test_() ->
+    Call = received(call(?OBJECT, [])),
+    Flagged = received(call(?OBJECT, [no_reply_expected])),
+    Return = dbus_method_return:build(Call, [string], [<<"pong">>]),
+    [
+        %% Neither kind of reply goes to a call that asked for none.
+        ?_assertEqual(ok, reply(no_such_connection, Flagged, Return)),
+        ?_assertEqual(ok, reply(no_such_connection, Flagged, dbus_error:unknown_method(Flagged))),
+        %% What is no reply is refused, whatever the call says.
+        ?_assertEqual(
+            {error, {not_a_reply, method_call}},
+            reply(no_such_connection, Call, call(?OBJECT, []))
+        ),
+        ?_assertEqual(
+            {error, {not_a_reply, signal}},
+            reply(no_such_connection, Flagged, fd_message([]))
+        ),
+        %% And a reply to an ordinary call does go to the connection.
+        ?_assertExit({noproc, _}, reply(no_such_connection, Call, Return))
+    ].
 
 %%%
 %%% Helpers

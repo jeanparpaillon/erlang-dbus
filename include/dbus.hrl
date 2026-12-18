@@ -43,6 +43,10 @@
 -define(DBUS_ERROR_UNKNOWN_INTERFACE, <<"org.freedesktop.DBus.Error.UnknownInterface">>).
 -define(DBUS_ERROR_UNKNOWN_METHOD, <<"org.freedesktop.DBus.Error.UnknownMethod">>).
 
+%% The error with nothing more precise to say, and the one of these the
+%% specification does name ("Error names").
+-define(DBUS_ERROR_FAILED, <<"org.freedesktop.DBus.Error.Failed">>).
+
 %% The number of file descriptors one message may carry. `libdbus' allows 16,
 %% and `dbus-daemon' publishes the number as `max_message_unix_fds' --
 %% `/usr/share/dbus-1/system.conf' carries the stock value, commented out, at

@@ -1,6 +1,33 @@
 -module(dbus_proxy).
 -moduledoc """
-This module defines a proxy to a D-Bus object
+A process that talks to a D-Bus connection through a callback module.
+
+The proxy subscribes to the connection, so the callback module receives its
+signals in `c:handle_dbus_signal/2`. It is the client side of a remote object
+in `m:dbus_bus`, which is the one callback module shipped.
+
+## Serving an object
+
+A callback module serves an object by exporting its path in `c:init/2`, which
+runs in the proxy:
+
+```erlang
+init(Conn, Path) ->
+    ok = dbus_connection:export(Conn, Path),
+    {ok, #{}}.
+
+handle_dbus_method_call(Call, State) ->
+    case dbus_message:find_field(?FIELD_MEMBER, Call) of
+        <<"Ping">> ->
+            {reply, dbus_method_return:build(Call, [string], [<<"pong">>]), State};
+        _ ->
+            {reply, dbus_error:unknown_method(Call), State}
+    end.
+```
+
+The calls to that path then come to `c:handle_dbus_method_call/2`, and to
+nobody else. Every one of them is to be answered, the ones the object does not
+take included: the connection answers only for the paths nobody exported.
 """.
 -include("dbus.hrl").
 -include_lib("kernel/include/logger.hrl").
@@ -8,6 +35,21 @@ This module defines a proxy to a D-Bus object
 -behaviour(gen_server).
 
 -callback init(dbus_connection:connection(), term()) -> {ok, term()} | {error, term()}.
+-doc """
+A method call to a path the proxy exported, with `dbus_connection:export/2,3`.
+A callback module that exports nothing is never called here.
+
+`{reply, Reply, State}` answers it: `Reply` is built from the call, by
+`dbus_method_return:build/3` or by `m:dbus_error`. It is sent with
+`dbus_connection:reply/3`, so nothing goes out for a call flagged
+`NO_REPLY_EXPECTED`. A `Reply` that cannot be sent is logged, and the caller
+gets `org.freedesktop.DBus.Error.Failed` in its place.
+
+`{noreply, State}` sends nothing now: the callback module answers later, from
+any process, with `dbus_connection:reply/3` and the call, which it has to
+keep. There is no return for "not mine": a call the object does not take is
+answered `{reply, dbus_error:unknown_method(Call), State}`.
+""".
 -callback handle_dbus_method_call(dbus_message(), State) ->
     {reply, dbus_message(), State}
     | {noreply, State}.
@@ -159,14 +201,9 @@ handle_callback(method_call, Call, State) ->
     case CbMod:handle_dbus_method_call(Call, CbState) of
         {noreply, CbState1} ->
             {noreply, State#state{cb_state = CbState1}};
-        {reply, Message, CbState1} ->
-            Serial = dbus_message:get_serial(Call),
-            handle_method_response(dbus_message:get_type(Message), Serial, Message, State#state{
-                cb_state = CbState1
-            });
-        {error, Reason} ->
-            ?LOG_ERROR("Error handling method call ~p: ~p", [Call, Reason]),
-            {noreply, State}
+        {reply, Reply, CbState1} ->
+            ok = reply(Call, Reply, State),
+            {noreply, State#state{cb_state = CbState1}}
     end;
 handle_callback(method_return, Return, State) ->
     CbMod = State#state.cb_mod,
@@ -179,12 +216,26 @@ handle_callback(error, Error, State) ->
     {noreply, CbState1} = CbMod:handle_dbus_error(Error, CbState),
     {noreply, State#state{cb_state = CbState1}}.
 
-handle_method_response(Type, Serial, Message, State) when Type =:= method_return; Type =:= error ->
-    {ok, _} = dbus_connection:send(State#state.conn, dbus_message:set_serial(Serial, Message)),
-    {noreply, State};
-handle_method_response(Type, _Serial, _Message, State) ->
-    ?LOG_ERROR("Unexpected method response type ~p", [Type]),
-    {noreply, State}.
+%% A reply the connection refuses -- one that is no reply, or that does not
+%% marshal -- is the callback module's mistake, and the caller is still owed
+%% an answer: it gets `Failed', where it used to wait for its own timeout.
+%% When that does not go out either the connection is the problem, and
+%% whoever watches it hears of it there.
+reply(Call, Reply, #state{conn = Conn}) ->
+    case dbus_connection:reply(Conn, Call, Reply) of
+        ok ->
+            ok;
+        {error, Reason} ->
+            ?LOG_ERROR("Reply to ~p not sent (~p): ~p", [Call, Reason, Reply]),
+            Failed = dbus_error:build(Call, ?DBUS_ERROR_FAILED, <<"The reply could not be sent.">>),
+            case dbus_connection:reply(Conn, Call, Failed) of
+                ok ->
+                    ok;
+                {error, Reason1} ->
+                    ?LOG_ERROR("Error in its place not sent either: ~p", [Reason1]),
+                    ok
+            end
+    end.
 
 with_conn(Proxy, Fun) ->
     case gen_server:call(Proxy, get_conn) of
