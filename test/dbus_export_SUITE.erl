@@ -49,6 +49,7 @@ The suite skips rather than fails without a `unix:` session bus.
     no_reply_expected_gets_no_error/1,
     exports_go_with_the_process/1,
     second_export_is_refused/1,
+    subtree_serves_the_paths_below/1,
     foreign_caller_reads_the_error/1
 ]).
 
@@ -76,6 +77,7 @@ all() ->
         no_reply_expected_gets_no_error,
         exports_go_with_the_process,
         second_export_is_refused,
+        subtree_serves_the_paths_below,
         foreign_caller_reads_the_error
     ].
 
@@ -246,6 +248,36 @@ second_export_is_refused(Config) ->
     ),
     ?assertEqual({ok, <<"first">>}, call(Config, <<"Who">>)).
 
+%% One process serves a path and what is below it, another an object inside.
+%% Each answers with its mark and the path it was called on. The object takes
+%% its own calls; the subtree takes its own path, and the paths below at any
+%% depth; a path that only starts with the same letters is nobody's.
+subtree_serves_the_paths_below(Config) ->
+    Mark = fun(Who) ->
+        fun(Call) ->
+            Path = dbus_message:find_field(?FIELD_PATH, Call),
+            dbus_method_return:build(Call, [string, object_path], [Who, Path])
+        end
+    end,
+    serve(Config, ?PATH, [subtree], Mark(<<"tree">>)),
+    serve(Config, ?OTHER_PATH, [], Mark(<<"object">>)),
+    Deep = <<?PATH/binary, "/Some/Where/Below">>,
+    ?assertEqual({ok, {<<"tree">>, ?PATH}}, call_path(Config, ?PATH, <<"Who">>)),
+    ?assertEqual({ok, {<<"tree">>, Deep}}, call_path(Config, Deep, <<"Who">>)),
+    ?assertEqual({ok, {<<"object">>, ?OTHER_PATH}}, call_path(Config, ?OTHER_PATH, <<"Who">>)),
+    ?assertEqual(
+        {ok, {<<"tree">>, <<?OTHER_PATH/binary, "/Child">>}},
+        call_path(Config, <<?OTHER_PATH/binary, "/Child">>, <<"Who">>)
+    ),
+    ?assertMatch(
+        {error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}},
+        call_path(Config, <<?PATH/binary, "X">>, <<"Who">>)
+    ),
+    ?assertMatch(
+        {error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}},
+        call_path(Config, <<"/org/erlang/dbus">>, <<"Who">>)
+    ).
+
 %% Every other case reads the replies with this library's own unmarshaller,
 %% which would accept this library's own mistake. `dbus-send' is libdbus: it
 %% reads the error the connection builds, and a return a process builds.
@@ -311,13 +343,16 @@ serve(Config, Handler) ->
 %% with what `Handler' builds. It is linked, so a handler that crashes fails
 %% the case there and then, where the caller would only have timed out.
 %%
-%% `export/2' is a call: the path is served when it returns, so no method call
+%% `export/3' is a call: the path is served when it returns, so no method call
 %% can come in ahead of it.
 serve(Config, Path, Handler) ->
+    serve(Config, Path, [], Handler).
+
+serve(Config, Path, Options, Handler) ->
     {Conn, _Bus} = ?config(callee, Config),
     Case = self(),
     Server = spawn_link(fun() ->
-        ok = dbus_connection:export(Conn, Path),
+        ok = dbus_connection:export(Conn, Path, Options),
         Case ! {serving, self()},
         serve_loop(Conn, Handler)
     end),

@@ -10,7 +10,7 @@ message, always as `{dbus, Conn, Type, Serial, Message}`:
 - a **reply**, `method_return` or `error`, goes to the process that sent the
   call it answers, with `send/2`;
 - a **method call** goes to the process that exported its object path, with
-  `export/2`, and to no other;
+  `export/2`, or a subtree that contains it, with `export/3`, and to no other;
 - **everything else** -- signals, and replies nobody is waiting for -- goes to
   every process that called `subscribe/1`.
 
@@ -46,6 +46,12 @@ to `send/2` are still open here when it returns.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
+
+%% Which process a path belongs to is decided inside `handle_info/2', behind a
+%% transport. This export lets `test/prop_dbus_export.erl' state the rule over
+%% any set of exports, given as a list so that the property knows nothing of
+%% how they are kept.
+-export([exporter_of/2]).
 -endif.
 
 -behaviour(gen_server).
@@ -57,6 +63,7 @@ to `send/2` are still open here when it returns.
     get_guid/1,
     subscribe/1,
     export/2,
+    export/3,
     unexport/2,
     send/2
 ]).
@@ -87,7 +94,10 @@ to `send/2` are still open here when it returns.
     monitors = #{} :: #{pid() => reference()}
 }).
 
--type exports() :: #{Path :: binary() => pid()}.
+%% An exact export and a subtree export of one path are two entries, and may
+%% be two processes: the object, and whatever answers for what is below it.
+-type exports() :: #{{export_kind(), Path :: binary()} => pid()}.
+-type export_kind() :: exact | subtree.
 
 -type connection() :: gen_server:server_ref().
 -opaque option() ::
@@ -96,6 +106,7 @@ to `send/2` are still open here when it returns.
     %% Per-mechanism context, key is module name
     | {auth_ctx, map()}.
 
+-type export_opt() :: subtree.
 -type export_error() ::
     {invalid_path, term()}
     | {already_exported, pid()}.
@@ -103,6 +114,7 @@ to `send/2` are still open here when it returns.
 -export_type([
     connection/0,
     option/0,
+    export_opt/0,
     export_error/0
 ]).
 
@@ -168,7 +180,7 @@ an object that is not there yet.
 
 A path has one process. Exporting one that another process holds is
 `{error, {already_exported, Pid}}`, and exporting one this process already
-holds is `ok`. `{error, {invalid_path, Path}}` is for what the specification
+holds is `ok`. `export/3` serves a whole subtree. `{error, {invalid_path, Path}}` is for what the specification
 does not accept as an object path ("Valid Object Paths"): it starts with `/`,
 its elements are made of `[A-Za-z0-9_]` and are not empty, and only the root
 ends with `/`.
@@ -179,14 +191,39 @@ connection that is restarted exports again on the new one.
 """.
 -spec export(connection(), Path :: binary()) -> ok | {error, export_error()}.
 export(Connection, Path) ->
-    gen_server:call(Connection, {export, Path, self()}).
+    export(Connection, Path, []).
+
+-doc """
+Serve an object path as `export/2` does or, with `subtree`, the path and
+every path below it.
+
+A subtree is for one process that answers for objects it does not export one
+by one: a set that changes too often, or the nodes above its objects, which a
+tool walks down from `/`. It contains whole elements: a subtree at `/a/b`
+contains `/a/b` and `/a/b/c`, not `/a/bc`. One at `/` contains every path.
+
+The most specific export gets the call. An exact export of the path comes
+first, then the subtree at the path itself, then the one at its parent, and so
+on up to `/`. So a process may export an object inside a subtree that
+another one serves, and take its calls.
+
+An exact export and a subtree export of the same path are two exports, which
+may belong to two processes: `{error, {already_exported, Pid}}` is for an
+export of the same kind.
+""".
+-spec export(connection(), Path :: binary(), [export_opt()]) -> ok | {error, export_error()}.
+export(Connection, Path, Options) when is_list(Options) ->
+    gen_server:call(Connection, {export, export_kind(Options), Path, self()}).
 
 -doc """
 Stop serving an object path exported by the calling process.
 
-`{error, not_exported}` when this process does not hold the path, whether
-nobody does or another process does. Calls to the path are answered
-`org.freedesktop.DBus.Error.UnknownObject` from then on.
+Both exports of the path go, the exact one and the subtree, when this process
+holds both. `{error, not_exported}` when it holds neither, whether nobody does
+or another process does.
+
+A call to the path then goes to a subtree that contains it, if there is one,
+and is answered `org.freedesktop.DBus.Error.UnknownObject` otherwise.
 """.
 -spec unexport(connection(), Path :: binary()) -> ok | {error, not_exported}.
 unexport(Connection, Path) ->
@@ -257,10 +294,10 @@ handle_call({send, Type, Message}, From, State) ->
         {error, Reason, State1} ->
             {reply, {error, Reason}, State1}
     end;
-handle_call({export, Path, Pid}, _From, State) ->
+handle_call({export, Kind, Path, Pid}, _From, State) ->
     case valid_path(Path) of
         true ->
-            {Reply, State1} = add_export(Path, Pid, State),
+            {Reply, State1} = add_export({Kind, Path}, Pid, State),
             {reply, Reply, State1};
         false ->
             {reply, {error, {invalid_path, Path}}, State}
@@ -475,6 +512,8 @@ dispatch_call(Call, #state{exports = Exports} = State) ->
 %% is optional in a call and `MEMBER' means nothing without the object, so
 %% neither is read: what an object does with a call is the object's business.
 %%
+%% The most specific export wins: the exact one, then the nearest subtree.
+%%
 %% Pure, so that it is tested without a transport.
 %%
 %% A call to `org.freedesktop.DBus.Peer' is to be answered here, before the
@@ -482,7 +521,7 @@ dispatch_call(Call, #state{exports = Exports} = State) ->
 -spec route(dbus_message(), exports()) ->
     {deliver, pid()} | {reply, dbus_message()} | drop.
 route(Call, Exports) ->
-    case maps:find(dbus_message:find_field(?FIELD_PATH, Call), Exports) of
+    case find_exporter(dbus_message:find_field(?FIELD_PATH, Call), Exports) of
         {ok, Pid} ->
             {deliver, Pid};
         error ->
@@ -517,25 +556,74 @@ publish_message(Message) ->
 %%% Exports
 %%%
 
-add_export(Path, Pid, #state{exports = Exports} = State) ->
+%% The kind of export an option list asks for. An option this does not know
+%% is ignored, as `dbus_bus:request_name/3' ignores one.
+export_kind(Options) ->
+    case lists:member(subtree, Options) of
+        true -> subtree;
+        false -> exact
+    end.
+
+add_export(Key, Pid, #state{exports = Exports} = State) ->
     case Exports of
-        #{Path := Pid} ->
+        #{Key := Pid} ->
             {ok, State};
-        #{Path := Other} ->
+        #{Key := Other} ->
             {{error, {already_exported, Other}}, State};
         _ ->
             State1 = monitor_exporter(Pid, State),
-            {ok, State1#state{exports = Exports#{Path => Pid}}}
+            {ok, State1#state{exports = Exports#{Key => Pid}}}
     end.
 
+%% Both kinds at once: the caller names a path, not what it asked for it.
 remove_export(Path, Pid, #state{exports = Exports} = State) ->
-    case Exports of
-        #{Path := Pid} ->
-            State1 = State#state{exports = maps:remove(Path, Exports)},
-            {ok, demonitor_idle_exporter(Pid, State1)};
+    Held = [Key || Key <- [{exact, Path}, {subtree, Path}], maps:find(Key, Exports) =:= {ok, Pid}],
+    case Held of
+        [] ->
+            {{error, not_exported}, State};
         _ ->
-            {{error, not_exported}, State}
+            State1 = State#state{exports = maps:without(Held, Exports)},
+            {ok, demonitor_idle_exporter(Pid, State1)}
     end.
+
+%% The exact export of the path, else the subtree at the path, at its parent,
+%% and so on up to the root: the first one found is the longest that contains
+%% the path. Walking up drops one whole element at a time, which is what keeps
+%% `/a/b' from containing `/a/bc'.
+%%
+%% Anything that is not a binary is no path at all, and nobody's: a call may
+%% come without the field.
+-spec find_exporter(term(), exports()) -> {ok, pid()} | error.
+find_exporter(Path, Exports) when is_binary(Path) ->
+    case Exports of
+        #{{exact, Path} := Pid} -> {ok, Pid};
+        _ -> find_subtree(Path, Exports)
+    end;
+find_exporter(_NotAPath, _Exports) ->
+    error.
+
+find_subtree(Path, Exports) ->
+    case Exports of
+        #{{subtree, Path} := Pid} ->
+            {ok, Pid};
+        _ ->
+            case parent_path(Path) of
+                none -> error;
+                Parent -> find_subtree(Parent, Exports)
+            end
+    end.
+
+%% `none' for the root, which has no parent, and for what does not start
+%% with `/': nothing here has checked that the peer sent a valid path.
+parent_path(<<"/">>) ->
+    none;
+parent_path(<<"/", _/binary>> = Path) ->
+    case lists:last(binary:matches(Path, <<"/">>)) of
+        {0, 1} -> <<"/">>;
+        {Pos, 1} -> binary:part(Path, 0, Pos)
+    end;
+parent_path(_NotAPath) ->
+    none.
 
 remove_exports_of(Pid, #state{exports = Exports, monitors = Monitors} = State) ->
     State#state{
@@ -628,6 +716,12 @@ reader_loop(Conn, Parent) ->
 %%% Tests
 %%%
 -ifdef(TEST).
+
+-doc false.
+-spec exporter_of(Path :: binary(), [{export_kind(), Path :: binary(), Owner}]) ->
+    {ok, Owner} | error.
+exporter_of(Path, Exports) ->
+    find_exporter(Path, #{{Kind, Exported} => Owner || {Kind, Exported, Owner} <- Exports}).
 
 %%% What these pin, which is the framing contract rather than the socket:
 %%%
@@ -836,14 +930,53 @@ sending_a_header_field_of_the_wrong_type_test() ->
 route_test_() ->
     Call = received(call(?OBJECT, [{interface, <<"org.example.Iface">>}])),
     [
-        ?_assertEqual({deliver, self()}, route(Call, #{?OBJECT => self()})),
+        ?_assertEqual({deliver, self()}, route(Call, #{{exact, ?OBJECT} => self()})),
         %% `INTERFACE' is optional in a method call, and no business of the
         %% connection's when it is there.
-        ?_assertEqual({deliver, self()}, route(received(call(?OBJECT, [])), #{?OBJECT => self()})),
+        ?_assertEqual(
+            {deliver, self()}, route(received(call(?OBJECT, [])), #{{exact, ?OBJECT} => self()})
+        ),
         %% A path is a name, not a prefix: this is not a subtree.
-        ?_assertMatch({reply, _}, route(Call, #{<<"/org/example">> => self()})),
-        ?_assertMatch({reply, _}, route(Call, #{<<?OBJECT/binary, "/Child">> => self()})),
+        ?_assertMatch({reply, _}, route(Call, #{{exact, <<"/org/example">>} => self()})),
+        ?_assertMatch({reply, _}, route(Call, #{{exact, <<?OBJECT/binary, "/Child">>} => self()})),
         ?_assertEqual(drop, route(received(call(?OBJECT, [no_reply_expected])), #{}))
+    ].
+
+%% The owners are atoms, to be told apart: `route/2' does not look at them.
+route_to_a_subtree_test_() ->
+    Call = received(call(?OBJECT, [])),
+    [
+        %% A subtree contains its own path, and what is below it at any depth.
+        ?_assertEqual({deliver, tree}, route(Call, #{{subtree, ?OBJECT} => tree})),
+        ?_assertEqual({deliver, tree}, route(Call, #{{subtree, <<"/org/example">>} => tree})),
+        ?_assertEqual({deliver, tree}, route(Call, #{{subtree, <<"/org">>} => tree})),
+        ?_assertEqual({deliver, tree}, route(Call, #{{subtree, <<"/">>} => tree})),
+        %% Whole elements: `/org/exam' is not above `/org/example'.
+        ?_assertMatch({reply, _}, route(Call, #{{subtree, <<"/org/exam">>} => tree})),
+        ?_assertMatch({reply, _}, route(Call, #{{subtree, <<?OBJECT/binary, "/Child">>} => tree})),
+        %% The exact export first, at the same path or inside the subtree.
+        ?_assertEqual(
+            {deliver, object},
+            route(Call, #{{exact, ?OBJECT} => object, {subtree, ?OBJECT} => tree})
+        ),
+        ?_assertEqual(
+            {deliver, object},
+            route(Call, #{{exact, ?OBJECT} => object, {subtree, <<"/">>} => tree})
+        ),
+        %% Then the longest subtree.
+        ?_assertEqual(
+            {deliver, near},
+            route(Call, #{
+                {subtree, <<"/">>} => far,
+                {subtree, <<"/org/example">>} => near,
+                {subtree, <<"/org">>} => farther
+            })
+        ),
+        %% An exact export above the path is no subtree, and hides none.
+        ?_assertEqual(
+            {deliver, tree},
+            route(Call, #{{exact, <<"/org/example">>} => object, {subtree, <<"/org">>} => tree})
+        )
     ].
 
 route_answers_unknown_object_test() ->
@@ -868,16 +1001,16 @@ route_call_without_path_test() ->
             fields = [{?FIELD_MEMBER, #dbus_variant{type = string, value = <<"Frob">>}}]
         }
     }),
-    ?assertMatch({reply, _}, route(Call, #{?OBJECT => self()})).
+    ?assertMatch({reply, _}, route(Call, #{{exact, ?OBJECT} => self()})).
 
 export_test() ->
     Other = spawn_idle(),
-    {reply, ok, State1} = handle_call({export, ?OBJECT, self()}, from, #state{}),
+    {reply, ok, State1} = handle_call({export, exact, ?OBJECT, self()}, from, #state{}),
     %% Asking twice is not a conflict, and not a second monitor.
-    ?assertEqual({reply, ok, State1}, handle_call({export, ?OBJECT, self()}, from, State1)),
+    ?assertEqual({reply, ok, State1}, handle_call({export, exact, ?OBJECT, self()}, from, State1)),
     ?assertEqual(
         {reply, {error, {already_exported, self()}}, State1},
-        handle_call({export, ?OBJECT, Other}, from, State1)
+        handle_call({export, exact, ?OBJECT, Other}, from, State1)
     ),
     %% Only its holder gives a path up.
     ?assertEqual(
@@ -890,8 +1023,37 @@ export_test() ->
         {reply, {error, not_exported}, State2},
         handle_call({unexport, ?OBJECT, self()}, from, State2)
     ),
-    {reply, ok, _} = handle_call({export, ?OBJECT, Other}, from, State2),
+    {reply, ok, _} = handle_call({export, exact, ?OBJECT, Other}, from, State2),
     exit(Other, kill).
+
+%% An exact export and a subtree export of one path are two exports. Each has
+%% one process, and `unexport/2' takes back what its caller holds of the path.
+export_kinds_test() ->
+    Other = spawn_idle(),
+    {reply, ok, State1} = handle_call({export, exact, ?OBJECT, self()}, from, #state{}),
+    {reply, ok, State2} = handle_call({export, subtree, ?OBJECT, Other}, from, State1),
+    ?assertEqual(
+        #{{exact, ?OBJECT} => self(), {subtree, ?OBJECT} => Other},
+        State2#state.exports
+    ),
+    ?assertEqual(
+        {reply, {error, {already_exported, Other}}, State2},
+        handle_call({export, subtree, ?OBJECT, self()}, from, State2)
+    ),
+    {reply, ok, State3} = handle_call({unexport, ?OBJECT, self()}, from, State2),
+    ?assertEqual(#{{subtree, ?OBJECT} => Other}, State3#state.exports),
+    %% Both kinds, held by one process, go together.
+    {reply, ok, State4} = handle_call({export, exact, ?OBJECT, Other}, from, State3),
+    {reply, ok, State5} = handle_call({unexport, ?OBJECT, Other}, from, State4),
+    ?assertEqual({#{}, #{}}, {State5#state.exports, State5#state.monitors}),
+    exit(Other, kill).
+
+export_options_test_() ->
+    [
+        ?_assertEqual(exact, export_kind([])),
+        ?_assertEqual(subtree, export_kind([subtree])),
+        ?_assertEqual(exact, export_kind([unknown_option]))
+    ].
 
 export_validates_the_path_test_() ->
     Valid = [<<"/">>, <<"/a">>, <<"/org/example/Object_1">>, <<"/_/0">>],
@@ -910,13 +1072,13 @@ export_validates_the_path_test_() ->
         '/a'
     ],
     [
-        ?_assertMatch({reply, ok, _}, handle_call({export, Path, self()}, from, #state{}))
+        ?_assertMatch({reply, ok, _}, handle_call({export, exact, Path, self()}, from, #state{}))
      || Path <- Valid
     ] ++
         [
             ?_assertEqual(
                 {reply, {error, {invalid_path, Path}}, #state{}},
-                handle_call({export, Path, self()}, from, #state{})
+                handle_call({export, exact, Path, self()}, from, #state{})
             )
          || Path <- Invalid
         ].
@@ -926,9 +1088,9 @@ export_validates_the_path_test_() ->
 %% would receive it.
 exporter_exit_removes_its_exports_test() ->
     Exporter = spawn_idle(),
-    {reply, ok, State1} = handle_call({export, <<"/a">>, Exporter}, from, #state{}),
-    {reply, ok, State2} = handle_call({export, <<"/b">>, Exporter}, from, State1),
-    {reply, ok, State3} = handle_call({export, <<"/c">>, self()}, from, State2),
+    {reply, ok, State1} = handle_call({export, exact, <<"/a">>, Exporter}, from, #state{}),
+    {reply, ok, State2} = handle_call({export, exact, <<"/b">>, Exporter}, from, State1),
+    {reply, ok, State3} = handle_call({export, exact, <<"/c">>, self()}, from, State2),
     exit(Exporter, kill),
     Down =
         receive
@@ -936,15 +1098,15 @@ exporter_exit_removes_its_exports_test() ->
         after 1000 -> error(no_down)
         end,
     {noreply, State4} = handle_info(Down, State3),
-    ?assertEqual(#{<<"/c">> => self()}, State4#state.exports),
+    ?assertEqual(#{{exact, <<"/c">>} => self()}, State4#state.exports),
     ?assertEqual([self()], maps:keys(State4#state.monitors)),
     %% The path is free again.
-    ?assertMatch({reply, ok, _}, handle_call({export, <<"/a">>, self()}, from, State4)).
+    ?assertMatch({reply, ok, _}, handle_call({export, exact, <<"/a">>, self()}, from, State4)).
 
 %% One monitor per process, kept for as long as it holds a path.
 monitor_lasts_as_long_as_the_exports_test() ->
-    {reply, ok, State1} = handle_call({export, <<"/a">>, self()}, from, #state{}),
-    {reply, ok, State2} = handle_call({export, <<"/b">>, self()}, from, State1),
+    {reply, ok, State1} = handle_call({export, exact, <<"/a">>, self()}, from, #state{}),
+    {reply, ok, State2} = handle_call({export, exact, <<"/b">>, self()}, from, State1),
     ?assertEqual(State1#state.monitors, State2#state.monitors),
     {reply, ok, State3} = handle_call({unexport, <<"/a">>, self()}, from, State2),
     ?assertEqual(State1#state.monitors, State3#state.monitors),
@@ -969,7 +1131,7 @@ call_reaches_its_exporter_alone() ->
         after 1000 -> ok
         end
     end),
-    {reply, ok, State} = handle_call({export, ?OBJECT, Exporter}, from, negotiated_state()),
+    {reply, ok, State} = handle_call({export, exact, ?OBJECT, Exporter}, from, negotiated_state()),
     Call = dbus_message:set_serial(5, call(?OBJECT, [])),
     {noreply, State1} = handle_info(data(dbus_marshaller:marshal_message(Call), []), State),
     receive
