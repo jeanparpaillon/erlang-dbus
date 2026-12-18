@@ -147,6 +147,8 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   one ends without the others. There is no filtering by path, interface or
   member on this side: a match rule added through `dbus_bus` belongs to the
   connection, so every subscriber sees what any rule matches.
+- **A message of an unknown type** goes to nobody: the connection drops it when
+  it dispatches, and closes its descriptors.
 
 The process that receives a method call owns its reply, whatever the call is,
 `UnknownInterface` and `UnknownMethod` included. It answers with

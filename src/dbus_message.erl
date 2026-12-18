@@ -149,6 +149,10 @@ fd(Index, #dbus_message{}) ->
 %%%
 %%% Priv
 %%%
+
+%% No clause for the types the specification does not define: `m:dbus_connection'
+%% ignores such a message, so that nobody has one to ask about.
+-spec type_name(dbus_message_type_code()) -> dbus_message_type().
 type_name(?TYPE_INVALID) -> invalid;
 type_name(?TYPE_METHOD_CALL) -> method_call;
 type_name(?TYPE_METHOD_RETURN) -> method_return;

@@ -57,6 +57,8 @@
     $l
     | $B.
 
+%% The types the specification defines. The header of a received message may hold
+%% another one.
 -type dbus_message_type_code() ::
     ?TYPE_INVALID
     | ?TYPE_METHOD_CALL
@@ -119,7 +121,7 @@
 
 -record(dbus_header, {
     endian = $l :: endianness(),
-    type = ?TYPE_INVALID :: dbus_message_type_code(),
+    type = ?TYPE_INVALID :: byte(),
     flags = 0 :: integer(),
     version = ?DBUS_VERSION_MAJOR :: integer(),
     size = 0 :: integer(),

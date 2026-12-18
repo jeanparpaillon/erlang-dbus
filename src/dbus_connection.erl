@@ -23,6 +23,9 @@ is delivered, whatever its interface and member, and the reply is the exporting
 process's to send, with `reply/3` -- `dbus_method_return:build/3` for a result,
 `dbus_error:unknown_method/1` and its neighbours for a call it does not take.
 
+A message of a type this library does not know is ignored, as the specification
+requires: nobody receives it, and the connection goes on.
+
 ## File descriptors
 
 A message received with `UNIX_FDS` descriptors carries them on
@@ -34,10 +37,10 @@ descriptor that has to outlive the message it arrived with.
 
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
-exchanged, a method call the connection answers itself, and the queue left over
-when the connection dies. Those are closed
-with `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody
-can see is indistinguishable from a leak.
+exchanged, a method call the connection answers itself, a message of an unknown
+type, and the queue left over when the connection dies. Those are closed with
+`dbus_fd:close/1` and logged with a count and a reason -- a discard nobody can
+see is indistinguishable from a leak.
 
 Descriptors *sent* stay the sender's. `sendmsg(2)` gives the peer a copy of the
 open file description, not the number, so the descriptors in a message passed
@@ -533,6 +536,17 @@ handle_begin(
 dispatch_messages(Messages, State) ->
     lists:foldl(fun dispatch_message/2, State, Messages).
 
+%% "Unknown types must be ignored" -- Message Format. Before anything asks for the
+%% type by its name, since it has none. The message was decoded all the same: it
+%% "must still be well-formed", and it is what says which descriptors are its own.
+%%
+%% Logged for debugging only, or a peer could fill the log with it.
+dispatch_message(#dbus_message{header = #dbus_header{type = Type}, fds = Fds}, State) when
+    Type > ?TYPE_SIGNAL
+->
+    ?LOG_DEBUG("Ignoring a message of unknown type ~b", [Type]),
+    discard_fds(Fds, {unknown_message_type, Type}),
+    State;
 dispatch_message(#dbus_message{} = Message, State) ->
     case dbus_message:get_type(Message) of
         method_return ->
@@ -858,6 +872,8 @@ framing_test_() ->
         fun unclaimed_descriptors_stay_queued/0,
         fun short_struct_is_not_awaited/0,
         fun short_body_stops_the_connection/0,
+        fun unknown_type_is_ignored/0,
+        fun unknown_type_closes_its_descriptors/0,
         fun unnegotiated_descriptors_stop_the_connection/0,
         fun unmarshal_failure_closes_the_queue/0,
         fun terminate_closes_the_queue/0
@@ -984,6 +1000,42 @@ short_body_stops_the_connection() ->
         handle_info(data(Bin, []), negotiated_state())
     ),
     ?assertEqual([], delivered()).
+
+of_type(Type, #dbus_message{header = Header} = Message) ->
+    dbus_marshaller:marshal_message(Message#dbus_message{header = Header#dbus_header{type = Type}}).
+
+%% The first type the specification does not define and the last a byte can hold,
+%% around a signal and in the same read.
+unknown_type_is_ignored() ->
+    Signal = fd_message([]),
+    Bin = iolist_to_binary([
+        of_type(5, Signal#dbus_message{body_sig = [string], body = [<<"unknown">>]}),
+        of_type(?TYPE_SIGNAL, Signal#dbus_message{body_sig = [string], body = [<<"known">>]}),
+        of_type(255, Signal#dbus_message{body_sig = [string], body = [<<"unknown">>]})
+    ]),
+    {noreply, State1} = handle_info(data(Bin, []), negotiated_state()),
+    ?assertMatch([#dbus_message{body = <<"known">>}], delivered()),
+    ?assertEqual(<<>>, State1#state.acc),
+    {noreply, _State2} = handle_info(data(of_type(?TYPE_SIGNAL, Signal), []), State1),
+    ?assertMatch([#dbus_message{}], delivered()).
+
+unknown_type_closes_its_descriptors() ->
+    with_fds(3, fun unknown_type_closes_its_descriptors/1).
+
+%% The third descriptor is the next message's, whose bytes are not all here.
+unknown_type_closes_its_descriptors([First, Second, Third]) ->
+    Unknown = of_type(5, fd_message([3, 4])),
+    <<Head:16/binary, Tail/binary>> = of_type(?TYPE_SIGNAL, fd_message([3])),
+    {noreply, State1} = handle_info(
+        data(<<Unknown/binary, Head/binary>>, [First, Second, Third]), negotiated_state()
+    ),
+    assert_closed([First, Second]),
+    ?assertEqual([], delivered()),
+    ?assertEqual([Third], State1#state.fds),
+    {noreply, State2} = handle_info(data(Tail, []), State1),
+    ?assertMatch([#dbus_message{fds = [Third]}], delivered()),
+    ?assertEqual([], State2#state.fds),
+    ?assertEqual(ok, dbus_fd:close(Third)).
 
 unnegotiated_descriptors_stop_the_connection() ->
     with_fds(2, fun unnegotiated_descriptors_stop_the_connection/1).

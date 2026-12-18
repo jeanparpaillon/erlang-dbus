@@ -48,6 +48,8 @@
 	  signature that is not valid, and the bus closed the connection (#90)
 	- In a tuple given without a type in a variant, a float was refused,
 	  and a #dbus_variant{} was sent as a struct of its own fields (#90)
+	- A message of a type the specification does not define stopped the
+	  connection: it is ignored, and its descriptors are closed (#91)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path
