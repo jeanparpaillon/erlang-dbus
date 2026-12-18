@@ -39,7 +39,8 @@ erlang-dbus  ←  ex_dbus
   heading for 1.0.0. Its guide is its `CLAUDE.md`. It knows nothing of ex_dbus
   or of Elixir.
 - **ex_dbus**: the Elixir layer, modules `DBus.*`, built with mix. Work is on
-  branch `next` (the default branch is still `main`, the old code). It depends
+  branch `next`; `main` is the old code, and `next` reaches it through a pull
+  request that the user opens. It depends
   on erlang-dbus by `github:` and `branch: "next"`, so its `mix.lock` pins a
   commit. It is a fork: `mix.exs` still names the upstream as source and
   maintainer, and publishing it is undecided.
@@ -85,10 +86,18 @@ From erlang-dbus's `CLAUDE.md`; most designs that fail, fail here.
 - ex_dbus's server-side API (`../ex_dbus/docs/api-design.md`, "Decisions"):
   generic `handle_method/4` first, generated callbacks later as macros on top
   of it; one process per exported object; the contract is `DBus.Interface`,
-  and `DBus.Schema` and `DBus.Router` are removed with no compatibility layer;
-  **the standard interfaces (`Peer`, `Introspectable`, `Properties`,
-  `ObjectManager`) are implemented in ex_dbus** and do not depend on an
-  erlang-dbus implementation of them.
+  and `DBus.Schema` and `DBus.Router` are removed with no compatibility layer.
+- **The boundary** (`../ex_dbus/docs/api-design.md`, "Scope of the two
+  repositories"): erlang-dbus is the protocol and its surface API for
+  developers writing a proxy, and knows nothing of what an interface contains.
+  ex_dbus is the Elixir wrappers of that API and the DSL on top, and has no
+  protocol mechanics of its own.
+- **Standard interfaces**: `Introspectable`, `Properties` and `ObjectManager`
+  need a contract and are ex_dbus's. `Peer` needs none and is erlang-dbus's.
+- **Protocol mechanics first**: a mechanism the DSL needs and erlang-dbus
+  lacks (routing a call to one object, building a signal) is added to
+  erlang-dbus, and ex_dbus waits for it. ex_dbus keeps no dispatcher or
+  message builder of its own: `DBus.Message` wraps erlang-dbus's builders.
 
 ### What is not there
 
@@ -133,9 +142,10 @@ round, before writing.
 Answer each, in the plan, with a decision or an open question:
 
 1. **Repository and layer.** Protocol mechanics (messages, marshalling,
-   connection, delivery) are erlang-dbus's. The contract DSL, servers,
-   services, standard interfaces and typed proxies are ex_dbus's. Which layer
-   of which repository, and does it stay within what that layer may know?
+   connection, delivery, routing, `Peer`) are erlang-dbus's. The contract DSL,
+   servers, services, the contract-based standard interfaces and typed proxies
+   are ex_dbus's. Which layer of which repository, and does it stay within
+   what that layer may know?
 2. **Specification.** What the specification requires, allows and forbids
    here; what peers in the field do that it does not say (Qt and KDE
    services: #43, #44).
@@ -161,8 +171,8 @@ Answer each, in the plan, with a decision or an open question:
 
 Reject or flag a design that breaks §1 (erlang-dbus naming ex_dbus, a
 listening transport, an RPC made inside a proxy's loop, application code run in
-the service process, a standard interface taken from erlang-dbus) rather than
-planning around it silently.
+the service process, a contract-based standard interface put in erlang-dbus,
+a protocol mechanism put in ex_dbus) rather than planning around it silently.
 
 ## 4. Write the plans
 

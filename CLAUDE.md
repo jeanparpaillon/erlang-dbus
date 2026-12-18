@@ -149,8 +149,9 @@ Do not assume these exist; each has an open GitHub issue.
 - Building and emitting signals: `dbus_signal` only has `cast/1` (#49).
 - Routing incoming method calls to one object, and replying
   `UnknownObject`/`UnknownMethod` when nobody handles a call (#50).
-- Standard interfaces and introspection: `Peer`, `Properties`,
-  `Introspectable`, `ObjectManager` (#51).
+- `org.freedesktop.DBus.Peer` (#51). The other standard interfaces
+  (`Properties`, `Introspectable`, `ObjectManager`) need an interface contract
+  and are ex_dbus's, not this library's (#52 has the scope of each repository).
 
 ## Conventions
 

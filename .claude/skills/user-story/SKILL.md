@@ -134,8 +134,10 @@ of the project (`plan-feature` §1):
   call gets an error reply rather than silence;
 - **the delivery model**: no application code in a process that dispatches for
   others, no RPC inside a proxy's loop;
-- **the layer boundary**: erlang-dbus never names ex_dbus, and the standard
-  interfaces are ex_dbus's;
+- **the layer boundary** (`../ex_dbus/docs/api-design.md`, "Scope of the two
+  repositories"): erlang-dbus never names ex_dbus and knows no contract;
+  ex_dbus has no protocol mechanics of its own, and waits for erlang-dbus
+  rather than working around it;
 - **a test against a real `dbus-daemon`** for every outcome, run by CI;
 - **names that are published**: an export of erlang-dbus that 1.0.0 will
   freeze is designed, not improvised.

@@ -210,8 +210,10 @@ it too.
 - **In erlang-dbus:** `Closes #NN` on a line of its own at the end of the
   message, before the `Co-Authored-By:` line. GitHub closes the issue once the
   commit reaches the default branch, `next`.
-- **In ex_dbus:** a closing keyword acts only from a repository's default
-  branch, which is `main` there while the work is on `next`. Write
+- **In ex_dbus:** the work is on `next`, which reaches `main` through a pull
+  request that the user opens: never push to `main`, and do not open that
+  pull request. A closing keyword acts only from the default branch, `main`,
+  so it would wait for that merge. Write
   `Part of jeanparpaillon/erlang-dbus#NN`, push, then close by hand:
   `gh issue close NN -R jeanparpaillon/erlang-dbus --comment "Done in <commit URL>"`.
 - Only the commit that completes the task. An earlier commit of the same task
