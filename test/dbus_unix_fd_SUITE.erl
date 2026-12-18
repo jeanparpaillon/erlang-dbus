@@ -39,6 +39,7 @@ no `dbus-daemon' on `PATH', no `/proc' to identify a descriptor through.
     unix_fd_is_negotiated/1,
     descriptor_survives_the_bus/1,
     descriptors_are_not_leaked/1,
+    signal_carries_a_descriptor/1,
     unix_fd_is_not_negotiated/1,
     descriptors_are_refused/1
 ]).
@@ -50,6 +51,7 @@ no `dbus-daemon' on `PATH', no `/proc' to identify a descriptor through.
 -define(ECHO_PATH, <<"/org/erlang/dbus/FdEcho">>).
 -define(ECHO_IFACE, <<"org.erlang.dbus.FdEcho">>).
 -define(ECHO_MEMBER, <<"Echo">>).
+-define(HANDED_MEMBER, <<"Handed">>).
 
 -define(BUS_NAME, <<"org.freedesktop.DBus">>).
 -define(BUS_PATH, <<"/org/freedesktop/DBus">>).
@@ -65,7 +67,8 @@ groups() ->
         {unix, [sequence], [
             unix_fd_is_negotiated,
             descriptor_survives_the_bus,
-            descriptors_are_not_leaked
+            descriptors_are_not_leaked,
+            signal_carries_a_descriptor
         ]},
         {tcp, [sequence], [
             unix_fd_is_not_negotiated,
@@ -149,6 +152,22 @@ descriptors_are_not_leaked(Config) ->
         lists:seq(1, 2)
     ),
     ?assertEqual(Before, settled_fd_count(Before)).
+
+%% A signal carries descriptors as a call does: on `#dbus_message.fds' of what
+%% `dbus_signal:build/5' built. One hop, where the echo is two, and the same
+%% check at the far end -- the file, not the number.
+signal_carries_a_descriptor(Config) ->
+    Address = ?config(address, Config),
+    with_descriptor(fun(Fd) ->
+        Identity = fd_identity(Fd),
+        Handed = signal_through_bus(Address, Fd),
+        try
+            ?assertNotEqual(Fd, Handed),
+            ?assertEqual(Identity, fd_identity(Handed))
+        after
+            ok = dbus_fd:close(Handed)
+        end
+    end).
 
 %%%
 %%% tcp
@@ -237,6 +256,33 @@ echo_through_bus(A, AName, B, BName, Fd) ->
     {ok, Echoed} = dbus_message:fd(0, Echo),
     Echoed.
 
+%% `A' emits, `B' receives. The signal is addressed to `B', which therefore
+%% needs no match rule, only a subscriber: the subscription is a cast made
+%% before `Hello', so it is in place before `B' has a name to be reached at.
+signal_through_bus(Address, Fd) ->
+    {ok, A} = dbus_connection:start_link([Address]),
+    try
+        _AName = hello(A),
+        {ok, B} = dbus_connection:start_link([Address]),
+        try
+            ok = dbus_connection:subscribe(B),
+            BName = hello(B),
+            Signal = dbus_signal:build(
+                ?ECHO_PATH, ?ECHO_IFACE, ?HANDED_MEMBER, {[unix_fd], [0]}, [{destination, BName}]
+            ),
+            {ok, _} = dbus_connection:send(A, Signal#dbus_message{fds = [Fd]}),
+            Received = recv_dbus(B, fun(Type, Msg) ->
+                Type =:= signal andalso is_call_of(?HANDED_MEMBER, Msg)
+            end),
+            {ok, Handed} = dbus_message:fd(dbus_message:get_body(Received), Received),
+            Handed
+        after
+            dbus_connection:stop(B)
+        end
+    after
+        dbus_connection:stop(A)
+    end.
+
 hello(Conn) ->
     Call = method_call(?BUS_NAME, ?BUS_PATH, ?BUS_NAME, <<"Hello">>),
     {ok, _} = dbus_connection:send(Conn, Call),
@@ -320,6 +366,7 @@ is_reply(method_return) -> true;
 is_reply(error) -> true;
 is_reply(_Type) -> false.
 
+%% Of a signal as of a call: `MEMBER' is the name of either.
 is_call_of(Member, Msg) ->
     dbus_message:find_field(?FIELD_MEMBER, Msg) =:= Member.
 

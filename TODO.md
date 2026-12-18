@@ -1,7 +1,6 @@
 # TODO
 
 * Figure out why `make ct` tests don't run on github actions
-* Fix signal emission from services
 * Make dializer happy
 * Some authentication mechanisms are not implemented, but architectures allows for easy extension (see https://github.com/jeanparpaillon/erlang-dbus/blob/master/src/dbus_auth_cookie_sha1.erl, https://github.com/jeanparpaillon/erlang-dbus/blob/master/src/dbus_auth_external.erl and https://github.com/jeanparpaillon/erlang-dbus/blob/master/src/dbus_auth_anonymous.erl)
 * Create new gen_dbus.erl that uses `handle_dbus_call(Name, Args)` form instead of current.

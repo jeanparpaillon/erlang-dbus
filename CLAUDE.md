@@ -54,11 +54,11 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 ```
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
-session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE` and
-`dbus_client_SUITE`. They **skip rather than fail**
+session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`,
+`dbus_signal_SUITE` and `dbus_client_SUITE`. They **skip rather than fail**
 when those are missing, so a green run is not proof they ran; CI wraps it as
 `dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE` also skips
-without `dbus-send`.
+without `dbus-send`, and one of `dbus_signal_SUITE` without `dbus-monitor`.
 
 ## Tests
 
@@ -105,8 +105,9 @@ The layers, bottom up. Each one only knows the one below it.
    `dbus_auth_client_mech` callback module). `dbus_sasl` is the stateless line
    codec. `NEGOTIATE_UNIX_FD` is sent only when the transport supports it.
 4. **Wire format** — `dbus_marshaller` encodes and decodes messages and
-   signatures. The `dbus_method_call`, `dbus_method_return` and `dbus_error`
-   modules build `#dbus_message{}` records; `dbus_message` reads them.
+   signatures. The `dbus_method_call`, `dbus_method_return`, `dbus_error` and
+   `dbus_signal` modules build `#dbus_message{}` records; `dbus_message` reads
+   them.
 5. **Connection** — `dbus_connection` is a `gen_server` owning one transport. It
    connects and authenticates **synchronously in `init/1`**, trying each address
    in turn, then spawns a linked reader process that forwards raw data to it.
@@ -170,7 +171,6 @@ README section "Unix file descriptor passing" is the user-facing contract.
 
 Do not assume these exist; each has an open GitHub issue.
 
-- Building and emitting signals: `dbus_signal` only has `cast/1` (#49).
 - `org.freedesktop.DBus.Peer` (#51). The other standard interfaces
   (`Properties`, `Introspectable`, `ObjectManager`) need an interface contract
   and are ex_dbus's, not this library's (#52 has the scope of each repository).

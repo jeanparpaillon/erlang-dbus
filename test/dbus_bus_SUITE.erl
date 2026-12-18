@@ -307,21 +307,9 @@ settle(Bus) ->
 emit(Conn, Arg) ->
     emit(Conn, ?PATH, Arg).
 
-%% Built by hand: there is no signal builder in the library yet. A broadcast,
-%% so no `DESTINATION'.
+%% A broadcast, so no `DESTINATION': the rules are all that route it.
 emit(Conn, Path, Arg) ->
-    Signal = #dbus_message{
-        header = #dbus_header{
-            type = ?TYPE_SIGNAL,
-            fields = [
-                {?FIELD_PATH, #dbus_variant{type = object_path, value = Path}},
-                {?FIELD_INTERFACE, #dbus_variant{type = string, value = ?IFACE}},
-                {?FIELD_MEMBER, #dbus_variant{type = string, value = ?MEMBER}}
-            ]
-        },
-        body_sig = [string],
-        body = [Arg]
-    },
+    Signal = dbus_signal:build(Path, ?IFACE, ?MEMBER, {[string], [Arg]}),
     {ok, _Serial} = dbus_connection:send(Conn, Signal),
     ok.
 

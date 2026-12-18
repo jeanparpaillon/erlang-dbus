@@ -52,6 +52,40 @@ bus unchanged.
 Rules belong to the connection: every subscriber of a connection receives what
 any of its rules matches, and they are gone when the connection closes.
 
+# Emitting signals
+
+A signal is built with `dbus_signal:build/4,5` and sent like any other message.
+It names the object it comes from, then its interface and its member, and its
+body is the types and the values of its arguments:
+
+```erlang
+Signal = dbus_signal:build(
+    <<"/com/example/Printer">>,
+    <<"com.example.Printer">>,
+    <<"JobDone">>,
+    {[uint32, string], [42, <<"report.pdf">>]}
+),
+{ok, _Serial} = dbus_connection:send(Conn, Signal).
+```
+
+```sh
+$ dbus-monitor --session "type='signal',interface='com.example.Printer'"
+signal time=1797606000.123456 sender=:1.42 -> destination=(null destination) serial=3 path=/com/example/Printer; interface=com.example.Printer; member=JobDone
+   uint32 42
+   string "report.pdf"
+```
+
+That is a broadcast: the bus sends it to every connection that has a match
+rule for it, and to no one when there is none. `{[], []}` is the body of a
+signal with no argument.
+
+`dbus_signal:build/5` takes `[{destination, Name}]` for a signal to one
+connection. The bus delivers that one whatever the rules of its destination,
+which is how to reach a peer that has had no time to add its rule.
+
+There is no reply to a signal, and no export is needed to emit one: the path
+says which object the signal is about, not which process sends it.
+
 # Serving an object
 
 A process serves an object by exporting its path on the connection. The method
