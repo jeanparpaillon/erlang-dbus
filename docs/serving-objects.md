@@ -186,8 +186,7 @@ complete type of the signature, for any message type:
 
 ex_dbus hands this list to a method handler
 ([method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md)).
-Nothing else of ex_dbus#2 is erlang-dbus's: the plan is
-[docs/plans/server-methods.md](plans/server-methods.md).
+Nothing else of ex_dbus#2 is erlang-dbus's.
 
 ## 3. Checked against the model
 
