@@ -5,9 +5,10 @@ description: Use when planning a task for erlang-dbus or ex_dbus, writing an iss
 
 # Drafting, filing, taking and closing a task
 
-Kept in erlang-dbus, the hub of the two repositories; ex_dbus links it as
-`.claude/skills/draft-issue`. Commands below run from the root of erlang-dbus
-(`../erlang-dbus` from ex_dbus).
+Kept in erlang-dbus, the hub of the two repositories. ex_dbus holds no copy
+and no link: from there, read this file in
+`../erlang-dbus/.claude/skills/draft-issue/`. Commands below run from the root
+of erlang-dbus.
 
 | Step | Skill | From → to |
 |---|---|---|
@@ -126,9 +127,9 @@ session picking up any of its tasks starts with the context the planning
 session had.
 
 - **New workstream:** create `.claude/skills/<name>/SKILL.md` in erlang-dbus,
-  `<name>` being the workstream's subject in kebab case, not its number. For
-  an ex_dbus workstream, link it there too:
-  `ln -s ../../../erlang-dbus/.claude/skills/<name> .claude/skills/<name>`.
+  `<name>` being the workstream's subject in kebab case, not its number. An
+  ex_dbus workstream's skill is kept here too, and is not linked from
+  ex_dbus.
 - **Tasks added to an existing workstream:** find its skill
   (`grep -l "Workstream <n>" .claude/skills/*/SKILL.md`) and update it. Do not
   create a second skill for the same workstream.
@@ -152,7 +153,7 @@ What the skill holds, and what it does not:
   it, do not trust the list".
 - The order, and the checks before a task is done.
 - **When the workstream is done:** what is kept, moved and removed, including
-  this skill and its links.
+  this skill.
 - Pointers, not copies: the skill links the plan and the docs.
 
 ## 4. Submit

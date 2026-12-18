@@ -5,10 +5,11 @@ description: Use when given a user story, use case, developer need or idea for e
 
 # Breaking a user story into features
 
-Kept in erlang-dbus, the hub of the two repositories; ex_dbus links it as
-`.claude/skills/user-story`. Paths below are from the root of the repository
-the session runs in; the other checkout is beside it (`../ex_dbus`,
-`../erlang-dbus`).
+Kept in erlang-dbus, the hub of the two repositories. ex_dbus holds no copy
+and no link: from there, read this file in
+`../erlang-dbus/.claude/skills/user-story/`. Paths below are from the root of
+the repository the session runs in; the other checkout is beside it
+(`../ex_dbus`, `../erlang-dbus`).
 
 | Step | Skill | From → to |
 |---|---|---|

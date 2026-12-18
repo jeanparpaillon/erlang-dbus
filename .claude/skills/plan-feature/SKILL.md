@@ -5,10 +5,11 @@ description: Use when asked to plan, design or scope a feature of erlang-dbus (t
 
 # Planning a feature
 
-Kept in erlang-dbus, the hub of the two repositories; ex_dbus links it as
-`.claude/skills/plan-feature`. Paths below are from the root of the repository
-the session runs in; the other checkout is beside it (`../ex_dbus`,
-`../erlang-dbus`).
+Kept in erlang-dbus, the hub of the two repositories. ex_dbus holds no copy
+and no link: from there, read this file in
+`../erlang-dbus/.claude/skills/plan-feature/`. Paths below are from the root
+of the repository the session runs in; the other checkout is beside it
+(`../ex_dbus`, `../erlang-dbus`).
 
 | Step | Skill | From → to |
 |---|---|---|
