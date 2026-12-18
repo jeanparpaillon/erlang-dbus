@@ -1,0 +1,123 @@
+---
+name: server-api
+description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features #53 to #58, which take their numbers in the same workstream.
+---
+
+# Workstream 8: ex_dbus: server API
+
+The server side of ex_dbus: an interface declared once, implemented in a
+server process, published under a path and a name. It is the story
+[#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52). Its features
+#53 to #58 take their tasks here; the first one is
+[#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53), method calls
+and errors.
+
+## Read first
+
+1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then the
+   `draft-issue` skill, §5, to assign it and to close it. The code is in
+   `../ex_dbus`, on branch `next`.
+2. The design:
+
+   | Repository | Doc | Tasks |
+   |---|---|---|
+   | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for #53 |
+   | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
+   | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs |
+   | both | erlang-dbus `docs/plans/server-methods.md` | the order, for #53 |
+
+3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
+   descriptors".
+
+**The code wins over the design** once a task is merged: read `lib/` before
+relying on a section of a doc, and correct the doc where they differ.
+
+Whether a task is open or done is asked of `gh`, never read here:
+
+```sh
+gh issue list -R jeanparpaillon/erlang-dbus --state all \
+  --search "\"8.\" in:title" --json number,title,state \
+  --jq '.[] | "#\(.number) [\(.state)] \(.title)"'
+```
+
+## Decided, not to reopen
+
+From `docs/api-design.md` ("Decisions") and `docs/method-calls.md` (§7, §8).
+
+- One process per exported object. It exports its own path, and the
+  connection delivers each call to it. The service dispatches nothing: it
+  supervises the servers and owns the name.
+- Objects are exported first, the name is requested last.
+- The base callback is the generic `handle_method/4`. Generated callbacks
+  come later, as macros on top of it.
+- No compatibility layer: `DBus.Schema`, `DBus.Router`, `DBus.DOM.*` and the
+  old `DBus.Service` are removed. The tray-icon example stays uncompiled
+  until #58.
+- `DBus.Message` wraps erlang-dbus's builders. A protocol mechanism that is
+  missing is added to erlang-dbus first.
+- The arguments of a message as a list are `dbus_message:get_args/1`, in
+  erlang-dbus.
+- A handler that raises keeps its object alive, with the state it had before
+  the call. The caller gets `Failed` and a fixed text.
+- A call with no `INTERFACE` is handled when exactly one declared interface
+  has the member, and gets `UnknownMethod` otherwise.
+- The name is asked with `do_not_queue`, and is not released before #57.
+- A lost connection stops the service, and its supervisor starts it again.
+- A deferred call that is never answered, or answered twice, is not tracked.
+
+## Rules that are easy to break
+
+- **No application code in the service process.** It is shared by every
+  object of the service.
+- **Every reply goes through `DBus.Connection.reply/3`**, which sends nothing
+  for a call flagged `NO_REPLY_EXPECTED`. `DBus.Connection.send/2` does not
+  look at the flag.
+- **A message built by hand can close the connection.** `dbus-daemon`
+  disconnects a peer that sends an `ERROR` without `REPLY_SERIAL`, and the
+  objects and the name go with the connection. Build through
+  `DBus.Message`.
+- **Arguments are read with `DBus.Message.args/1`**, never `body/1`: two
+  strings and one structure of two strings have the same body.
+- **A header field of a built message is a `dbus_variant` record**, and that
+  of a received one is the bare value. Test on messages that were marshalled
+  and read back.
+- **The descriptors of a call belong to the server that received it.** It
+  closes those that no handler is given.
+- **`DBus.get_conn/1` returns a pid of the present connection.** It is not
+  kept across a restart: the service and the servers stop with the
+  connection, and look it up again when they start.
+- **Non-delivery is never shown by waiting.** A test sends what must not be
+  answered before something that must, and looks at what arrives first.
+- **Nothing is pushed to ex_dbus's `main`**, and the pull request from `next`
+  is the user's to open.
+
+## Order and checks
+
+7.7 (erlang-dbus) and 8.1 first, in any order, then 8.2 to 8.7 one after the
+other. 8.2 needs 7.7 pushed on erlang-dbus `next`, and takes it with
+`mix deps.update dbus`. From 8.1 to 8.6, ex_dbus `next` serves no object.
+
+Before a task is done, in ex_dbus:
+
+```sh
+mix compile --warnings-as-errors
+mix format --check-formatted
+dbus-run-session -- mix test
+mix credo --strict
+mix dialyzer
+```
+
+Without a session bus, the tests tagged `:bus` are excluded with a warning:
+read the output for excluded tests. With `CI` set, the run fails instead.
+
+The commit says `Part of jeanparpaillon/erlang-dbus#NN`, and the issue is
+closed by hand once it is pushed (`draft-issue`, §5).
+
+## When the workstream is done
+
+- `docs/method-calls.md` and `docs/api-design.md` stay in ex_dbus, as the
+  design, corrected with the code.
+- `docs/plans/server-methods.md` is removed from erlang-dbus with #53.
+- The row of workstream 8 stays in the `draft-issue` skill: its numbers are
+  used.
+- This skill is removed once #53 to #58 are closed.

@@ -15,10 +15,12 @@ message, always as `{dbus, Conn, Type, Serial, Message}`:
   every process that called `subscribe/1`.
 
 A method call to a path nobody exported is answered here, with
-`org.freedesktop.DBus.Error.UnknownObject`. That is the only call the
-connection answers: on an exported path every call is delivered, whatever its
-interface and member, and the reply is the exporting process's to send, with
-`reply/3` -- `dbus_method_return:build/3` for a result,
+`org.freedesktop.DBus.Error.UnknownObject`. So is a call to the
+`org.freedesktop.DBus.Peer` interface, on any path, exported or not: it asks
+about the process at this end and not about an object (`m:dbus_peer`). Those
+are the only calls the connection answers. On an exported path every other call
+is delivered, whatever its interface and member, and the reply is the exporting
+process's to send, with `reply/3` -- `dbus_method_return:build/3` for a result,
 `dbus_error:unknown_method/1` and its neighbours for a call it does not take.
 
 ## File descriptors
@@ -32,7 +34,7 @@ descriptor that has to outlive the message it arrived with.
 
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
-exchanged, a method call to a path nobody exported, and the queue left over
+exchanged, a method call the connection answers itself, and the queue left over
 when the connection dies. Those are closed
 with `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody
 can see is indistinguishable from a leak.
@@ -171,7 +173,7 @@ Serve an object path: the calling process receives the method calls to it.
 Each call is delivered as `{dbus, Conn, method_call, Serial, Message}`, to
 this process and to no other, in the order the peer sent them. The process
 owns the reply, and the file descriptors the call carried. It answers every
-call it is given, with `reply/3`: the connection answers only for the paths
+call it is given, with `reply/3`: the connection answers only `Peer` and the paths
 nobody exported.
 
 The path is served when this returns. Export the objects of a service before
@@ -537,37 +539,42 @@ dispatch_call(Call, #state{exports = Exports} = State) ->
         {deliver, Pid} ->
             Pid ! {dbus, self(), method_call, dbus_message:get_serial(Call), Call},
             State;
-        {reply, Error} ->
+        peer ->
+            discard_fds(Call#dbus_message.fds, peer_call),
+            answer(Call, fun dbus_peer:reply/1, State);
+        unknown_object ->
             discard_fds(Call#dbus_message.fds, unknown_object),
-            send_own_reply(Error, State);
-        drop ->
-            discard_fds(Call#dbus_message.fds, unknown_object),
-            State
+            answer(Call, fun dbus_error:unknown_object/1, State)
     end.
 
-%% Where a method call goes, from its `PATH' and the exports alone. `INTERFACE'
-%% is optional in a call and `MEMBER' means nothing without the object, so
-%% neither is read: what an object does with a call is the object's business.
+%% "The application receiving the method should not send the reply message
+%% (regardless of whether the reply would have been METHOD_RETURN or ERROR)"
+%% -- Method Calls. For a call flagged so, the reply is not even built.
+answer(Call, Build, State) ->
+    case dbus_method_call:no_reply_expected(Call) of
+        true -> State;
+        false -> send_own_reply(Build(Call), State)
+    end.
+
+%% Where a method call goes. A call to `org.freedesktop.DBus.Peer' is the
+%% connection's, and is told before the exports are read: the specification
+%% has it answered on any path.
 %%
-%% The most specific export wins: the exact one, then the nearest subtree.
+%% Any other goes by its `PATH' and the exports alone. `INTERFACE' is optional
+%% in a call and `MEMBER' means nothing without the object: what an object does
+%% with a call is the object's business. The most specific export wins: the
+%% exact one, then the nearest subtree.
 %%
 %% Pure, so that it is tested without a transport.
-%%
-%% A call to `org.freedesktop.DBus.Peer' is to be answered here, before the
-%% exports are read: the specification has it answered on any path.
--spec route(dbus_message(), exports()) ->
-    {deliver, pid()} | {reply, dbus_message()} | drop.
+-spec route(dbus_message(), exports()) -> {deliver, pid()} | peer | unknown_object.
 route(Call, Exports) ->
-    case find_exporter(dbus_message:find_field(?FIELD_PATH, Call), Exports) of
-        {ok, Pid} ->
-            {deliver, Pid};
-        error ->
-            %% "The application receiving the method should not send the reply
-            %% message (regardless of whether the reply would have been
-            %% METHOD_RETURN or ERROR)" -- Method Calls.
-            case dbus_method_call:no_reply_expected(Call) of
-                true -> drop;
-                false -> {reply, dbus_error:unknown_object(Call)}
+    case dbus_peer:is_peer_call(Call) of
+        true ->
+            peer;
+        false ->
+            case find_exporter(dbus_message:find_field(?FIELD_PATH, Call), Exports) of
+                {ok, Pid} -> {deliver, Pid};
+                error -> unknown_object
             end
     end.
 
@@ -952,14 +959,14 @@ sending_a_header_field_of_the_wrong_type_test() ->
 
 %%% What the tests below pin, which is who a method call belongs to:
 %%%
-%%%   * `route/2' reads the path and the exports, and nothing else of the
-%%%     call;
+%%%   * a call to `org.freedesktop.DBus.Peer' is the connection's, and for any
+%%%     other `route/2' reads the path and the exports alone;
 %%%   * a path has one process, and loses it when the process says so or
 %%%     exits;
 %%%   * a call goes to that process and is not published; one nobody serves
 %%%     is not delivered to anybody, and its descriptors are closed.
 %%%
-%%% The reply to a call nobody serves needs a transport to be seen, and is in
+%%% The connection's own replies need a transport to be seen, and are in
 %%% `dbus_export_SUITE'.
 
 -define(OBJECT, <<"/org/example/Object">>).
@@ -974,9 +981,11 @@ route_test_() ->
             {deliver, self()}, route(received(call(?OBJECT, [])), #{{exact, ?OBJECT} => self()})
         ),
         %% A path is a name, not a prefix: this is not a subtree.
-        ?_assertMatch({reply, _}, route(Call, #{{exact, <<"/org/example">>} => self()})),
-        ?_assertMatch({reply, _}, route(Call, #{{exact, <<?OBJECT/binary, "/Child">>} => self()})),
-        ?_assertEqual(drop, route(received(call(?OBJECT, [no_reply_expected])), #{}))
+        ?_assertEqual(unknown_object, route(Call, #{{exact, <<"/org/example">>} => self()})),
+        ?_assertEqual(
+            unknown_object, route(Call, #{{exact, <<?OBJECT/binary, "/Child">>} => self()})
+        ),
+        ?_assertEqual(unknown_object, route(received(call(?OBJECT, [no_reply_expected])), #{}))
     ].
 
 %% The owners are atoms, to be told apart: `route/2' does not look at them.
@@ -989,8 +998,10 @@ route_to_a_subtree_test_() ->
         ?_assertEqual({deliver, tree}, route(Call, #{{subtree, <<"/org">>} => tree})),
         ?_assertEqual({deliver, tree}, route(Call, #{{subtree, <<"/">>} => tree})),
         %% Whole elements: `/org/exam' is not above `/org/example'.
-        ?_assertMatch({reply, _}, route(Call, #{{subtree, <<"/org/exam">>} => tree})),
-        ?_assertMatch({reply, _}, route(Call, #{{subtree, <<?OBJECT/binary, "/Child">>} => tree})),
+        ?_assertEqual(unknown_object, route(Call, #{{subtree, <<"/org/exam">>} => tree})),
+        ?_assertEqual(
+            unknown_object, route(Call, #{{subtree, <<?OBJECT/binary, "/Child">>} => tree})
+        ),
         %% The exact export first, at the same path or inside the subtree.
         ?_assertEqual(
             {deliver, object},
@@ -1016,18 +1027,20 @@ route_to_a_subtree_test_() ->
         )
     ].
 
-route_answers_unknown_object_test() ->
-    Call = received(call(?OBJECT, [])),
-    {reply, Error} = route(Call, #{}),
-    ?assertEqual(error, dbus_message:get_type(Error)),
-    ?assertEqual(
-        {?DBUS_ERROR_UNKNOWN_OBJECT, <<"Unknown object '/org/example/Object'.">>},
-        dbus_error:cast(received(Error))
-    ),
-    ?assertEqual(
-        dbus_message:get_serial(Call),
-        dbus_message:find_field(?FIELD_REPLY_SERIAL, received(Error))
-    ).
+%% `Peer' is the connection's whatever is exported, and it is the interface
+%% that says so: the same member without one is the object's.
+route_peer_test_() ->
+    Ping = fun(Options) ->
+        received(dbus_method_call:build(<<"Ping">>, ?OBJECT, [], Options))
+    end,
+    Peer = Ping([{interface, <<"org.freedesktop.DBus.Peer">>}]),
+    [
+        ?_assertEqual(peer, route(Peer, #{})),
+        ?_assertEqual(peer, route(Peer, #{{exact, ?OBJECT} => object})),
+        ?_assertEqual(peer, route(Peer, #{{subtree, <<"/">>} => tree})),
+        ?_assertEqual({deliver, object}, route(Ping([]), #{{exact, ?OBJECT} => object})),
+        ?_assertEqual(unknown_object, route(Ping([]), #{}))
+    ].
 
 %% Nothing checks that a call has the fields the specification requires of
 %% it, and one without a path is still a call: it is answered, not crashed on.
@@ -1038,7 +1051,7 @@ route_call_without_path_test() ->
             fields = [{?FIELD_MEMBER, #dbus_variant{type = string, value = <<"Frob">>}}]
         }
     }),
-    ?assertMatch({reply, _}, route(Call, #{{exact, ?OBJECT} => self()})).
+    ?assertEqual(unknown_object, route(Call, #{{exact, ?OBJECT} => self()})).
 
 export_test() ->
     Other = spawn_idle(),
@@ -1155,7 +1168,8 @@ monitor_lasts_as_long_as_the_exports_test() ->
 calls_test_() ->
     {setup, fun start_pubsub/0, fun stop_pubsub/1, [
         fun call_reaches_its_exporter_alone/0,
-        fun unserved_call_closes_its_descriptors/0
+        fun unserved_call_closes_its_descriptors/0,
+        fun peer_call_closes_its_descriptors/0
     ]}.
 
 %% The exporter is another process than the test, which is the subscriber:
@@ -1182,18 +1196,27 @@ call_reaches_its_exporter_alone() ->
     ?assertEqual(State#state.serial, State1#state.serial).
 
 unserved_call_closes_its_descriptors() ->
-    with_fds(2, fun unserved_call_closes_its_descriptors/1).
+    with_fds(2, fun(Fds) ->
+        own_call_closes_its_descriptors([], negotiated_state(), Fds)
+    end).
+
+%% Even on a path that is exported: the process never gets the call, nor what
+%% came with it.
+peer_call_closes_its_descriptors() ->
+    {reply, ok, State} = handle_call({export, exact, ?OBJECT, self()}, from, negotiated_state()),
+    with_fds(2, fun(Fds) ->
+        own_call_closes_its_descriptors([{interface, <<"org.freedesktop.DBus.Peer">>}], State, Fds)
+    end).
 
 %% Flagged `NO_REPLY_EXPECTED', so that nothing is sent and no transport is
 %% needed: the descriptors are closed before the reply on the other branch too.
-unserved_call_closes_its_descriptors(Fds) ->
-    Call = (call(?OBJECT, [no_reply_expected]))#dbus_message{
+own_call_closes_its_descriptors(Options, State, Fds) ->
+    Call = (call(?OBJECT, [no_reply_expected | Options]))#dbus_message{
         body_sig = [unix_fd],
         body = [0],
         fds = [3, 4]
     },
     Bin = dbus_marshaller:marshal_message(dbus_message:set_serial(5, Call)),
-    State = negotiated_state(),
     {noreply, State1} = handle_info(data(Bin, Fds), State),
     ?assertEqual([], delivered()),
     ?assertEqual({<<>>, [], State#state.serial}, {

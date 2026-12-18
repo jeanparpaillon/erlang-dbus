@@ -134,10 +134,12 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   The reply goes straight to the process that called `send/2`.
 - **Method calls** go to the one process that exported their object path with
   `dbus_connection:export/2,3`: the exact export first, then the longest
-  subtree that contains the path. Routing reads `PATH` and nothing else. A
-  call to a path nobody exported is answered by the connection, with
-  `org.freedesktop.DBus.Error.UnknownObject`, and is the only call the
-  connection answers. A method call is never published to subscribers.
+  subtree that contains the path. Routing reads `PATH` and nothing else. The
+  connection answers two kinds of call itself: one to
+  `org.freedesktop.DBus.Peer`, on any path and before the exports are read
+  (`dbus_peer`), and one to a path nobody exported, with
+  `org.freedesktop.DBus.Error.UnknownObject`. A method call is never published
+  to subscribers.
 - **Everything else** (signals, unmatched replies) is published through
   `dbus_pubsub` (a `pg` scope) to **every** process that called
   `dbus_connection:subscribe/1`. There is no filtering by path, interface or
@@ -171,9 +173,9 @@ README section "Unix file descriptor passing" is the user-facing contract.
 
 Do not assume these exist; each has an open GitHub issue.
 
-- `org.freedesktop.DBus.Peer` (#51). The other standard interfaces
-  (`Properties`, `Introspectable`, `ObjectManager`) need an interface contract
-  and are ex_dbus's, not this library's (#52 has the scope of each repository).
+- `Properties`, `Introspectable` and `ObjectManager`. They need an interface
+  contract and are ex_dbus's, not this library's (#52 has the scope of each
+  repository). `Peer` is the one standard interface answered here.
 
 ## Conventions
 

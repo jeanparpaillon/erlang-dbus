@@ -24,7 +24,7 @@ Out of scope, each with its owner:
 
 | What | Where |
 |---|---|
-| `org.freedesktop.DBus.Peer` | [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51), answered by the connection before the routing described here |
+| `org.freedesktop.DBus.Peer` | [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51), implemented: answered by the connection (`dbus_peer`) before the exports are read, §2.2 |
 | Building and emitting signals | [#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
 | Interfaces, members, signatures of an object; `Introspectable`, `Properties`, `ObjectManager` | ex_dbus, from its interface contracts ([scope of the two repositories](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)) |
 | Requesting a name again after a connection restart | [#57](https://github.com/jeanparpaillon/erlang-dbus/issues/57) |
@@ -76,12 +76,14 @@ For each incoming `METHOD_CALL`, in this order:
 
 | # | Case | What happens |
 |---|---|---|
-| 1 | *(reserved for #51: a `Peer` call, on any path)* | answered by the connection |
+| 1 | a call to `org.freedesktop.DBus.Peer`, on any path | answered by the connection, with `dbus_peer:reply/1`; descriptors the call carried are closed |
 | 2 | a process exported exactly this path | delivered to it |
 | 3 | a process exported a subtree containing it | delivered to the owner of the longest such subtree |
 | 4 | nobody | the connection replies `UnknownObject`, and closes the descriptors the call carried |
 
-- **Routing reads `PATH` and nothing else.** `INTERFACE` is optional in a
+- **`Peer` is told by `INTERFACE` alone.** A call to `Ping` with no interface
+  is routed like any other: the object may have a method of that name.
+- **All other routing reads `PATH` and nothing else.** `INTERFACE` is optional in a
   method call ("Method Calls" in the specification), and what an object does
   with a call that has none is the object's decision. The connection knows
   nothing of interfaces.
@@ -102,7 +104,7 @@ so dispatching threads the connection's state.
 
 ### 2.3 The reply belongs to the process that got the call
 
-The connection answers only case 4. A process that receives a call answers
+The connection answers only cases 1 and 4. A process that receives a call answers
 it, whatever the call is: the result, `UnknownInterface`, `UnknownMethod`,
 `InvalidArgs` or its own error.
 

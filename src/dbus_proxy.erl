@@ -27,7 +27,8 @@ handle_dbus_method_call(Call, State) ->
 
 The calls to that path then come to `c:handle_dbus_method_call/2`, and to
 nobody else. Every one of them is to be answered, the ones the object does not
-take included: the connection answers only for the paths nobody exported.
+take included: the connection answers only `org.freedesktop.DBus.Peer` and the
+paths nobody exported.
 """.
 -include("dbus.hrl").
 -include_lib("kernel/include/logger.hrl").

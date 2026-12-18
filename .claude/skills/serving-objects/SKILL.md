@@ -39,11 +39,13 @@ From `docs/serving-objects.md`, §2 and §6.
 
 - Exports are held by the connection, per process. The calling process is the
   one exported; there is no pid argument.
-- Routing reads `PATH` and nothing else. The connection knows nothing of
-  interfaces, members or signatures.
+- Routing reads `PATH` and nothing else, `Peer` excepted, which is told by its
+  `INTERFACE`. The connection knows nothing of the interfaces, members or
+  signatures of an object.
 - The order is: `Peer` (#51), the exact export, the longest subtree, nobody.
-- The connection answers only for a path nobody exported, with
-  `UnknownObject`. Everything on an exported path is answered by its process.
+- The connection answers only `Peer` (`dbus_peer`), and for a path nobody
+  exported, with `UnknownObject`. Everything else on an exported path is
+  answered by its process.
 - No reply of either kind under `NO_REPLY_EXPECTED`.
 - A method call is not published to subscribers.
 - A second process exporting the same entry is refused.

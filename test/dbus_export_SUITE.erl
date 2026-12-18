@@ -51,6 +51,11 @@ The suite skips rather than fails without a `unix:` session bus.
     second_export_is_refused/1,
     subtree_serves_the_paths_below/1,
     foreign_caller_reads_the_error/1,
+    peer_ping_is_answered_on_any_path/1,
+    peer_machine_id_is_the_one_the_bus_gives/1,
+    peer_unknown_member_gets_unknown_method/1,
+    peer_no_reply_expected_gets_no_reply/1,
+    foreign_caller_reads_the_peer_replies/1,
     proxy_answers_its_path/1,
     proxy_declines_with_unknown_method/1,
     proxy_keeps_quiet_for_no_reply_expected/1,
@@ -63,6 +68,7 @@ The suite skips rather than fails without a `unix:` session bus.
 -define(OTHER_PATH, <<"/org/erlang/dbus/ExportTest/Other">>).
 -define(NOWHERE, <<"/org/erlang/dbus/Nowhere">>).
 -define(IFACE, <<"org.erlang.dbus.ExportTest">>).
+-define(PEER, <<"org.freedesktop.DBus.Peer">>).
 
 -define(UNKNOWN_NOWHERE,
     {error, {?DBUS_ERROR_UNKNOWN_OBJECT, <<"Unknown object '/org/erlang/dbus/Nowhere'.">>}}
@@ -83,6 +89,11 @@ all() ->
         second_export_is_refused,
         subtree_serves_the_paths_below,
         foreign_caller_reads_the_error,
+        peer_ping_is_answered_on_any_path,
+        peer_machine_id_is_the_one_the_bus_gives,
+        peer_unknown_member_gets_unknown_method,
+        peer_no_reply_expected_gets_no_reply,
+        foreign_caller_reads_the_peer_replies,
         proxy_answers_its_path,
         proxy_declines_with_unknown_method,
         proxy_keeps_quiet_for_no_reply_expected,
@@ -297,30 +308,110 @@ foreign_caller_reads_the_error(Config) ->
             serve(Config, ?PATH, fun(Call) ->
                 dbus_method_return:build(Call, [string], [<<"pong">>])
             end),
-            Error = dbus_send(DbusSend, Config, ?NOWHERE),
+            Error = dbus_send(DbusSend, Config, ?NOWHERE, <<?IFACE/binary, ".Ping">>),
             ?assertMatch(
                 {match, _}, re:run(Error, "org\\.freedesktop\\.DBus\\.Error\\.UnknownObject")
             ),
             ?assertMatch({match, _}, re:run(Error, "Unknown object '/org/erlang/dbus/Nowhere'")),
-            Return = dbus_send(DbusSend, Config, ?PATH),
+            Return = dbus_send(DbusSend, Config, ?PATH, <<?IFACE/binary, ".Ping">>),
             ?assertMatch({match, _}, re:run(Return, "string \"pong\""))
     end.
 
 %% The bus is the one in the environment, which is where the suite took its
 %% address from. The arguments are this suite's constants and a name made of
 %% a case name and digits: nothing in them for a shell to read.
-dbus_send(DbusSend, Config, Path) ->
+dbus_send(DbusSend, Config, Path, Method) ->
     os:cmd(
         lists:flatten(
             io_lib:format(
-                "~ts --session --print-reply --reply-timeout=~b --dest=~ts ~ts ~ts.Ping 2>&1",
-                [DbusSend, ?CALL_TIMEOUT, ?config(name, Config), Path, ?IFACE]
+                "~ts --session --print-reply --reply-timeout=~b --dest=~ts ~ts ~ts 2>&1",
+                [DbusSend, ?CALL_TIMEOUT, ?config(name, Config), Path, Method]
             )
         )
     ).
 
 %%%
-%%% The same, served by a `dbus_proxy'
+%%% `org.freedesktop.DBus.Peer', which the connection answers
+%%%
+
+%% "It does not matter which object path a ping is sent to": a path that is
+%% exported, one below a subtree, the root, and one nobody serves. The
+%% processes that serve answer everything with a mark, so an empty reply is
+%% the connection's; and the member alone, with another interface, is still
+%% theirs.
+peer_ping_is_answered_on_any_path(Config) ->
+    Mark = fun(Call) -> dbus_method_return:build(Call, [string], [<<"the object">>]) end,
+    serve(Config, ?PATH, [], Mark),
+    serve(Config, ?OTHER_PATH, [subtree], Mark),
+    Below = <<?OTHER_PATH/binary, "/Below">>,
+    lists:foreach(
+        fun(Path) ->
+            ?assertEqual({Path, {ok, undefined}}, {Path, peer_call(Config, Path, <<"Ping">>)})
+        end,
+        [?PATH, Below, <<"/">>, ?NOWHERE]
+    ),
+    ?assertEqual({ok, <<"the object">>}, call(Config, <<"Ping">>)),
+    ?assertEqual({ok, <<"the object">>}, call_path(Config, Below, <<"Ping">>)).
+
+%% One machine, one ID: "This UUID must be the same for all processes on a
+%% single system". The bus is another process on this one, and the reference
+%% implementation, so what it answers is what this connection must.
+peer_machine_id_is_the_one_the_bus_gives(Config) ->
+    {Conn, _Bus} = ?config(caller, Config),
+    {ok, Id} = dbus_rpc:call(
+        Conn,
+        dbus_method_call:build(<<"GetMachineId">>, <<"/org/freedesktop/DBus">>, [], [
+            {interface, ?PEER}, {destination, <<"org.freedesktop.DBus">>}
+        ]),
+        ?CALL_TIMEOUT
+    ),
+    ?assertEqual({ok, Id}, peer_call(Config, ?NOWHERE, <<"GetMachineId">>)).
+
+%% `UnknownMethod' and not `UnknownObject', on a path nobody serves: the
+%% interface is there.
+peer_unknown_member_gets_unknown_method(Config) ->
+    ?assertEqual(
+        {error, {
+            ?DBUS_ERROR_UNKNOWN_METHOD,
+            <<"Unknown method 'Frob' on interface 'org.freedesktop.DBus.Peer'.">>
+        }},
+        peer_call(Config, ?NOWHERE, <<"Frob">>)
+    ).
+
+%% As `no_reply_expected_gets_no_error/1', with two pings: a return for the
+%% flagged one would be published here, ahead of the other.
+peer_no_reply_expected_gets_no_reply(Config) ->
+    {Conn, _Bus} = ?config(caller, Config),
+    ok = dbus_connection:subscribe(Conn),
+    Options = [{interface, ?PEER}, {destination, ?config(name, Config)}],
+    Flagged = dbus_method_call:build(<<"Ping">>, ?PATH, [], [no_reply_expected | Options]),
+    {ok, _FlaggedSerial} = dbus_connection:send(Conn, Flagged),
+    {ok, Serial} = dbus_connection:send(
+        Conn, dbus_method_call:build(<<"Ping">>, ?PATH, [], Options)
+    ),
+    receive
+        {dbus, Conn, method_return, _, Return} ->
+            ?assertEqual(Serial, dbus_message:find_field(?FIELD_REPLY_SERIAL, Return))
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_ping_reply)
+    end.
+
+%% What a tool that probes a service sees.
+foreign_caller_reads_the_peer_replies(Config) ->
+    case os:find_executable("dbus-send") of
+        false ->
+            {skip, "no dbus-send on PATH"};
+        DbusSend ->
+            Ping = dbus_send(DbusSend, Config, <<"/">>, <<?PEER/binary, ".Ping">>),
+            ?assertMatch({match, _}, re:run(Ping, "^method return .*\\n$")),
+            Id = dbus_send(DbusSend, Config, <<"/">>, <<?PEER/binary, ".GetMachineId">>),
+            ?assertMatch(
+                {match, _}, re:run(Id, "^method return .*\\n +string \"[0-9a-fA-F]{32}\"\\n$")
+            )
+    end.
+
+%%%
+%%% An object served by a `dbus_proxy'
 %%%
 %%% `dbus_export_object' is the callback module, and its documentation says
 %%% which member answers how.
@@ -400,6 +491,14 @@ call_path(Config, Path, Member, Args) ->
     {Conn, _Bus} = ?config(caller, Config),
     Call = dbus_method_call:build(Member, Path, Args, [
         {interface, ?IFACE},
+        {destination, ?config(name, Config)}
+    ]),
+    dbus_rpc:call(Conn, Call, ?CALL_TIMEOUT).
+
+peer_call(Config, Path, Member) ->
+    {Conn, _Bus} = ?config(caller, Config),
+    Call = dbus_method_call:build(Member, Path, [], [
+        {interface, ?PEER},
         {destination, ?config(name, Config)}
     ]),
     dbus_rpc:call(Conn, Call, ?CALL_TIMEOUT).

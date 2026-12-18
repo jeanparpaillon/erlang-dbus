@@ -130,7 +130,11 @@ Who answers what:
 
 - **A path nobody exported** is answered by the connection, with
   `org.freedesktop.DBus.Error.UnknownObject`.
-- **Everything on an exported path** is answered by its process, the calls it
+- **A call to `org.freedesktop.DBus.Peer`** is answered by the connection too,
+  on every path, exported or not: `Ping`, and `GetMachineId` with the ID in
+  `/var/lib/dbus/machine-id` or `/etc/machine-id`. No process ever receives
+  one.
+- **Everything else on an exported path** is answered by its process, the calls it
   does not take included: the connection knows nothing of interfaces and
   members. `dbus_error:unknown_method/1` and `unknown_interface/1` build those
   refusals, `dbus_error:build/3` any other error, and
