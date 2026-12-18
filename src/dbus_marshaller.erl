@@ -68,7 +68,8 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     too_long
     | {too_deep, array | struct | total}
     | {bad_type_code, byte()}
-    | {bad_dict_key, byte()}
+    %% The type code read from a signature, or the type given to encode.
+    | {bad_dict_key, byte() | dbus_type()}
     | {unbalanced, byte()}
     | {trailing, binary()}
     | empty_struct
@@ -104,6 +105,29 @@ The `SIGNATURE` and `UNIX_FDS` header fields are synthesised here, from the body
 signature and from `#dbus_message.fds`; a caller sets neither. The descriptors
 themselves stay on the record -- what is returned is bytes, and it is
 `m:dbus_connection` that hands both to the transport.
+
+A variant carries its type with it. It is stated with
+`#dbus_variant{type = Type, value = Value}`, or chosen from a bare value:
+
+| Value | Type |
+|---|---|
+| `true`, `false` | `boolean` |
+| any other atom | `string` |
+| a float | `double` |
+| a negative integer | the first of `int16`, `int32` and `int64` that holds it |
+| any other integer | `uint16` below 32768, then `uint32`, then `uint64` |
+| a binary | `{array, byte}`, and not a string |
+| a list | `{array, byte}`, or `string` for one inside of a tuple |
+| a tuple | a struct, each field typed by this table |
+| a `#dbus_variant{}` inside of a tuple | `variant` |
+
+A map has no type of its own, since the type of its keys would be a guess: it is
+refused, and so is the empty tuple, a struct having at least one field. State
+the type of a map:
+
+```erlang
+#dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => 1}}
+```
 """.
 -spec marshal_message(dbus_message()) -> binary().
 marshal_message(#dbus_message{header = #dbus_header{serial = 0}}) ->
@@ -191,15 +215,16 @@ unmarshal_data(Data, Fds) ->
 -doc """
 Encode a signature.
 
-Raises `{bad_signature, Reason}` for the two things a type may be that the
-specification forbids on the wire: longer than 255 bytes once encoded, or
-nested deeper than 32 arrays, 32 open parentheses or 64 in total.
+Raises `{bad_signature, Reason}` for what a type may be that the specification
+forbids on the wire: longer than 255 bytes once encoded, nested deeper than 32
+arrays, 32 open parentheses or 64 in total, a struct with no field, or a dict
+whose key is a container or a variant.
 `unmarshal_signature/1` rejects the same language from the other side, so a
 signature this function produces always parses back.
 """.
 -spec marshal_signature(dbus_type() | dbus_signature()) -> binary().
 marshal_signature(Type) ->
-    case signature_depth(Type, 0, 0) of
+    case check_signature(Type, 0, 0) of
         {error, Err} ->
             error(Err);
         ok ->
@@ -349,6 +374,8 @@ marshal(Type, #dbus_variant{type = Type, value = Value}, Pos) ->
 marshal(Type, Value, _) ->
     error({marshaling, Type, Value}).
 
+%% The type a peer sees of a value given without one. The table is in the
+%% documentation of `marshal_message/1'.
 infer_type(Value) when is_binary(Value) ->
     {array, byte};
 infer_type(true) ->
@@ -359,14 +386,21 @@ infer_type(Value) when is_integer(Value), Value < 0 ->
     infer_int(Value);
 infer_type(Value) when is_integer(Value), Value >= 0 ->
     infer_uint(Value);
+infer_type(Value) when is_float(Value) ->
+    double;
+%% A tuple as well, so before the structs: its type is stated already.
+infer_type(#dbus_variant{}) ->
+    variant;
 infer_type(Value) when is_tuple(Value) ->
     infer_struct(tuple_to_list(Value));
 infer_type(Value) when is_atom(Value) ->
     string;
 infer_type(Value) when is_list(Value) ->
     string;
-infer_type(Value) when is_map(Value) ->
-    infer_dict(Value).
+%% A map is one of these. The type of its keys would be a guess, and `a{vv}',
+%% which says nothing of them, is no valid signature.
+infer_type(Value) ->
+    error({marshaling, variant, Value}).
 
 infer_struct(Values) ->
     {struct, infer_struct(Values, [])}.
@@ -393,10 +427,6 @@ infer_uint(Value) when Value < 4294967296 ->
     uint32;
 infer_uint(_Value) ->
     uint64.
-
-infer_dict(_Value) ->
-    %% Can do better without going through all keys ?...
-    {dict, variant, variant}.
 
 marshal_variant(Type, Value, Pos) ->
     {Value1, Pos1} = marshal(signature, marshal_signature(Type), Pos),
@@ -521,31 +551,43 @@ signature_bytes([]) ->
 signature_bytes([Type | R]) ->
     [signature_bytes(Type), signature_bytes(R)].
 
-%% The nesting limits, walked over a type term. The parser counts the same two
-%% depths as it descends and calls the same `check_depth/2', which is what
-%% makes the two directions agree on one language.
-signature_depth([], _ADepth, _PDepth) ->
+%% The rules of "Valid Signatures", walked over a type term before any of it is
+%% written: the nesting limits, a struct has a field, the key of a dict is a
+%% basic type. The parser holds the same rules, with the same reasons and the
+%% same `check_depth/2', which is what makes the two directions agree on one
+%% language. A bus closes the connection of whoever sends it another one.
+check_signature([], _ADepth, _PDepth) ->
     ok;
-signature_depth([Type | R], ADepth, PDepth) ->
-    case signature_depth(Type, ADepth, PDepth) of
-        ok -> signature_depth(R, ADepth, PDepth);
+check_signature([Type | R], ADepth, PDepth) ->
+    case check_signature(Type, ADepth, PDepth) of
+        ok -> check_signature(R, ADepth, PDepth);
         {error, _} = Err -> Err
     end;
-signature_depth({array, Type}, ADepth, PDepth) ->
-    signature_descend(ADepth + 1, PDepth, Type);
-signature_depth({struct, SubTypes}, ADepth, PDepth) ->
-    signature_descend(ADepth, PDepth + 1, SubTypes);
-signature_depth({dict, KeyType, ValueType}, ADepth, PDepth) ->
-    %% `a{kv}': one array code and one bracket pair.
-    signature_descend(ADepth + 1, PDepth + 1, [KeyType, ValueType]);
-signature_depth(_Basic, _ADepth, _PDepth) ->
+check_signature({array, Type}, ADepth, PDepth) ->
+    check_nested(ADepth + 1, PDepth, Type);
+check_signature({struct, []}, _ADepth, _PDepth) ->
+    {error, {bad_signature, empty_struct}};
+check_signature({struct, SubTypes}, ADepth, PDepth) ->
+    check_nested(ADepth, PDepth + 1, SubTypes);
+check_signature({dict, KeyType, ValueType}, ADepth, PDepth) ->
+    case is_basic_type(KeyType) of
+        %% `a{kv}': one array code and one bracket pair.
+        true -> check_nested(ADepth + 1, PDepth + 1, ValueType);
+        false -> {error, {bad_signature, {bad_dict_key, KeyType}}}
+    end;
+check_signature(_Basic, _ADepth, _PDepth) ->
     ok.
 
-signature_descend(ADepth, PDepth, Sub) ->
+check_nested(ADepth, PDepth, Sub) ->
     case check_depth(ADepth, PDepth) of
-        ok -> signature_depth(Sub, ADepth, PDepth);
+        ok -> check_signature(Sub, ADepth, PDepth);
         {error, _} = Err -> Err
     end.
+
+%% The containers are tuples, and of the types written as an atom only the
+%% variant is not basic.
+is_basic_type(variant) -> false;
+is_basic_type(Type) -> is_atom(Type).
 
 check_depth(ADepth, _PDepth) when ADepth > ?SIGNATURE_MAX_ARRAY_DEPTH ->
     {error, {bad_signature, {too_deep, array}}};
@@ -1455,5 +1497,59 @@ integer_beyond_every_type_test_() ->
 through(Types, Values) ->
     {Io, _Pos} = marshal_list(Types, Values),
     unmarshal_tuple(Types, iolist_to_binary(Io), $l).
+
+%% The table in the documentation of `marshal_message/1'.
+inferred_type_test_() ->
+    [
+        ?_assertEqual(Sig, variant_signature(Value))
+     || {Value, Sig} <- [
+            {true, <<"b">>},
+            {'a.B', <<"s">>},
+            {1.5, <<"d">>},
+            {-1, <<"n">>},
+            {1, <<"q">>},
+            {<<"abc">>, <<"ay">>},
+            {"abc", <<"ay">>},
+            {{"abc"}, <<"(s)">>},
+            {{true, 'a.B', 1.5, -1, 1, <<"abc">>, {1}}, <<"(bsdnqay(q))">>},
+            {{#dbus_variant{type = uint32, value = 1}}, <<"(v)">>}
+        ]
+    ].
+
+variant_signature(Value) ->
+    {Io, _Pos} = marshal(variant, Value, 0),
+    <<Len, Sig:Len/binary, 0, _/binary>> = iolist_to_binary(Io),
+    Sig.
+
+%% A type that is stated inside of a struct is the one that is sent.
+stated_type_in_a_struct_test() ->
+    Value = {1.5, #dbus_variant{type = int64, value = 7}},
+    ?assertEqual({ok, {{1.5, 7}}, <<>>, 32}, through([variant], [Value])).
+
+no_type_to_infer_test_() ->
+    [
+        ?_assertError({marshaling, variant, #{a := 1}}, marshal(variant, #{a => 1}, 0)),
+        ?_assertError({marshaling, variant, #{}}, marshal(variant, {1, #{}}, 0)),
+        ?_assertError({bad_signature, empty_struct}, marshal(variant, {}, 0)),
+        ?_assertError({bad_signature, empty_struct}, marshal(variant, {1, {}}, 0))
+    ].
+
+map_of_a_stated_type_test() ->
+    Value = #dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => 1}},
+    ?assertMatch({ok, {#{<<"k">> := 1}}, <<>>, _}, through([variant], [Value])).
+
+%% The reasons are the parser's, with the type in place of its code.
+forbidden_type_test_() ->
+    [
+        ?_assertError({bad_signature, Reason}, marshal_signature(Type))
+     || {Type, Reason} <- [
+            {{struct, []}, empty_struct},
+            {[string, {array, {struct, []}}], empty_struct},
+            {{dict, string, {struct, []}}, empty_struct},
+            {{dict, variant, string}, {bad_dict_key, variant}},
+            {{dict, {array, byte}, string}, {bad_dict_key, {array, byte}}},
+            {{struct, [{dict, {struct, [byte]}, byte}]}, {bad_dict_key, {struct, [byte]}}}
+        ]
+    ].
 
 -endif.

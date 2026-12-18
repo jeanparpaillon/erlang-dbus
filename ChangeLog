@@ -42,6 +42,10 @@
 	  received it, and could not be sent (#88)
 	- The lowest values of int16 and int32 were refused, and so were in
 	  a variant some negative integers given without a type (#89)
+	- A map or {} given without a type in a variant was sent with a
+	  signature that is not valid, and the bus closed the connection (#90)
+	- In a tuple given without a type in a variant, a float was refused,
+	  and a #dbus_variant{} was sent as a struct of its own fields (#90)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path
@@ -56,6 +60,10 @@
 	- An integer out of the range of its type is refused, with
 	  {error, {marshal, {invalid_parameters, Types}}}, where a byte, an
 	  int64 or a uint64 was sent truncated: -1 as a byte was 255 (#89)
+	- A map in a variant needs its type, as in
+	  #dbus_variant{type = {dict, string, variant}, value = Map}, and a
+	  struct with no field or a dict whose key is not of a basic type is
+	  refused (#90)
 
 	Quality:
 	- Migrate to modern edoc

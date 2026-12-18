@@ -31,6 +31,7 @@ existing defects that this suite is not chartered to fix.
 -include_lib("dbus/include/dbus.hrl").
 
 -export([
+    any_type/0,
     basic_type/0,
     type/0,
     signature/0,
@@ -126,6 +127,32 @@ type(Size) ->
 
 sub_types(Size) ->
     ?LET(N, integer(1, 3), vector(N, type(Size div 2))).
+
+-doc """
+A type term, which may be one the specification forbids: a struct with no field,
+or a dict whose key is a container or a variant.
+""".
+any_type() ->
+    ?SIZED(Size, any_type(erlang:min(Size, 6))).
+
+any_type(0) ->
+    weighted_union([{8, type(0)}, {1, {struct, []}}]);
+any_type(Size) ->
+    ?LAZY(
+        union([
+            any_type(0),
+            ?LET(T, any_type(Size div 2), {array, T}),
+            ?LET(N, integer(0, 3), ?LET(Ts, vector(N, any_type(Size div 2)), {struct, Ts})),
+            ?LET(
+                {K, V},
+                {
+                    weighted_union([{2, basic_type()}, {1, any_type(Size div 2)}]),
+                    any_type(Size div 2)
+                },
+                {dict, K, V}
+            )
+        ])
+    ).
 
 -doc """
 A complete signature.

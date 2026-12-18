@@ -247,10 +247,11 @@ and nothing is written; the descriptors stay open and stay the caller's.
 
 A message that does not marshal is `{error, {marshal, Reason}}`, `Reason` being
 what `dbus_marshaller:marshal_message/1` raised: `{invalid_parameters, Types}`
-for a body that does not fit its signature, `{marshaling, Type, Value}` for a
-header field whose value is not of its type, `{too_many_fds, N}` for more
-descriptors than a message may carry. Nothing is written for it either, no
-serial is spent, and the connection goes on serving its other users.
+for a body that does not fit its signature, `{bad_signature, _}` for a signature
+the specification forbids, `{marshaling, Type, Value}` for a header field whose
+value is not of its type, `{too_many_fds, N}` for more descriptors than a message
+may carry. Nothing is written for it either, no serial is spent, and the
+connection goes on serving its other users.
 """.
 -spec send(connection(), dbus_message()) ->
     {ok, dbus_serial()} | {error, term()}.
@@ -964,6 +965,8 @@ sending_descriptors_unnegotiated_test() ->
         handle_call({send, signal, fd_message([3])}, {self(), tag}, State)
     ).
 
+-define(OBJECT, <<"/org/example/Object">>).
+
 %% The two ways a message fails to marshal, each refused as above: before the
 %% transport, which `transport = undefined' asserts, and with the state as it
 %% was, serial included, which the equality on `State' asserts.
@@ -996,6 +999,41 @@ sending_an_integer_out_of_range_test() ->
         handle_call({send, method_call, Message}, {self(), tag}, State)
     ).
 
+%% A bus closes the connection of whoever sends it a signature that is not
+%% valid, and takes the names it owns. So the two values that have none are
+%% refused, and what the peer reads first is the message sent after them.
+sending_a_variant_of_no_valid_type_test() ->
+    with_peer(fun(Transport, Peer) ->
+        State = #state{transport = Transport, serial = 1},
+        Send = fun(Types, Args) ->
+            Signal = dbus_signal:build(?OBJECT, <<"org.example.Iface">>, <<"S">>, {Types, Args}),
+            handle_call({send, signal, Signal}, {self(), tag}, State)
+        end,
+        [
+            ?assertEqual(
+                {reply, {error, {marshal, {invalid_parameters, [variant]}}}, State},
+                Send([variant], [Value])
+            )
+         || Value <- [#{a => 1}, {}]
+        ],
+        ?assertMatch({reply, {ok, 1}, #state{serial = 2}}, Send([string], [<<"next">>])),
+        {ok, Data} = socket:recv(Peer, 0, 1000),
+        ?assertMatch(
+            {ok, [#dbus_message{body = <<"next">>}], <<>>}, dbus_marshaller:unmarshal_data(Data)
+        )
+    end).
+
+%% The same, for a type the caller states for the body itself.
+sending_a_signature_that_is_not_valid_test() ->
+    State = #state{serial = 1},
+    Signal = dbus_signal:build(
+        ?OBJECT, <<"org.example.Iface">>, <<"S">>, {[{dict, variant, string}], [#{}]}
+    ),
+    ?assertEqual(
+        {reply, {error, {marshal, {bad_signature, {bad_dict_key, variant}}}}, State},
+        handle_call({send, signal, Signal}, {self(), tag}, State)
+    ).
+
 %% A header field is marshalled outside that `try', so its error comes back
 %% as the marshaller raised it. No body, so that the field is the only thing
 %% that can fail.
@@ -1021,8 +1059,6 @@ sending_a_header_field_of_the_wrong_type_test() ->
 %%%
 %%% The connection's own replies need a transport to be seen, and are in
 %%% `dbus_export_SUITE'.
-
--define(OBJECT, <<"/org/example/Object">>).
 
 route_test_() ->
     Call = received(call(?OBJECT, [{interface, <<"org.example.Iface">>}])),
@@ -1361,6 +1397,31 @@ delivered() ->
     receive
         {dbus, _Conn, _Type, _Serial, Msg} -> [Msg | delivered()]
     after 0 -> []
+    end.
+
+%% A transport, and the socket at its other end. The name is abstract, so that
+%% no file is left behind.
+with_peer(Fun) ->
+    Name = iolist_to_binary(io_lib:format("dbus-connection-test-~s-~p", [os:getpid(), make_ref()])),
+    {ok, Listener} = socket:open(local, stream, default),
+    try
+        ok = socket:bind(Listener, #{family => local, path => <<0, Name/binary>>}),
+        ok = socket:listen(Listener),
+        {ok, Transport} = dbus_transport:connect(#dbus_address{
+            scheme = <<"unix">>, options = [{abstract, Name}]
+        }),
+        {ok, Peer} = socket:accept(Listener, 1000),
+        with_peer(Fun, Transport, Peer)
+    after
+        _ = socket:close(Listener)
+    end.
+
+with_peer(Fun, Transport, Peer) ->
+    try
+        Fun(Transport, Peer)
+    after
+        _ = dbus_transport:close(Transport),
+        _ = socket:close(Peer)
     end.
 
 %% A socket is the one way to obtain a descriptor from Erlang; the copies

@@ -5,8 +5,8 @@ Encoding laws for `dbus_marshaller'.
 The laws, in the order they are stated below:
 
 1. decoding a signature inverts encoding it, decoding accepts nothing the
-   encoder could not have produced, and decoding an arbitrary binary answers
-   rather than raises;
+   encoder could not have produced, the encoder raises for a type that has no
+   valid signature, and decoding an arbitrary binary answers rather than raises;
 2. decoding a value list inverts encoding it, modulo
    `dbus_marshaller_gen:canon/2';
 3. the position an encoder returns accounts for every byte it emitted;
@@ -47,6 +47,7 @@ and every 8 lowered, is caught.
     prop_signature_roundtrip/0,
     prop_signature_never_crashes/0,
     prop_signature_accepts_only_valid/0,
+    prop_signature_encodes_only_valid/0,
     prop_signature_rejects_invalid/0,
     prop_array_nesting_depth/0,
     prop_value_roundtrip/0,
@@ -118,6 +119,24 @@ prop_signature_accepts_only_valid() ->
             {ok, Sig} -> (catch dbus_marshaller:marshal_signature(Sig)) =:= Bin;
             {error, _} -> true;
             more -> true
+        end
+    ).
+
+%% The same, from the other side: whatever type term it is given, the encoder
+%% raises or writes a signature that reads back to that term. What is valid is
+%% the parser's to say, and `prop_signature_rejects_invalid/0' holds the parser
+%% to the specification.
+prop_signature_encodes_only_valid() ->
+    ?FORALL(
+        Type,
+        dbus_marshaller_gen:any_type(),
+        try dbus_marshaller:marshal_signature(Type) of
+            Bin ->
+                collect(
+                    encoded, dbus_marshaller:unmarshal_signature(Bin) =:= {ok, [Type]}
+                )
+        catch
+            error:{bad_signature, _Reason} -> collect(refused, true)
         end
     ).
 
