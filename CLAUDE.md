@@ -181,7 +181,8 @@ Do not assume these exist; each has an open GitHub issue.
 
 - Names, paths, interfaces and members are **binaries**, not atoms or strings.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
-  A body given to a builder is always the list of its arguments.
+  A body given to a builder is always the list of its arguments, and
+  `dbus_message:get_args/1` reads that list from any message.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
   marshaller writes both.
 - Code is formatted with `erlfmt` and compiled with `warning_as_error`.

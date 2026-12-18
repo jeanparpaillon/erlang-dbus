@@ -7,6 +7,9 @@
 	  dbus_connection:reply/3 answers a call, and keeps quiet for
 	  NO_REPLY_EXPECTED (#50)
 	- dbus_error:unknown_object/1, unknown_interface/1, unknown_method/1
+	- dbus_message:get_args/1: the arguments of a message as a list,
+	  where its body does not tell two strings from one structure of
+	  two (#69)
 	- Answer org.freedesktop.DBus.Peer, Ping and GetMachineId, on every
 	  path of a connection (#51)
 	- Emit signals: dbus_signal:build/4,5 builds a broadcast signal, or

@@ -43,6 +43,7 @@ The suite skips rather than fails without a `unix:` session bus.
 -export([
     built_return_reaches_the_caller/1,
     built_error_reaches_the_caller/1,
+    args_are_a_list/1,
     call_reaches_the_exporting_process/1,
     unknown_path_gets_unknown_object/1,
     unknown_member_gets_unknown_method/1,
@@ -81,6 +82,7 @@ all() ->
     [
         built_return_reaches_the_caller,
         built_error_reaches_the_caller,
+        args_are_a_list,
         call_reaches_the_exporting_process,
         unknown_path_gets_unknown_object,
         unknown_member_gets_unknown_method,
@@ -166,6 +168,18 @@ built_error_reaches_the_caller(Config) ->
         call(Config, <<"Frob">>)
     ),
     ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
+
+%% Two strings, then one structure of two strings: the same body once decoded,
+%% and the signature the bus forwarded is all that tells the serving process
+%% which it got. It answers with the number of arguments it read.
+args_are_a_list(Config) ->
+    serve(Config, fun(Call) ->
+        dbus_method_return:build(Call, [uint32], [length(dbus_message:get_args(Call))])
+    end),
+    Struct = {struct, [string, string]},
+    ?assertEqual({ok, 2}, call(Config, <<"Count">>, {[string, string], [<<"a">>, <<"b">>]})),
+    ?assertEqual({ok, 1}, call(Config, <<"Count">>, {[Struct], [{<<"a">>, <<"b">>}]})),
+    ?assertEqual({ok, 0}, call(Config, <<"Count">>)).
 
 %% Two processes export two paths of one connection, and a third only
 %% subscribes to it. Each exporter answers with its own mark, so a call that

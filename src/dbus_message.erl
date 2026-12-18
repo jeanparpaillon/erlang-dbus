@@ -26,6 +26,7 @@ Helpers for accessing low-level message structures.
     set_serial/2,
     get_type/1,
     get_body/1,
+    get_args/1,
     find_field/2,
     find_field/3,
     reply_fields/1,
@@ -52,6 +53,39 @@ get_type(#dbus_message{header = #dbus_header{type = Type}}) ->
 -spec get_body(dbus_message()) -> term().
 get_body(#dbus_message{body = Body}) ->
     Body.
+
+-doc """
+The arguments of a message, as a list: one element per complete type of its
+signature, whatever the type of the message.
+
+`get_body/1` does not tell them apart. A decoded body is `undefined`, a bare
+value or a tuple, and `{<<"a">>, <<"b">>}` is two strings or one structure: only
+the `SIGNATURE` header field says which.
+
+| Message | `get_body/1` | `get_args/1` |
+|---|---|---|
+| decoded, no `SIGNATURE` field | `undefined` | `[]` |
+| decoded, signature `s` | `<<"a">>` | `[<<"a">>]` |
+| decoded, signature `(ss)` | `{<<"a">>, <<"b">>}` | `[{<<"a">>, <<"b">>}]` |
+| decoded, signature `ss` | `{<<"a">>, <<"b">>}` | `[<<"a">>, <<"b">>]` |
+| built, with a builder | the list given to the builder | that list |
+""".
+-spec get_args(dbus_message()) -> [term()].
+get_args(#dbus_message{body_sig = undefined, body = Body} = Message) ->
+    %% The marshaller leaves `body_sig' unset on what it decodes, so the
+    %% signature is the header field, a bare binary there. It parsed once
+    %% already, to decode the body: anything but `ok' here is a message that did
+    %% not come from the marshaller.
+    {ok, Types} = dbus_marshaller:unmarshal_signature(find_field(?FIELD_SIGNATURE, Message, <<>>)),
+    case Types of
+        [] -> [];
+        [_] -> [Body];
+        [_, _ | _] -> tuple_to_list(Body)
+    end;
+get_args(#dbus_message{body = undefined}) ->
+    [];
+get_args(#dbus_message{body = Args}) ->
+    Args.
 
 -doc """
 Find a specific field of a message, or of a message header.
@@ -125,6 +159,62 @@ type_name(?TYPE_SIGNAL) -> signal.
 %%% Tests
 %%%
 -ifdef(TEST).
+
+%%% `get_args/1': a row of the table of its documentation per test. The decoded
+%%% messages go through the marshaller and back, and each test looks at the body
+%%% too, since the point is what the body alone does not say.
+
+args_call(Signature, Args) ->
+    dbus_method_call:build(<<"Frob">>, <<"/org/example/Object">>, {Signature, Args}, []).
+
+received(Signature, Args) ->
+    on_the_wire(args_call(Signature, Args)).
+
+on_the_wire(Message) ->
+    Bin = dbus_marshaller:marshal_message(set_serial(7, Message)),
+    {ok, [Decoded], <<>>} = dbus_marshaller:unmarshal_data(Bin),
+    Decoded.
+
+%% A body of `undefined' is what the marshaller writes no field for.
+args_of_no_signature_test() ->
+    Call = on_the_wire((args_call([], []))#dbus_message{body = undefined}),
+    ?assertEqual(undefined, find_field(?FIELD_SIGNATURE, Call)),
+    ?assertEqual(undefined, get_body(Call)),
+    ?assertEqual([], get_args(Call)).
+
+%% "If omitted, it is assumed to be the empty signature": the builders of this
+%% library send the empty one, and it reads the same.
+args_of_an_empty_signature_test() ->
+    Call = received([], []),
+    ?assertEqual(<<>>, find_field(?FIELD_SIGNATURE, Call)),
+    ?assertEqual(undefined, get_body(Call)),
+    ?assertEqual([], get_args(Call)).
+
+args_of_one_string_test() ->
+    Call = received([string], [<<"a">>]),
+    ?assertEqual(<<"a">>, get_body(Call)),
+    ?assertEqual([<<"a">>], get_args(Call)).
+
+args_of_one_struct_test() ->
+    Call = received([{struct, [string, string]}], [{<<"a">>, <<"b">>}]),
+    ?assertEqual({<<"a">>, <<"b">>}, get_body(Call)),
+    ?assertEqual([{<<"a">>, <<"b">>}], get_args(Call)).
+
+args_of_two_strings_test() ->
+    Call = received([string, string], [<<"a">>, <<"b">>]),
+    ?assertEqual({<<"a">>, <<"b">>}, get_body(Call)),
+    ?assertEqual([<<"a">>, <<"b">>], get_args(Call)).
+
+args_of_a_built_message_test_() ->
+    [
+        ?_assertEqual(
+            [<<"a">>, <<"b">>], get_args(args_call([string, string], [<<"a">>, <<"b">>]))
+        ),
+        ?_assertEqual([<<"a">>], get_args(args_call([string], [<<"a">>]))),
+        ?_assertEqual([], get_args(args_call([], []))),
+        ?_assertEqual([], get_args(#dbus_message{body_sig = []})),
+        ?_assertEqual([], get_args(#dbus_message{}))
+    ].
 
 fd_message() ->
     #dbus_message{header = #dbus_header{serial = 1}, fds = [11, 12]}.

@@ -5,8 +5,8 @@ part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
 **Repository:** erlang-dbus only
 **State:** implemented on `next`, by the tasks
 [#61](https://github.com/jeanparpaillon/erlang-dbus/issues/61) to
-[#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66). §2.6 is
-agreed and not yet implemented: task 7.7 (§7), for
+[#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66), and §2.6 by
+[#69](https://github.com/jeanparpaillon/erlang-dbus/issues/69), for
 [#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
@@ -284,12 +284,3 @@ The questions this plan left open, as answered on 2026-12-18.
    design.
 5. **Workstream 7 is "Serving objects".** #49 and #51 take their task
    numbers in it too.
-
-## 7. Open task
-
-| Task | Outcome | Requires |
-|---|---|---|
-| 7.7 | `dbus_message:get_args/1` returns the arguments of a message as a list, built or decoded (§2.6). EUnit on the five rows of the table, and a case of `dbus_export_SUITE` where a serving process reads a call sent with `ss` and one sent with `(ss)` | none |
-
-It passes `make checks` and `dbus-run-session -- make tests`. The README
-section "Serving an object" shows it in its example.
