@@ -1,0 +1,336 @@
+-module(dbus_bus_SUITE).
+-moduledoc """
+Match rules, against a real `dbus-daemon`.
+
+`dbus_match` has unit tests for the string it writes, and they prove only that
+the string is the one this side meant. Whether it *means* that is the bus's to
+say: the daemon parses the rule, and a quoting mistake does not fail -- it
+yields a rule that matches something else, or nothing. So the cases here add a
+rule and then look at what arrives.
+
+Two connections to the session bus, both owned by the case's process: a
+receiver that adds the rules, and an emitter that sends the signals and owns
+the names. The emitter is a connection of its own because it is what a rule
+without `sender` has to match, and a signal looping back to the connection
+that sent it would prove less.
+
+Non-delivery is never asserted by waiting. A signal that must not match is
+sent *before* one that must, on the same connection, and the bus keeps the
+order of one sender's messages: the first thing to arrive being the second one
+sent is the proof.
+
+The suite skips rather than fails without a `unix:` session bus.
+""".
+
+-include_lib("common_test/include/ct.hrl").
+-include_lib("stdlib/include/assert.hrl").
+-include_lib("dbus/include/dbus.hrl").
+
+-export([
+    suite/0,
+    all/0,
+    init_per_suite/1,
+    end_per_suite/1,
+    init_per_testcase/2,
+    end_per_testcase/2
+]).
+
+-export([
+    rule_selects_by_argument/1,
+    quoting_survives_the_bus/1,
+    wildcard_sender_matches_by_path/1,
+    removed_rule_stops_delivery/1,
+    rules_are_counted/1,
+    name_owner_changes_in_a_namespace/1,
+    bus_refuses_an_invalid_rule/1,
+    removing_an_unknown_rule_is_an_error/1,
+    unwritable_rule_is_not_sent/1
+]).
+
+-define(RECV_TIMEOUT, 5000).
+
+-define(PATH, <<"/org/erlang/dbus/MatchTest">>).
+-define(IFACE, <<"org.erlang.dbus.MatchTest">>).
+-define(MEMBER, <<"Changed">>).
+
+-define(BUS_NAME, <<"org.freedesktop.DBus">>).
+-define(BUS_PATH, <<"/org/freedesktop/DBus">>).
+
+suite() ->
+    [{timetrap, {seconds, 60}}].
+
+all() ->
+    [
+        rule_selects_by_argument,
+        quoting_survives_the_bus,
+        wildcard_sender_matches_by_path,
+        removed_rule_stops_delivery,
+        rules_are_counted,
+        name_owner_changes_in_a_namespace,
+        bus_refuses_an_invalid_rule,
+        removing_an_unknown_rule_is_an_error,
+        unwritable_rule_is_not_sent
+    ].
+
+init_per_suite(Config) ->
+    case session_bus_address() of
+        {ok, Address} -> [{address, Address} | Config];
+        error -> {skip, "no unix: address in DBUS_SESSION_BUS_ADDRESS"}
+    end.
+
+end_per_suite(_Config) ->
+    ok.
+
+%% A fresh pair of connections per case: a rule lives as long as its
+%% connection, so nothing a case adds can leak into the next one.
+init_per_testcase(_Case, Config) ->
+    Address = ?config(address, Config),
+    Receiver = connect(Address),
+    Emitter = connect(Address),
+    [{receiver, Receiver}, {emitter, Emitter} | Config].
+
+end_per_testcase(_Case, Config) ->
+    disconnect(?config(emitter, Config)),
+    disconnect(?config(receiver, Config)).
+
+%%%
+%%% Cases
+%%%
+
+%% The reason the rule language exists: of two signals that differ only in
+%% their first argument, the one the rule names arrives and the other does not.
+rule_selects_by_argument(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, _EBus} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [
+        {type, signal},
+        {interface, ?IFACE},
+        {member, ?MEMBER},
+        {arg, {0, <<"wanted">>}}
+    ]),
+    emit(EConn, <<"unwanted">>),
+    emit(EConn, <<"wanted">>),
+    ?assertEqual(<<"wanted">>, next_signal(RConn)).
+
+%% Every value here has to come out of the daemon's parser as the bytes that
+%% went into `dbus_match'. A value that did not would not be refused: the rule
+%% would simply match the decoy, or nothing.
+quoting_survives_the_bus(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, _EBus} = ?config(emitter, Config),
+    Values = [
+        <<"'">>,
+        <<"\\">>,
+        <<",">>,
+        <<"\\\\">>,
+        <<"\\'">>,
+        <<"''">>,
+        <<"it's, a \\ 'value'">>,
+        <<"arg1='x'">>,
+        <<" leading and trailing ">>,
+        <<"é‑ü"/utf8>>,
+        <<>>
+    ],
+    lists:foreach(
+        fun(Value) ->
+            Rule = [{type, signal}, {interface, ?IFACE}, {arg, {0, Value}}],
+            ok = dbus_bus:add_match(RBus, Rule),
+            emit(EConn, <<Value/binary, "x">>),
+            emit(EConn, Value),
+            ?assertEqual(Value, next_signal(RConn)),
+            ok = dbus_bus:remove_match(RBus, Rule)
+        end,
+        Values
+    ).
+
+%% The use case that opened this API: a well-known path, an interface, and no
+%% idea who the sender will be.
+wildcard_sender_matches_by_path(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, _EBus} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}, {path, ?PATH}]),
+    emit(EConn, <<?PATH/binary, "/Other">>, <<"elsewhere">>),
+    emit(EConn, ?PATH, <<"here">>),
+    ?assertEqual(<<"here">>, next_signal(RConn)).
+
+removed_rule_stops_delivery(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, EBus} = ?config(emitter, Config),
+    Rule = [{type, signal}, {interface, ?IFACE}],
+    ok = dbus_bus:add_match(RBus, Rule),
+    emit(EConn, <<"first">>),
+    ?assertEqual(<<"first">>, next_signal(RConn)),
+
+    ok = dbus_bus:remove_match(RBus, Rule),
+    emit(EConn, <<"while removed">>),
+    %% The order of one sender's messages is kept; the order of two senders'
+    %% is not. The rule comes back on another connection than the one that
+    %% emits, so the emitter's signal has to be known routed before it does.
+    ok = settle(EBus),
+
+    ok = dbus_bus:add_match(RBus, Rule),
+    emit(EConn, <<"added again">>),
+    ?assertEqual(<<"added again">>, next_signal(RConn)).
+
+%% A rule added twice is two rules: removing it once leaves one, and what it
+%% matches is still delivered -- once, not twice.
+rules_are_counted(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, _EBus} = ?config(emitter, Config),
+    Rule = [{type, signal}, {interface, ?IFACE}],
+    ok = dbus_bus:add_match(RBus, Rule),
+    ok = dbus_bus:add_match(RBus, Rule),
+    ok = dbus_bus:remove_match(RBus, Rule),
+    emit(EConn, <<"one">>),
+    emit(EConn, <<"two">>),
+    ?assertEqual(<<"one">>, next_signal(RConn)),
+    ?assertEqual(<<"two">>, next_signal(RConn)),
+    ok = dbus_bus:remove_match(RBus, Rule),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.MatchRuleNotFound">>, _}},
+        dbus_bus:remove_match(RBus, Rule)
+    ).
+
+%% Signals the bus itself emits, selected by `arg0namespace': the name the
+%% emitter takes inside the namespace is reported, the one outside is not.
+name_owner_changes_in_a_namespace(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {_EConn, EBus} = ?config(emitter, Config),
+    Namespace = <<"org.erlang.dbus.test.p", (list_to_binary(os:getpid()))/binary>>,
+    Inside = <<Namespace/binary, ".inside">>,
+    Outside = <<Namespace/binary, "x.outside">>,
+    ok = dbus_bus:add_match(RBus, [
+        {type, signal},
+        {sender, ?BUS_NAME},
+        {interface, ?BUS_NAME},
+        {member, <<"NameOwnerChanged">>},
+        {arg0_namespace, Namespace}
+    ]),
+    {ok, _} = dbus_bus:request_name(EBus, Outside),
+    {ok, _} = dbus_bus:request_name(EBus, Inside),
+    Msg = recv_signal(RConn, <<"NameOwnerChanged">>),
+    ?assertMatch({Inside, <<>>, <<":", _/binary>>}, dbus_message:get_body(Msg)).
+
+%% A binary rule is sent as it is, which is also how to get the bus's own
+%% opinion of one.
+bus_refuses_an_invalid_rule(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.MatchRuleInvalid">>, _}},
+        dbus_bus:add_match(RBus, <<"type='no_such_type'">>)
+    ),
+    %% Not a matter of form, so not refused here: an object path does not end
+    %% with a slash.
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.MatchRuleInvalid">>, _}},
+        dbus_bus:add_match(RBus, [{path, <<"/not/a/path/">>}])
+    ).
+
+removing_an_unknown_rule_is_an_error(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.MatchRuleNotFound">>, _}},
+        dbus_bus:remove_match(RBus, [{type, signal}, {member, <<"NeverAdded">>}])
+    ).
+
+unwritable_rule_is_not_sent(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    ?assertEqual(
+        {error, {bad_match_key, {arg, {64, <<"x">>}}}},
+        dbus_bus:add_match(RBus, [{arg, {64, <<"x">>}}])
+    ),
+    ?assertEqual(
+        {error, path_and_path_namespace},
+        dbus_bus:remove_match(RBus, [{path, <<"/a">>}, {path_namespace, <<"/a">>}])
+    ).
+
+%%%
+%%% Connections
+%%%
+
+%% Subscribed before the proxy says `Hello', so the cast is handled before
+%% anything a case does: the connection takes its messages in order.
+connect(Address) ->
+    {ok, Conn} = dbus_connection:start_link([Address]),
+    ok = dbus_connection:subscribe(Conn),
+    {ok, Bus} = dbus_proxy:start_link(dbus_bus, [], Conn, []),
+    {Conn, Bus}.
+
+disconnect({Conn, Bus}) ->
+    dbus_proxy:stop(Bus),
+    dbus_connection:stop(Conn).
+
+%% A round trip to the bus. Its reply follows, in the bus's own handling of
+%% this connection, everything the connection sent before it.
+settle(Bus) ->
+    Call = dbus_method_call:build(<<"GetId">>, ?BUS_PATH, [], [
+        {interface, ?BUS_NAME},
+        {destination, ?BUS_NAME}
+    ]),
+    {ok, Id} = dbus_proxy:rpc_call(Bus, Call),
+    ?assert(is_binary(Id)),
+    ok.
+
+%%%
+%%% Signals
+%%%
+
+emit(Conn, Arg) ->
+    emit(Conn, ?PATH, Arg).
+
+%% Built by hand: there is no signal builder in the library yet. A broadcast,
+%% so no `DESTINATION'.
+emit(Conn, Path, Arg) ->
+    Signal = #dbus_message{
+        header = #dbus_header{
+            type = ?TYPE_SIGNAL,
+            fields = [
+                {?FIELD_PATH, #dbus_variant{type = object_path, value = Path}},
+                {?FIELD_INTERFACE, #dbus_variant{type = string, value = ?IFACE}},
+                {?FIELD_MEMBER, #dbus_variant{type = string, value = ?MEMBER}}
+            ]
+        },
+        body_sig = [string],
+        body = [Arg]
+    },
+    {ok, _Serial} = dbus_connection:send(Conn, Signal),
+    ok.
+
+%% The argument of the next test signal to arrive.
+next_signal(Conn) ->
+    dbus_message:get_body(recv_signal(Conn, ?MEMBER)).
+
+%% Both connections deliver into this mailbox, so `Conn' is bound in the
+%% pattern. `NameAcquired' is addressed to its connection and arrives whatever
+%% the rules say; it is skipped, as is anything else that is not `Member'.
+recv_signal(Conn, Member) ->
+    receive
+        {dbus, Conn, signal, _Serial, Msg} ->
+            case dbus_message:find_field(?FIELD_MEMBER, Msg) of
+                Member -> Msg;
+                _ -> recv_signal(Conn, Member)
+            end
+    after ?RECV_TIMEOUT ->
+        ct:fail({no_signal, Member})
+    end.
+
+%%%
+%%% Buses
+%%%
+
+session_bus_address() ->
+    case os:getenv("DBUS_SESSION_BUS_ADDRESS") of
+        false -> error;
+        Value -> address_of_scheme(<<"unix">>, iolist_to_binary(Value))
+    end.
+
+address_of_scheme(Scheme, Binary) ->
+    case dbus_address:parse(Binary) of
+        {ok, Addresses} ->
+            case [A || #dbus_address{scheme = S} = A <- Addresses, S =:= Scheme] of
+                [Address | _] -> {ok, Address};
+                [] -> error
+            end;
+        {error, _} ->
+            error
+    end.

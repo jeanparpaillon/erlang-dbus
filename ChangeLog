@@ -2,6 +2,7 @@
 
 	Features:
 	- Support UNIX FD passing
+	- Match rules: dbus_bus:add_match/2 and remove_match/2 (#46)
 	- Enable multiple auth mechanisms negotiation
 	- Connection now loop over possible addresses
 	- Support transport nonce-tcp 

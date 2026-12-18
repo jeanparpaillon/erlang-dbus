@@ -19,6 +19,36 @@ BusProxy = dbus:get_proxy(Bus),
 dbus_bus:request_name(BusProxy, <<"com.example">>).
 ```
 
+# Receiving signals
+
+A broadcast signal reaches a connection only if the bus was given a match rule
+for it. A rule is a list of restrictions, and a key left out is a wildcard:
+
+```erlang
+Conn = dbus:get_conn(Bus),
+ok = dbus_connection:subscribe(Conn),
+ok = dbus_bus:add_match(BusProxy, [
+    {type, signal},
+    {interface, <<"org.freedesktop.DBus.Properties">>},
+    {member, <<"PropertiesChanged">>},
+    {path, <<"/org/mpris/MediaPlayer2">>}
+]),
+receive
+    {dbus, Conn, signal, _Serial, Message} ->
+        dbus_message:get_body(Message)
+end.
+```
+
+`dbus_bus:remove_match/2` takes the same rule back. The keys are those of the
+[specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-bus-routing-match-rules):
+`type`, `sender`, `interface`, `member`, `path`, `path_namespace`,
+`destination`, `{arg, {N, Value}}`, `{arg_path, {N, Value}}`, `arg0_namespace`
+and `eavesdrop`. A rule can also be passed as a binary, which is sent to the
+bus unchanged.
+
+Rules belong to the connection: every subscriber of a connection receives what
+any of its rules matches, and they are gone when the connection closes.
+
 # Unix file descriptor passing
 
 Supported on `unix:` transports, and only there: `tcp:` and `nonce-tcp:` sockets

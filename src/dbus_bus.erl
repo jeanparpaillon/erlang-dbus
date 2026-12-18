@@ -8,7 +8,9 @@ dbus_bus is the first class application : proxies bus interfaces
 -export([
     start_link/2,
     request_name/2,
-    request_name/3
+    request_name/3,
+    add_match/2,
+    remove_match/2
 ]).
 
 -export([
@@ -26,6 +28,8 @@ dbus_bus is the first class application : proxies bus interfaces
 -define(MEMBER_HELLO, <<"Hello">>).
 -define(MEMBER_NAME_ACQUIRED, <<"NameAcquired">>).
 -define(MEMBER_REQUEST_NAME, <<"RequestName">>).
+-define(MEMBER_ADD_MATCH, <<"AddMatch">>).
+-define(MEMBER_REMOVE_MATCH, <<"RemoveMatch">>).
 
 -define(DBUS_NAME_FLAG_ALLOW_REPLACEMENT, 1).
 -define(DBUS_NAME_FLAG_REPLACE_EXISTING, 2).
@@ -65,31 +69,52 @@ request_name(Proxy, Name) ->
     | {error, term()}.
 request_name(Proxy, Name, Opts) ->
     Flags = process_request_name_opts(Opts, 0),
-    Args = {[string, uint32], [Name, Flags]},
-    Request = dbus_method_call:build(
-        ?MEMBER_REQUEST_NAME,
-        ?PATH,
-        Args,
-        [
-            {interface, ?INTERFACE},
-            {destination, ?SERVICE_DBUS}
-        ]
-    ),
+    Request = bus_call(?MEMBER_REQUEST_NAME, {[string, uint32], [Name, Flags]}),
     dbus_proxy:rpc_call(Proxy, Request).
+
+-doc """
+Ask the bus to route the messages a rule matches to this connection.
+
+Broadcast signals reach a connection only through a rule; this is how one is
+subscribed to. See `m:dbus_match` for what a rule is.
+
+The rule belongs to the **connection**, not to the caller. What it matches is
+delivered like every other incoming message: to each process that called
+`dbus_connection:subscribe/1`, as `{dbus, Conn, signal, Serial, Message}`, and
+so to `c:dbus_proxy:handle_dbus_signal/2` of each proxy on that connection.
+Nothing is filtered on this side, so a subscriber sees what the rules of the
+others match as well as its own.
+
+The bus counts rules: one added twice is to be removed twice. It forgets them
+all when the connection closes, so they have to be added again after a
+reconnection.
+
+A rule the bus will not have is
+`{error, {<<"org.freedesktop.DBus.Error.MatchRuleInvalid">>, Text}}`; one this
+side will not write is `{error, t:dbus_match:error/0}` and nothing is sent.
+""".
+-spec add_match(dbus_proxy:proxy(), dbus_match:rule()) ->
+    ok | {error, term()}.
+add_match(Proxy, Rule) ->
+    match_call(?MEMBER_ADD_MATCH, Proxy, Rule).
+
+-doc """
+Remove a rule added with `add_match/2`.
+
+The bus compares rules, not strings, and removes one occurrence of it. A rule
+that was never added is
+`{error, {<<"org.freedesktop.DBus.Error.MatchRuleNotFound">>, Text}}`.
+""".
+-spec remove_match(dbus_proxy:proxy(), dbus_match:rule()) ->
+    ok | {error, term()}.
+remove_match(Proxy, Rule) ->
+    match_call(?MEMBER_REMOVE_MATCH, Proxy, Rule).
 
 %%%
 %%% Callbacks
 %%% Callbacks for handling D-Bus messages and initialization
 init(Conn, _Args) ->
-    Hello = dbus_method_call:build(
-        ?MEMBER_HELLO,
-        ?PATH,
-        [],
-        [
-            {interface, ?INTERFACE},
-            {destination, ?SERVICE_DBUS}
-        ]
-    ),
+    Hello = bus_call(?MEMBER_HELLO, []),
     case dbus_rpc:call(Conn, Hello) of
         {ok, Name} when is_binary(Name) ->
             ?LOG_INFO("Acquired bus name ~p", [Name]),
@@ -128,6 +153,27 @@ do_handle_signal(?INTERFACE, ?MEMBER_NAME_ACQUIRED, Message, State) ->
 do_handle_signal(_Interface, _Member, Message, State) ->
     ?LOG_INFO("Received message ~p", [Message]),
     {noreply, State}.
+
+%% A call to the bus driver itself: the one object, on the one interface, that
+%% every method of this module addresses.
+bus_call(Member, Args) ->
+    dbus_method_call:build(Member, ?PATH, Args, [
+        {interface, ?INTERFACE},
+        {destination, ?SERVICE_DBUS}
+    ]).
+
+%% `AddMatch' and `RemoveMatch' take the rule and return nothing, so the body
+%% of the reply is not an answer and `ok' is.
+match_call(Member, Proxy, Rule) ->
+    case dbus_match:to_binary(Rule) of
+        {ok, Bin} ->
+            case dbus_proxy:rpc_call(Proxy, bus_call(Member, {[string], [Bin]})) of
+                {ok, _} -> ok;
+                {error, Reason} -> {error, Reason}
+            end;
+        {error, Reason} ->
+            {error, Reason}
+    end.
 
 process_request_name_opts([], Flag) ->
     Flag;

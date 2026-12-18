@@ -54,8 +54,9 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 ```
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
-session bus. Both groups **skip rather than fail** when those are missing, so a
-green run is not proof they ran; CI wraps it as `dbus-run-session -- rebar3 ct`.
+session bus, as does all of `dbus_bus_SUITE`. They **skip rather than fail**
+when those are missing, so a green run is not proof they ran; CI wraps it as
+`dbus-run-session -- rebar3 ct`.
 
 ## Tests
 
@@ -69,7 +70,8 @@ Three kinds, in three places:
   duplicate knowledge the marshaller has: do not replace them with calls into
   `dbus_marshaller`.
 - **Common Test** suites are `test/*_SUITE.erl` and talk to a real `dbus-daemon`.
-  `dbus_client_SUITE` is an empty placeholder.
+  `dbus_client_SUITE` is an empty placeholder. Both real suites skip without
+  a `unix:` session bus.
 
 PropEr is GPL-3.0 and this application is Apache-2.0, so PropEr must stay in the
 `test` profile. `rebar.config` defines `TEST` explicitly for that profile because
@@ -104,7 +106,8 @@ The layers, bottom up. Each one only knows the one below it.
 6. **Proxy** — `dbus_proxy` is a behaviour (a `gen_server` wrapping a callback
    module) that subscribes to a connection and receives its messages.
    `dbus_bus` is the one implementation shipped: it sends `Hello` in `init/2`
-   and exposes `RequestName`.
+   and exposes `RequestName`, `AddMatch` and `RemoveMatch` (`dbus_match` writes
+   the rule string).
 7. **Entry point** — `dbus:start_link/1,2` is a `rest_for_one` supervisor
    starting a `dbus_connection` then a `dbus_bus`, both registered under names
    derived from the address (`dbus_session_conn`, `dbus_session_proxy`, …).
@@ -121,7 +124,8 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
 - **Everything else** (signals, incoming method calls, unmatched replies) is
   published through `dbus_pubsub` (a `pg` scope) to **every** process that
   called `dbus_connection:subscribe/1`. There is no filtering by path,
-  interface or member.
+  interface or member on this side: a match rule added through `dbus_bus`
+  belongs to the connection, so every subscriber sees what any rule matches.
 
 Because replies go to the sending process, `dbus_rpc:call/2,3` must run in the
 process that will wait for the answer: it does a selective `receive` on the
@@ -142,8 +146,6 @@ README section "Unix file descriptor passing" is the user-facing contract.
 
 Do not assume these exist; each has an open GitHub issue.
 
-- Match rules (`AddMatch`): the `dbus_match_rule()` type in `include/dbus.hrl`
-  is declared and unused, so broadcast signals cannot be received (#46).
 - Building and emitting signals: `dbus_signal` only has `cast/1` (#49).
 - Routing incoming method calls to one object, and replying
   `UnknownObject`/`UnknownMethod` when nobody handles a call (#50).
