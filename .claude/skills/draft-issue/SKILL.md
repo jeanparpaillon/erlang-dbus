@@ -26,6 +26,8 @@ of erlang-dbus.
   of ex_dbus.
 - A task done in ex_dbus carries the label `ex_dbus`, and belongs to a
   workstream whose name starts with `ex_dbus:` (§2).
+- **Every issue filed is added to the project `v1`** of the tracker's owner,
+  whatever its type and whichever skill files it (§4 has the command).
 - Both repositories are public: code, docs, commit messages, issues and their
   comments. Write a draft for a reader who was not in the session and knows
   nothing outside the two repositories. No link to a private page.
@@ -179,6 +181,9 @@ done
 { printf '## Workstream: %s\n## Context: %s\n\n' "$ws" "$ctx"; sed -n '/^## /,$p' "$f"; } |
   gh issue create -R $R --title "$title" --body-file - --type Task \
     --label ex_dbus --milestone "<title>" --parent <feature URL> --blocked-by <n>,<n>
+
+# Then add it to the project v1, with the URL the command above printed.
+gh project item-add 14 --owner jeanparpaillon --url <issue URL>
 ```
 
 - `--label`, `--milestone` and `--parent` come from the draft's optional
@@ -191,6 +196,11 @@ done
   `gh label create ex_dbus -R $R --description "Done in ex_dbus"`.
 - Keep the URL `gh` prints. Do not look the issue up by search right after
   filing it: the index lags.
+- `14` is the number of the project `v1` among its owner's projects, not in
+  the repository: `gh project list --owner jeanparpaillon` gives it if it is
+  in doubt. The command needs the `project` scope on the token
+  (`gh auth refresh -s project`). The project sets the status of the new item
+  itself, `Backlog` for an open issue: there is nothing to set.
 - Then `git rm` the draft, and commit the removal.
 - The commands use no positional shell parameter, and none must be added: when
   this skill is run with arguments, they are replaced by the arguments' words.

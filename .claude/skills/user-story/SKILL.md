@@ -296,13 +296,20 @@ f=$D/02-<name>.md
 f2=$(body | $new --title "$(title)" --type Feature --parent "$story" \
   --label "story:<slug>,ex_dbus" --milestone "<slug> 1: MVP" \
   --blocked-by "$f1,50")
+
+# Every issue filed goes into the project v1 (`draft-issue` §1).
+for u in "$story" "$f1" "$f2"; do
+  gh project item-add 14 --owner jeanparpaillon --url "$u"
+done
 ```
 
 - Keep it in one shell call, or write the URLs down: variables do not survive
   to the next one. If a call fails halfway, carry on from the first issue not
   filed; running it all again makes duplicates.
 - The commands of `draft-issue` §4 are not used here: they read task drafts
-  (workstream, dotted numbers).
+  (workstream, dotted numbers). Its notes on the project do apply: what `14`
+  is, the `project` scope of the token, and the status the project sets by
+  itself.
 - The commands above use no positional shell parameters, and none must be
   added: when this skill is run with arguments, they are replaced by the
   arguments' words.
