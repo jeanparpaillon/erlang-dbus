@@ -32,6 +32,11 @@ props:
 ct:
 	rebar3 ct
 
+# The example is a project of its own. Its suite fails without a session bus, so it
+# is given one.
+example:
+	cd examples/checksum && dbus-run-session -- rebar3 ct
+
 coverage:
 	rebar3 cover --verbose
 	xdg-open _build/test/cover/index.html
@@ -44,4 +49,4 @@ clean:
 
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
-.PHONY: fmt lint dialyze checks eunit ct
+.PHONY: fmt lint dialyze checks eunit ct example

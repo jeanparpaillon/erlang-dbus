@@ -12,6 +12,9 @@ dbus-run-session -- rebar3 ct
 ```
 
 Without it the suite fails. It does not skip: to run on a bus is all it is for.
+
+One case is about the example itself: it has to show every public function of
+`dbus`, or to say why it does not. See `exceptions/0`.
 """.
 
 -include_lib("common_test/include/ct.hrl").
@@ -46,7 +49,8 @@ Without it the suite fails. It does not skip: to run on a bus is all it is for.
     no_descriptor_is_left_open/1,
     second_service_does_not_start/1,
     service_comes_back_on_a_new_connection/1,
-    service_comes_back_on_the_same_connection/1
+    service_comes_back_on_the_same_connection/1,
+    every_public_function_is_shown/1
 ]).
 
 %% Called in the VM of the service too.
@@ -79,7 +83,8 @@ all() ->
         no_descriptor_is_left_open,
         second_service_does_not_start,
         service_comes_back_on_a_new_connection,
-        service_comes_back_on_the_same_connection
+        service_comes_back_on_the_same_connection,
+        every_public_function_is_shown
     ].
 
 %% Without the variable, `dbus' would look for the bus of the user's desktop.
@@ -369,6 +374,93 @@ service_comes_back_on_the_same_connection(Config) ->
     ok = socket:close(Writer),
     ?assertMatch({error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}}, call(Job, <<"Result">>)),
     ?assertEqual({ok, sha256(<<"content">>)}, call(submit(<<"content">>), <<"Result">>)).
+
+%%%
+%%% Cases: the example
+%%%
+
+%% A function added to `dbus' is shown by one of the two applications, or explained
+%% in `exceptions/0'. An exception that has become wrong fails too.
+every_public_function_is_shown(_Config) ->
+    Exports = [{M, F, A} || M <- public_modules(), {F, A} <- exports(M)],
+    Called = called_by([checksum_service, checksum_client]),
+    Excused = [{M, F, A} || {M, FAs, _Reason} <- exceptions(), {F, A} <- FAs],
+    ?assertEqual([], (Exports -- Called) -- Excused, "neither called nor explained"),
+    ?assertEqual([], [E || E <- Excused, lists:member(E, Called)], "explained, and called"),
+    ?assertEqual([], Excused -- Exports, "explained, and not exported").
+
+%% Those of `docs/public-api.md' in the repository of `dbus'.
+public_modules() ->
+    [
+        dbus,
+        dbus_bus,
+        dbus_connection,
+        dbus_proxy,
+        dbus_rpc,
+        dbus_method_call,
+        dbus_method_return,
+        dbus_error,
+        dbus_signal,
+        dbus_message,
+        dbus_match,
+        dbus_fd,
+        dbus_address
+    ].
+
+%% What the example does not call, and why.
+exceptions() ->
+    [
+        {dbus, [{start_link, 1}], "called by the supervisors, from a child specification"},
+        {dbus, [{start_link, 2}], "start_link/1, with options that are not needed here"},
+        {dbus, [{stop, 1}], "the supervisors stop it"},
+        {dbus_bus, [{start_link, 2}], "dbus starts it"},
+        {dbus_bus, [{request_name, 2}], "request_name/3, without options"},
+        {dbus_connection, [{start_link, 1}, {start_link, 2}, {stop, 1}, {get_guid, 1}],
+            "for a connection that dbus did not start"},
+        {dbus_connection, [{subscribe, 1}], "dbus_proxy does it"},
+        {dbus_connection, [{unexport, 2}], "an export ends with its process"},
+        {dbus_connection, [{children, 2}], "for introspection"},
+        {dbus_connection, [{abandon, 2}], "internal"},
+        {dbus_proxy, [{call, 3}], "call/2, with a timeout"},
+        {dbus_proxy, [{get_conn, 1}], "rpc_call/2,3 does it"},
+        {dbus_proxy, [{stop, 1}], "the supervisors stop it"},
+        {dbus_rpc, [{call, 3}], "used through dbus_proxy:rpc_call/3"},
+        {dbus_rpc, [{call_message, 2}, {call_message, 3}], "no method here returns a descriptor"},
+        {dbus_method_call, [{build, 2}, {build, 3}], "build/4, with less to say"},
+        {dbus_method_call, [{no_reply_expected, 1}], "dbus_connection:reply/3 reads it"},
+        {dbus_method_return, [{cast, 1}], "dbus_rpc does it"},
+        {dbus_error, [{cast, 1}], "dbus_rpc does it"},
+        {dbus_signal, [{build, 5}], "for a signal to one destination"},
+        {dbus_signal, [{cast, 1}], "internal"},
+        {dbus_message, [{find_field, 3}], "find_field/2, with a default"},
+        {dbus_message, [{get_body, 1}], "get_args/1 always gives a list"},
+        {dbus_message, [{get_typed_args, 1}], "no method here takes a variant"},
+        {dbus_message, [{get_type, 1}, {get_serial, 1}], "the callbacks of dbus_proxy tell them"},
+        {dbus_message, [{set_serial, 2}, {reply_fields, 1}], "internal"},
+        {dbus_match, [{to_binary, 1}], "dbus_bus does it"},
+        {dbus_address, [{parse, 1}, {escape, 1}, {unescape, 1}],
+            "for a connection that dbus did not start"},
+        {dbus_address, [{scheme, 1}], "internal"}
+    ].
+
+%% The callbacks a module exports are for the behaviour it implements.
+exports(Module) ->
+    Behaviours = lists:append([Bs || {behaviour, Bs} <- Module:module_info(attributes)]),
+    Callbacks = lists:append([B:behaviour_info(callbacks) || B <- Behaviours]),
+    Generated = [{module_info, 0}, {module_info, 1}, {behaviour_info, 1}],
+    Module:module_info(exports) -- (Generated ++ Callbacks).
+
+%% `XC' is every call to another module.
+called_by(Applications) ->
+    {ok, Xref} = xref:start([]),
+    ok = xref:set_default(Xref, [{warnings, false}]),
+    [
+        {ok, [_ | _]} = xref:add_directory(Xref, filename:join(code:lib_dir(App), "ebin"))
+     || App <- Applications
+    ],
+    {ok, Calls} = xref:q(Xref, "XC"),
+    stopped = xref:stop(Xref),
+    lists:usort([Callee || {_Caller, Callee} <- Calls]).
 
 %%%
 %%% The VM of the service

@@ -5,7 +5,9 @@ module or a function that is not named here as public is internal**, exported or
 not: it may change or go in any release.
 
 The list describes the code. A change that adds a public function, or that
-makes one internal, changes this page too.
+makes one internal, changes this page too. It also changes
+[the example](https://github.com/jeanparpaillon/erlang-dbus/tree/next/examples/checksum),
+whose suite fails for a function that it neither uses nor explains.
 
 ## What is promised
 

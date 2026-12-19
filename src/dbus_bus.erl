@@ -5,6 +5,8 @@ dbus_bus is the first class application : proxies bus interfaces
 -include_lib("dbus.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+-behaviour(dbus_proxy).
+
 -export([
     start_link/2,
     request_name/2,

@@ -230,7 +230,8 @@ For 9.7 to fix, file or accept.
 ## 5. The public API, and the example
 
 [public-api.md](public-api.md) says what is public, and what that promises. This
-is what the example uses of it, and why it leaves the rest.
+is what the example uses of it, and why it leaves the rest. The list that is
+checked is `exceptions/0`, in `checksum_SUITE` (§7).
 
 | Module | Used by the example | Not used, and why |
 |---|---|---|
@@ -243,7 +244,7 @@ is what the example uses of it, and why it leaves the rest.
 | `dbus_method_return` | `build/3` | `cast/1`: done by `dbus_rpc` |
 | `dbus_error` | `build/3`, `unknown_object/1`, `unknown_interface/1`, `unknown_method/1` | `cast/1`: done by `dbus_rpc` |
 | `dbus_signal` | `build/4` | `build/5`: a signal to one destination |
-| `dbus_message` | `find_field/2`, `get_args/1`, `fd/2` | `find_field/3`, `get_body/1`, `get_type/1`, `get_serial/1` |
+| `dbus_message` | `find_field/2`, `get_args/1`, `fd/2` | `find_field/3`, `get_body/1`, `get_type/1`, `get_serial/1`. `get_typed_args/1`: no variant here |
 | `dbus_match` | the type `rule/0` | `to_binary/1`: done by `dbus_bus` |
 | `dbus_fd` | `close/1`, `dup/1` | |
 | `dbus_address` | | `parse/1`, `escape/1`, `unescape/1`: for a connection without `dbus` |
@@ -280,7 +281,8 @@ in `examples/checksum`:
 - One case compares the calls the two applications make into `dbus`, read with
   `xref`, with the exports of the public modules. A function neither called nor
   on the list of exceptions fails the case, so a new public function has to be
-  used or explained.
+  used or explained. So does an exception that is called, or no longer exported.
+  The callbacks of behaviours are told by `behaviour_info/1`.
 
 CI runs it on OTP 27, 28 and 29, and Dialyzer over the example on 29, which
 checks the types of the library from the side of its user. `erlfmt` covers

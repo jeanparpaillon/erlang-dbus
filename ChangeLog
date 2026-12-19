@@ -85,7 +85,8 @@
 
 	Quality:
 	- An example application, examples/checksum: a service that answers
-	  busctl, and its client, tested on a bus (#97, #98)
+	  busctl, and its client. CI runs it, and fails when a public function
+	  is neither used nor explained there (#97, #98, #99)
 	- Migrate to modern edoc
 	- CI-tested with OTP 27-29
 	- Add property based testing for marshaller

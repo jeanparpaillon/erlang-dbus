@@ -35,6 +35,7 @@ included; PropEr, coverage and Dialyzer run on 29 only.
 make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc plugin)
 make checks       # fmt + lint + dialyze
 make tests        # eunit + props + ct
+make example      # the suite of examples/checksum, on a bus of its own
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
 make lint         # rebar3 lint (elvis)
 make dialyze
@@ -79,6 +80,11 @@ Three kinds, in three places:
   callback module `dbus_export_SUITE` serves an object with. `dbus_wire_SUITE`
   has sd-bus, through `busctl`, write what this library reads; the messages
   written by GLib are EUnit tests of `dbus_marshaller`, kept as bytes.
+- **The example**, `examples/checksum`, is a project of its own that depends on
+  `dbus` through `_checkouts`. Its `checksum_SUITE` runs a client and a service in
+  two VMs, and **fails** without a session bus. One case compares the calls of the
+  example with the exports of the public modules: a function added to one of them
+  is used there, or explained in the suite's `exceptions/0`.
 - **Non-delivery is never asserted by waiting.** A case sends what must not
   arrive before something that must, and looks at what arrives first.
 
