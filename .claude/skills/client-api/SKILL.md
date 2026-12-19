@@ -1,6 +1,6 @@
 ---
 name: client-api
-description: Use when working on a workstream 11 task (ex_dbus client API) in ex_dbus - calling a remote object through its contract with DBus.RemoteObject (new/4, call/4, get/3, set/4, get_all/2, bus/1), the functions that use DBus.Interface generates for the methods and properties of a contract (say_hello/2, greeting/1, set_greeting/2) and the rule that names them, the reasons of a failed call (DBus.Error, :timeout, connection_down, bad_reply, unknown_method, unknown_property, invalid_destination, unix_fd), DBus.RPC.call_message/2,3, the contract of the bus DBus.Interfaces.Bus - and for the tasks of features ex_dbus#8 and ex_dbus#9.
+description: Use when working on a workstream 11 task (ex_dbus client API) in ex_dbus - calling a remote object through its contract with DBus.RemoteObject (new/4, call/4, get/3, set/4, get_all/2, bus/1), the functions that use DBus.Interface generates for the methods and properties of a contract (say_hello/2, greeting/1, set_greeting/2) and the rule that names them, the reasons of a failed call (DBus.Error, :timeout, connection_down, bad_reply, unknown_method, unknown_property, invalid_destination, unix_fd, bad_fd_index), the file descriptors that a method takes or returns and who closes them (the type h, DBus.Descriptors, :dbus_fd.dup/1), on the side of the server too, DBus.RPC.call_message/2,3, the contract of the bus DBus.Interfaces.Bus - and for the tasks of features ex_dbus#8, ex_dbus#9 and ex_dbus#41.
 ---
 
 # Workstream 11: ex_dbus: client API
@@ -9,8 +9,9 @@ The client side of ex_dbus: the contract that a server implements is also what
 a client calls it with. It is the last milestone of the story
 [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1). Its features
 are [ex_dbus#8](https://github.com/jeanparpaillon/ex_dbus/issues/8), calls and
-properties, and [ex_dbus#9](https://github.com/jeanparpaillon/ex_dbus/issues/9),
-signals.
+properties, [ex_dbus#9](https://github.com/jeanparpaillon/ex_dbus/issues/9),
+signals, and [ex_dbus#41](https://github.com/jeanparpaillon/ex_dbus/issues/41),
+file descriptors.
 
 ## Read first
 
@@ -22,6 +23,7 @@ signals.
    | Repository | Doc | Tasks |
    |---|---|---|
    | ex_dbus | `docs/client.md` | 11.1 to 11.5, for ex_dbus#8 |
+   | ex_dbus | `docs/file-descriptors.md` | 11.6 to 11.8, for ex_dbus#41 |
    | ex_dbus | `docs/client.md` §2, and the task itself | 11.9, a bare string in a variant |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
 
@@ -52,7 +54,9 @@ From `docs/client.md` (§3, §8).
 - A timeout and a lost connection are not given the name of a D-Bus error.
 - `get_all/2` leaves out what the contract does not declare.
 - No cache of the properties.
-- Methods that take or return a file descriptor are another issue.
+- The value of an `h` is the descriptor, never its index, for a handler too.
+- A handler closes no descriptor: the library closes those that it was given and
+  those that it returned. A client closes those that it receives.
 - `DBus.Bus` stays the way to ask for a name or to add a match rule.
 
 ## Rules that are easy to break
@@ -66,6 +70,10 @@ From `docs/client.md` (§3, §8).
 - **A bare value in a variant has a type chosen from the value**: a string is
   `s`, and an integer the first type that fits. Another one, bytes included, is
   stated with `dbus_variant`.
+- **An `h` that the walk of `DBus.Descriptors` misses is sent as an index**, and
+  may stand for another file. A shape that the marshaller learns to take is
+  added there.
+- **A descriptor is closed once.** Its number is soon that of another file.
 - **The descriptors of a reply belong to who receives it**: `call_message/3`
   closes none of them.
 - **`DBus.get_conn/1` returns `nil` without a connection**, and `dbus_rpc` then
@@ -101,4 +109,4 @@ The commit says `Part of #NN`, and the issue is closed by hand once it is pushed
 
 - `docs/client.md` stays in ex_dbus, as the design, corrected with the code.
 - The row of workstream 11 stays in the `draft-issue` skill: its numbers are used.
-- This skill is removed once ex_dbus#8 and ex_dbus#9 are closed.
+- This skill is removed once ex_dbus#8, ex_dbus#9 and ex_dbus#41 are closed.
