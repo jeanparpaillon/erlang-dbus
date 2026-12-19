@@ -32,7 +32,7 @@ jobs:
         uses: erlef/setup-beam@v1
         with:
           otp-version: 29
-          rebar3-version: 3.27.0
+          rebar3-version: 3.28.1
 
       - name: Check the version
         env:
@@ -53,6 +53,8 @@ jobs:
     timeout-minutes: 15
     environment: hex
     # Of this job alone: rebar3_hex exchanges the token that it gives for one of Hex.
+    # It needs rebar3 3.27.1 or later, and crashes on an older one. A rehearsal does not
+    # show it: the dry run stops before it authenticates.
     permissions:
       contents: read
       id-token: write
@@ -68,7 +70,7 @@ jobs:
         uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           otp-version: 29
-          rebar3-version: 3.27.0
+          rebar3-version: 3.28.1
 
       - name: Publish package and HexDocs
         run: rebar3 hex publish --yes
@@ -87,7 +89,7 @@ jobs:
           - otp: '28'
             rebar3: '3.25.1'
           - otp: '29'
-            rebar3: '3.27.0'
+            rebar3: '3.28.1'
 
     steps:
       - name: Checkout

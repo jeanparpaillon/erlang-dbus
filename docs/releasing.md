@@ -153,7 +153,8 @@ one that lasts 15 minutes and publishes `dbus` and its documentation, nothing el
 page of the release on Hex then shows the commit and the run it comes from.
 
 In the workflow, the `publish` job alone has `id-token: write`, with
-`environment: hex`. `rebar3_hex` makes the exchange by itself, on OTP 27 or later, when no
+`environment: hex`. `rebar3_hex` makes the exchange by itself, on OTP 27 and rebar3 3.27.1
+or later, when no
 other credential is set: `HEX_API_KEY` leaves the workflow. The actions of that job are
 pinned to a commit, since they run beside the token.
 

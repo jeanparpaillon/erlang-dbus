@@ -32,7 +32,7 @@ jobs:
           - otp: '28'
             rebar3: '3.25.1'
           - otp: '29'
-            rebar3: '3.27.0'
+            rebar3: '3.28.1'
 
     steps:
       - name: Checkout
