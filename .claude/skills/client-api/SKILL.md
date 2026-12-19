@@ -1,0 +1,102 @@
+---
+name: client-api
+description: Use when working on a workstream 11 task (ex_dbus client API) in ex_dbus - calling a remote object through its contract with DBus.RemoteObject (new/4, call/4, get/3, set/4, get_all/2, bus/1), the functions that use DBus.Interface generates for the methods and properties of a contract (say_hello/2, greeting/1, set_greeting/2) and the rule that names them, the reasons of a failed call (DBus.Error, :timeout, connection_down, bad_reply, undeclared, invalid_destination, unix_fd), DBus.RPC.call_message/2,3, the contract of the bus DBus.Interfaces.Bus - and for the tasks of features ex_dbus#8 and ex_dbus#9.
+---
+
+# Workstream 11: ex_dbus: client API
+
+The client side of ex_dbus: the contract that a server implements is also what
+a client calls it with. It is the last milestone of the story
+[ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1). Its features
+are [ex_dbus#8](https://github.com/jeanparpaillon/ex_dbus/issues/8), calls and
+properties, and [ex_dbus#9](https://github.com/jeanparpaillon/ex_dbus/issues/9),
+signals.
+
+## Read first
+
+1. The task: `gh issue view <n> -R jeanparpaillon/ex_dbus`, then the
+   `draft-issue` skill, §5, to assign it and to close it. The code is in
+   `../ex_dbus`, on branch `next`.
+2. The design:
+
+   | Repository | Doc | Tasks |
+   |---|---|---|
+   | ex_dbus | `docs/client.md` | 11.1 to 11.5, for ex_dbus#8 |
+   | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
+
+3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process", and
+   `src/dbus_rpc.erl`.
+4. The `server-api` skill, while it exists, for `DBus.Interface` and the test
+   harness.
+
+**The code wins over the design** once a task is merged: read `lib/` before
+relying on a section of a doc, and correct the doc where they differ.
+
+Whether a task is open or done is asked of `gh`, never read here.
+
+## Decided, not to reopen
+
+From `docs/client.md` (§3, §8).
+
+- `DBus.RemoteObject` is a struct, and no process. The connection is looked up
+  at each call. `DBus.Proxy` is another thing, and stays.
+- The functions are generated in the module of the contract, and not in one
+  beside it.
+- The generic form comes first, and the generated functions stand on it.
+- A getter has the bare name, and a setter `set_`. No `get_`: NetworkManager has
+  `Devices` and `GetDevices`.
+- When a method and a property want one function, the method has it, and the
+  contract compiles.
+- The timeout is a field of the remote object, and no option of a function.
+- A timeout and a lost connection are not given the name of a D-Bus error.
+- `get_all/2` leaves out what the contract does not declare.
+- No cache of the properties.
+- Methods that take or return a file descriptor are another issue.
+- `DBus.Bus` stays the way to ask for a name or to add a match rule.
+
+## Rules that are easy to break
+
+- **The call is made in the process that calls**: the reply goes there. Never
+  inside a proxy or a service.
+- **A name that is not valid closes the connection**: destination, interface or
+  member. All that the application serves goes with it. Check before sending.
+- **The type of a property is read with `DBus.Message.typed_args/1`**: the value
+  of `args/1` has lost it.
+- **A bare string in a variant is sent as `ay`.** Its type is stated with
+  `dbus_variant`.
+- **The descriptors of a reply belong to who receives it**: `call_message/3`
+  closes none of them.
+- **`DBus.get_conn/1` returns `nil` without a connection**, and `dbus_rpc` then
+  answers `{:connection_down, :noproc}`.
+- **Non-delivery is never shown by waiting.** A test sends what must not arrive
+  before something that must, and looks at what arrives first.
+- **Nothing is pushed to ex_dbus's `main`**, and the pull request from `next`
+  is the user's to open.
+
+## Order and checks
+
+11.1 to 11.5, one after the other. 11.5 also waits for 8.24, which edits the same
+documents.
+
+Before a task is done, in ex_dbus:
+
+```sh
+mix compile --warnings-as-errors
+mix format --check-formatted
+dbus-run-session -- mix test
+mix credo --strict
+mix dialyzer
+mix docs --warnings-as-errors
+```
+
+Without a session bus, the tests tagged `:bus` are excluded with a warning:
+read the output for excluded tests.
+
+The commit says `Part of #NN`, and the issue is closed by hand once it is pushed
+(`draft-issue`, §5).
+
+## When the workstream is done
+
+- `docs/client.md` stays in ex_dbus, as the design, corrected with the code.
+- The row of workstream 11 stays in the `draft-issue` skill: its numbers are used.
+- This skill is removed once ex_dbus#8 and ex_dbus#9 are closed.
