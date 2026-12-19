@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
+description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, 6.21 for a list), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
 ---
 
 # Workstream 6: Testing
@@ -18,7 +18,7 @@ or should have found. It touches erlang-dbus only.
    | Repository | Doc | Tasks |
    |---|---|---|
    | erlang-dbus | `docs/wire-format.md` | 6.13 to 6.18, for [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80) |
-   | erlang-dbus | `docs/wire-format.md` §3.4, and the task itself | 6.20, for [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86) |
+   | erlang-dbus | `docs/wire-format.md` §3.4, and the task itself | 6.20 and 6.21, for [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86) |
    | erlang-dbus | none yet: to plan with [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) | 6.6 to 6.8 |
 
 3. `CLAUDE.md`, "Tests", and the moduledocs of `prop_dbus_marshaller` and
@@ -72,8 +72,8 @@ From `docs/wire-format.md`, §3.
 ## Order and checks
 
 6.13 first. 6.13 to 6.16 all change `dbus_marshaller`: one after the other. 6.17
-is apart. 6.18 once 6.13 to 6.16 are merged. 6.20 before 1.0.0: it changes what
-peers receive.
+is apart. 6.18 once 6.13 to 6.16 are merged. 6.20, then 6.21, before
+1.0.0: they change what peers receive, or what is refused.
 
 Before a task is done: `make checks`, `make tests PROPS_ITER=1000`, and
 `dbus-run-session -- rebar3 ct`, whose output has to show that no suite was
