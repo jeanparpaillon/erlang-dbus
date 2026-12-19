@@ -120,6 +120,8 @@ A task number is `<workstream>.<n>`. A workstream belongs to one repository.
 | 9 — Example application | erlang-dbus |
 | 10 — Releasing | erlang-dbus |
 | 11 — ex_dbus: client API | ex_dbus |
+| 12 — Usage rules | erlang-dbus |
+| 13 — ex_dbus: usage rules | ex_dbus |
 
 - Numbers 1 to 5 were used before this table and are recorded nowhere in the
   repository or the tracker: do not reuse them without asking the user.
