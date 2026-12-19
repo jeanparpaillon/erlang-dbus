@@ -26,6 +26,8 @@
 	- dbus_bus:release_name/2 gives a name back, or stops waiting for it;
 	  dbus_bus:unique_name/1 is the unique name of the connection (#106)
 	- Match rules: dbus_bus:add_match/2 and remove_match/2 (#46)
+	- usage-rules.md, in the package: how to use this library, for a coding
+	  agent. The mix tool usage_rules reads it (#113)
 	- Enable multiple auth mechanisms negotiation
 	- Connection now loop over possible addresses
 	- Support transport nonce-tcp 

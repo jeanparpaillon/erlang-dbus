@@ -6,10 +6,11 @@
     {maintainers, ["Jean Parpaillon"]},
     {licenses, ["Apache-2.0"]},
     %% What goes in the Hex package beside the sources. The ChangeLog has to be named:
-    %% rebar3_hex looks for `CHANGELOG*'. The port compiler writes its `.d' files in
-    %% `c_src', and the NIF in `priv': both are of the machine that built them. A
-    %% pattern is matched with the absolute path of a file, so `^priv' excludes nothing.
-    {include_paths, ["ChangeLog"]},
+    %% rebar3_hex looks for `CHANGELOG*'. So have the rules for coding agents, which it
+    %% does not know of. The port compiler writes its `.d' files in `c_src', and the NIF
+    %% in `priv': both are of the machine that built them. A pattern is matched with the
+    %% absolute path of a file, so `^priv' excludes nothing.
+    {include_paths, ["ChangeLog", "usage-rules.md"]},
     {exclude_paths, ["priv"]},
     {exclude_patterns, ["\\.d$"]},
     {links, [{"GitHub", "https://github.com/jeanparpaillon/erlang-dbus"}]}

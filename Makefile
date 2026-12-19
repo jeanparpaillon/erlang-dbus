@@ -46,6 +46,11 @@ example:
 package:
 	tools/package.sh
 
+# What `usage-rules.md', for the coding agents of our users, says of the API: each function
+# it names exists.
+rules:
+	tools/check-rules.sh
+
 # The version, in the application and in the ChangeLog, and against a tag before it is
 # pushed: `make check-version TAG=v1.0.0'.
 check-version:
@@ -69,4 +74,4 @@ clean:
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
 .PHONY: fmt warnings lint dialyze checks eunit ct example
-.PHONY: package check-version installed
+.PHONY: package rules check-version installed

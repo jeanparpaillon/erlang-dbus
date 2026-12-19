@@ -76,6 +76,11 @@ jobs:
       - name: Build the package, and run the example on it
         run: make package
 
+      # It goes in the package too, and a coding agent follows what it says.
+      - name: Check the usage rules
+        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
+        run: make rules
+
       - name: Creates Cobertura coverage report
         run: rebar3 covertool generate
 

@@ -38,6 +38,7 @@ make checks       # fmt + warnings + lint + dialyze
 make tests        # eunit + props + ct
 make example      # the suite of examples/checksum, on a bus of its own
 make package      # the Hex package: its contents, then the example on it
+make rules        # usage-rules.md names no function that does not exist
 make check-version TAG=v1.0.0   # vsn against the ChangeLog, and the tag if given
 make installed VERSION=1.0.0    # a new project and the example, on that version from Hex
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
@@ -205,6 +206,9 @@ Do not assume these exist; each has an open GitHub issue.
 - `docs/public-api.md` lists what is public and what 1.0.0 promises of it. An
   export added to a public module, or a change of one it names, changes that
   page; any other module is internal.
+- `usage-rules.md` tells the coding agent of a user how to use this library, and is in
+  the package. A change of the public API, or of what is easy to get wrong in it,
+  changes that file too. At most 150 lines, no relative link, and no mention of ex_dbus.
 - Names, paths, interfaces and members are **binaries**, not atoms or strings.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
   A body given to a builder is always the list of its arguments, and
