@@ -1,6 +1,6 @@
 ---
 name: serving-objects
-description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, the arguments of a call with dbus_message:get_args/1, the names exported below a path with dbus_connection:children/2, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
+description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, the arguments of a call with dbus_message:get_args/1, the types of the variants of a received message with dbus_message:get_typed_args/1, the names exported below a path with dbus_connection:children/2, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
 ---
 
 # Workstream 7: Serving objects
@@ -18,7 +18,8 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3 |
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3; 7.9 (§2.8), for ex_dbus#4 |
+   | both | `docs/plans/properties.md` | the order, for ex_dbus#4 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -58,6 +59,8 @@ From `docs/serving-objects.md`, §2 and §6.
   subtree export. erlang-dbus answers none of these nodes. It lists the names
   exported below a path, with `children/2` (7.8), and nothing of what is
   served there.
+- A variant decodes to its bare value, in `get_body/1`, `get_args/1` and
+  `dbus_rpc:call/2,3`. `get_typed_args/1` (7.9) is how to ask for its type.
 
 ## Rules that are easy to break
 
@@ -87,7 +90,7 @@ From `docs/serving-objects.md`, §2 and §6.
 ## Order and checks
 
 The tasks of #50 are 7.1 to 7.6, 7.7 is what ex_dbus#2 needs here, 7.8 what
-ex_dbus#3 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
+ex_dbus#3 needs, 7.9 what ex_dbus#4 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
 (`draft-issue`, "Workstreams and numbers").
 
 Before a task is done:

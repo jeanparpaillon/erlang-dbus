@@ -228,6 +228,48 @@ above. A property in `prop_dbus_export` compares it with an oracle that splits
 every exported path into its elements, and one case of `dbus_export_SUITE` has
 two processes export, one of which exits.
 
+### 2.8 The type of a variant that was received (task 7.9)
+
+**State:** agreed, not yet implemented, for
+[ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4).
+
+A variant says its type on the wire, and decodes to its bare value. So the
+process that receives `Set(ssv)` of `org.freedesktop.DBus.Properties` cannot
+check the type of the new value: an `int32` 5 and a `uint32` 5 are both `5`, a
+string and an object path are both a binary, and the signature of the message
+says `v`.
+
+```erlang
+-spec get_typed_args(dbus_message()) -> [term()].
+```
+
+`dbus_message:get_typed_args/1` returns what `get_args/1` does, with each variant,
+at any depth, as the `#dbus_variant{type, value}` that a builder takes:
+
+| Message | `get_args/1` | `get_typed_args/1` |
+|---|---|---|
+| decoded, `v` holding an `int32` | `[5]` | `[#dbus_variant{type = int32, value = 5}]` |
+| decoded, `a{sv}` | `[#{<<"k">> => 5}]` | `[#{<<"k">> => #dbus_variant{type = int32, value = 5}}]` |
+| decoded, `su` | `[<<"a">>, 5]` | the same |
+| built | the list given to the builder | that list |
+
+- **Given back to a builder with the same signature, the list makes the same
+  arguments.** It does not with `get_args/1`, where the type of a bare value is
+  chosen again. That is the law its property checks.
+- **Nothing changes for who does not ask.** `get_body/1`, `get_args/1` and
+  `dbus_rpc:call/2,3` still give bare values
+  ([wire format](wire-format.md), §4).
+- The marshaller keeps the bytes of the body in the message, in a new field of
+  `#dbus_message{}`, when its signature has a `v`, and `undefined` otherwise. They
+  are decoded a second time on request. The strings of a body are already parts of
+  these bytes, so no copy is made.
+- Not taken: the types of the variants at the top level only, which is enough for
+  `Set` and not for a client that reads `GetAll`
+  ([ex_dbus#8](https://github.com/jeanparpaillon/ex_dbus/issues/8)).
+
+EUnit covers the table, and a property in `prop_dbus_marshaller` the law above, in
+both byte orders.
+
 ## 3. Checked against the model
 
 | # | Check | Answer |

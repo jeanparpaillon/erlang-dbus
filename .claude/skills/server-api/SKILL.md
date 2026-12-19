@@ -1,6 +1,6 @@
 ---
 name: server-api
-description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, introspection (DBus.Introspection, DBus.Interface.to_xml/1, annotation, DBus.Interfaces.Introspectable and Peer, DBus.Tree, busctl introspect and busctl tree), the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features ex_dbus#2 to ex_dbus#7, which take their numbers in the same workstream.
+description: Use when working on a workstream 8 task (ex_dbus server API) in ex_dbus - declaring an interface with DBus.Interface (method, arg, property and its emits_changed policy), serving an object with DBus.Server (handle_method/4, DBus.Call, DBus.Server.Dispatch, DBus.Server.Testing, deferred replies with reply/2 and reply_error/3), publishing objects under a name with DBus.Service (object, start order, name request), DBus.Error, introspection (DBus.Introspection, DBus.Interface.to_xml/1, annotation, DBus.Interfaces.Introspectable and Peer, DBus.Tree, busctl introspect and busctl tree), properties (handle_get/3, handle_set/4, Get, Set and GetAll, DBus.Interfaces.Properties, the EmitsChangedSignal annotation, UnknownProperty, PropertyReadOnly, DBus.Message.typed_args/1), the wrappers DBus, DBus.Connection, DBus.Bus and DBus.Message over erlang-dbus, the DBus.BusCase test harness, moving the erlang-dbus pin in mix.lock - and for the tasks of features ex_dbus#2 to ex_dbus#7, which take their numbers in the same workstream.
 ---
 
 # Workstream 8: ex_dbus: server API
@@ -23,8 +23,10 @@ and errors.
    |---|---|---|
    | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for ex_dbus#2 |
    | ex_dbus | `docs/introspection.md` | 8.8 to 8.10, for ex_dbus#3 |
+   | ex_dbus | `docs/properties.md` | 8.11 to 8.14, for ex_dbus#4 |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
-   | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs; 7.8 (§2.7), which 8.9 needs |
+   | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs; 7.8 (§2.7), which 8.9 needs; 7.9 (§2.8), which 8.13 needs |
+   | both | erlang-dbus `docs/plans/properties.md` | the order, for ex_dbus#4 |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
    descriptors".
@@ -42,8 +44,8 @@ gh issue list -R jeanparpaillon/ex_dbus --state all \
 
 ## Decided, not to reopen
 
-From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8) and
-`docs/introspection.md` (§7, §8).
+From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8),
+`docs/introspection.md` (§7, §8) and `docs/properties.md` (§7, §8).
 
 - One process per exported object. It exports its own path, and the
   connection delivers each call to it. The service dispatches nothing: it
@@ -75,6 +77,16 @@ From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8) and
   answers does not start.
 - The introspection XML says what a contract can declare. ex_dbus#4 adds the
   properties and ex_dbus#5 the signals, each with its macro.
+- The value of a `Set` is checked against the declared type exactly. Its type is
+  read with `dbus_message:get_typed_args/1`, in erlang-dbus, and never guessed
+  from the value.
+- `GetAll` gives what `Get` would answer and leaves the rest out: a getter that
+  fails does not fail it.
+- A getter and a setter answer at once: there is no `{:noreply, state}`.
+- A server that lacks a callback its contracts need does not start.
+- A property type with an `h` does not compile.
+- `PropertiesChanged` is ex_dbus#5's, in the XML too. The policy is declared and
+  published before it is followed.
 
 ## Rules that are easy to break
 
@@ -102,6 +114,10 @@ From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8) and
 - **`DBus.Tree` cannot call `DBus.get_conn/1`** when it starts: that calls the
   supervisor that is starting it. It is given the registered name of the
   connection.
+- **`call.interface` of a getter or a setter is the interface of the property**,
+  not `org.freedesktop.DBus.Properties`.
+- **`DBus.Tree` answers through `DBus.Server.Dispatch`.** A standard interface is
+  added there, and gets no rule of its own in `DBus.Tree`.
 - **Every value written in the XML is escaped.** Names are not checked, and may
   hold anything.
 - **Nothing is pushed to ex_dbus's `main`**, and the pull request from `next`
@@ -115,6 +131,9 @@ other. 8.2 needs 7.7 pushed on erlang-dbus `next`, and takes it with
 
 7.8 (erlang-dbus) and 8.8 in any order, then 8.9 and 8.10. 8.9 needs 7.8 pushed
 on erlang-dbus `next`, and takes it the same way.
+
+8.11, then 8.12, 8.13 and 8.14. 8.13 needs 7.9 pushed on erlang-dbus `next`, and
+takes it the same way; 8.11 and 8.12 do not wait for it.
 
 Before a task is done, in ex_dbus:
 
@@ -135,8 +154,9 @@ closed by hand once it is pushed (`draft-issue`, §5).
 
 ## When the workstream is done
 
-- `docs/method-calls.md`, `docs/introspection.md` and `docs/api-design.md` stay in
-  ex_dbus, as the design, corrected with the code.
+- `docs/method-calls.md`, `docs/introspection.md`, `docs/properties.md` and
+  `docs/api-design.md` stay in ex_dbus, as the design, corrected with the code.
+- `docs/plans/properties.md` is removed from erlang-dbus with ex_dbus#4.
 - The row of workstream 8 stays in the `draft-issue` skill: its numbers are
   used.
 - This skill is removed once ex_dbus#2 to ex_dbus#7 are closed.
