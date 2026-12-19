@@ -271,7 +271,8 @@ in `examples/checksum`:
   used or explained. So does an exception that is called, or no longer exported.
   The callbacks of behaviours are told by `behaviour_info/1`.
 
-CI runs it on OTP 27, 28 and 29, and Dialyzer over the example on 29, which
+CI runs it on OTP 27, 28 and 29, on the package that would be published
+([releasing.md](releasing.md) §3.3), and Dialyzer over the example on 29, which
 checks the types of the library from the side of its user. `erlfmt` covers
 `examples/` too.
 

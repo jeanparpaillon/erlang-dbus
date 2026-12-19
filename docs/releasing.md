@@ -66,8 +66,8 @@ In `src/dbus.app.src`:
 - `{applications, [kernel, stdlib, crypto]}`, and `xmerl` leaves `plt_extra_apps`
   in `rebar.config`. EUnit and Dialyzer pass without them.
 - `{licenses, ["Apache-2.0"]}`, and the link is named `GitHub`.
-- `{exclude_patterns, ["\\.d$", "^priv"]}` keeps build products out, and
-  `{include_paths, ["ChangeLog"]}` adds the ChangeLog, whose name is not one that
+- `{exclude_patterns, ["\\.d$"]}` and `{exclude_paths, ["priv"]}` keep build products
+  out, and `{include_paths, ["ChangeLog"]}` adds the ChangeLog, whose name is not one that
   rebar3_hex looks for.
 
 In `rebar.config`, `{minimum_otp_vsn, "27"}`. rebar3 reads it from a dependency

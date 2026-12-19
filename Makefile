@@ -41,6 +41,11 @@ ct:
 example:
 	cd examples/checksum && dbus-run-session -- rebar3 ct
 
+# The example again, on the Hex package instead of the repository, once the contents
+# of the package are checked.
+package:
+	tools/package.sh
+
 coverage:
 	rebar3 cover --verbose
 	xdg-open _build/test/cover/index.html
@@ -53,4 +58,4 @@ clean:
 
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
-.PHONY: fmt warnings lint dialyze checks eunit ct example
+.PHONY: fmt warnings lint dialyze checks eunit ct example package

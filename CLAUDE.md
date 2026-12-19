@@ -37,6 +37,7 @@ make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc p
 make checks       # fmt + warnings + lint + dialyze
 make tests        # eunit + props + ct
 make example      # the suite of examples/checksum, on a bus of its own
+make package      # the Hex package: its contents, then the example on it
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
 make warnings     # rebar3 as check compile: a warning is an error there
 make lint         # rebar3 lint (elvis)
@@ -86,7 +87,9 @@ Three kinds, in three places:
   `dbus` through `_checkouts`. Its `checksum_SUITE` runs a client and a service in
   two VMs, and **fails** without a session bus. One case compares the calls of the
   example with the exports of the public modules: a function added to one of them
-  is used there, or explained in the suite's `exceptions/0`.
+  is used there, or explained in the suite's `exceptions/0`. CI runs it on the Hex
+  package and not on the repository (`make package`, `tools/package.sh`), so a file
+  missing from the package fails there.
 - **Non-delivery is never asserted by waiting.** A case sends what must not
   arrive before something that must, and looks at what arrives first.
 
