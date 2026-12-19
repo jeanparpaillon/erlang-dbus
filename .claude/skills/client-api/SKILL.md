@@ -24,7 +24,7 @@ file descriptors.
    |---|---|---|
    | ex_dbus | `docs/client.md` | 11.1 to 11.5, for ex_dbus#8 |
    | ex_dbus | `docs/file-descriptors.md` | 11.6 to 11.8, for ex_dbus#41 |
-   | ex_dbus | `docs/client.md` §2, and the task itself | 11.9, a bare string in a variant |
+   | ex_dbus | `docs/client.md` §2, and the task itself | 11.9 and 11.10, a bare string and a list in a variant |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process", and
