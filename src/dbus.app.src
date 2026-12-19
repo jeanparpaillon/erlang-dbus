@@ -1,9 +1,14 @@
 {application, dbus, [
     {description, "A native erlang implementation of D-Bus"},
-    {vsn, "0.9.0"},
+    {vsn, "1.0.0-rc.1"},
     {modules, []},
-    {applications, [kernel, stdlib, sasl, crypto, xmerl]},
+    {applications, [kernel, stdlib, crypto]},
     {maintainers, ["Jean Parpaillon"]},
-    {licenses, ["Apache"]},
-    {links, [{"Github", "https://github.com/jeanparpaillon/erlang-dbus"}]}
+    {licenses, ["Apache-2.0"]},
+    %% What goes in the Hex package beside the sources. The ChangeLog has to be named:
+    %% rebar3_hex looks for `CHANGELOG*'. The port compiler writes its `.d' files in
+    %% `c_src', and the NIF in `priv': both are of the machine that built them.
+    {include_paths, ["ChangeLog"]},
+    {exclude_patterns, ["\\.d$", "^priv"]},
+    {links, [{"GitHub", "https://github.com/jeanparpaillon/erlang-dbus"}]}
 ]}.

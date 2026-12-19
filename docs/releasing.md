@@ -3,7 +3,8 @@
 **Feature:** [#82](https://github.com/jeanparpaillon/erlang-dbus/issues/82),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** proposed
+**State:** planned, in tasks 10.1 to 10.5
+([#107](https://github.com/jeanparpaillon/erlang-dbus/issues/107) to [#111](https://github.com/jeanparpaillon/erlang-dbus/issues/111))
 
 This is the design of how a version of `dbus` reaches Hex, and of what is checked
 before and after. The first version to take this way is `1.0.0-rc.1`.
@@ -38,7 +39,7 @@ builds it too.
 | The package holds `c_src/dbus_fd.d`, written by the C compiler | a build product, with the dependencies of one machine |
 | `sasl` and `xmerl` are listed as applications, and nothing in `src/` uses them | a release of the user's carries and starts both for nothing |
 | The licence is `Apache`, and the ChangeLog is not in the package | not an SPDX identifier; a user cannot read what changed |
-| Nothing says that OTP 27 is required | an older one fails on the syntax of a source file |
+| Nothing says that OTP 27 is required | a user with an older one gets no explanation from the compiler |
 | `warning_as_error` in `rebar.config` is not an option of the compiler, which ignores it | a warning fails nothing, while `CLAUDE.md` says it does |
 | CI does not run `rebar3 fmt --check` | `make checks` does, when someone runs it |
 | `HEX_API_KEY` is a secret of the repository that has published nothing yet | a key that lasts, and that any workflow of the repository can read |

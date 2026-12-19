@@ -1,4 +1,4 @@
-1.0.0 Jean Parpaillon <jean@parpaillon.info>
+1.0.0-rc.1 Jean Parpaillon <jean@parpaillon.info>
 
 	Features:
 	- Serve objects: dbus_connection:export/2,3 and unexport/2 route a
@@ -96,6 +96,9 @@
 	  #dbus_variant{type = {dict, string, variant}, value = Map}, and a
 	  struct with no field or a dict whose key is not of a basic type is
 	  refused (#90)
+	- sasl and xmerl are no longer started with dbus, which uses neither:
+	  an application that does lists them itself (#107)
+	- OTP 27 is required, and rebar3 refuses an older one (#107)
 
 	Quality:
 	- An example application, examples/checksum: a service that answers

@@ -220,5 +220,6 @@ Do not assume these exist; each has an open GitHub issue.
   GitHub with `gh`; `user-story` and `plan-feature` are the two steps before
   it. ex_dbus's issues are in its own tracker, `jeanparpaillon/ex_dbus`.
 - A release is a pushed `v*` tag: `.github/workflows/release.yml` publishes the
-  package and HexDocs. `src/dbus.app.src` still says `0.9.0` while the top
-  `ChangeLog` entry is `1.0.0`; update both when cutting the release.
+  package and HexDocs. `vsn` in `src/dbus.app.src` and the title of the top
+  `ChangeLog` entry are the version, and change together. `docs/releasing.md`
+  is the design.
