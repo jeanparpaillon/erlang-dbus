@@ -30,6 +30,19 @@ nobody else. Every one of them is to be answered, the ones the object does not
 take included: the connection answers only `org.freedesktop.DBus.Peer` and the
 paths nobody exported.
 
+## File descriptors
+
+Those of a message are open while its callback runs, and the proxy closes them
+when it returns. This is so for every message, the ones the callback module does
+not expect included, so that nobody can leave descriptors open in it by sending
+some.
+
+A callback module that needs one for longer, or that gives it to something that
+closes it, such as a socket or another process, takes a copy with
+`dbus_fd:dup/1`. The copy is its own to close. It closes none of the others.
+
+A reply is sent before they are closed, and may carry them back.
+
 ## When the connection ends
 
 The proxy stops with it. What `c:init/2` made is gone with the connection: the
@@ -223,7 +236,14 @@ handle_cast(_Msg, State) ->
     {noreply, State}.
 
 handle_info({dbus, Conn, Type, _Serial, Message}, #state{conn = Conn} = State) ->
-    handle_callback(Type, Message, State);
+    %% Whatever the callback does with the message, and if it fails too: anybody can
+    %% send descriptors, and a callback module that expects none would leave them
+    %% open.
+    try
+        handle_callback(Type, Message, State)
+    after
+        lists:foreach(fun close_fd/1, Message#dbus_message.fds)
+    end;
 handle_info({'DOWN', Monitor, process, _Pid, Reason}, #state{conn_monitor = Monitor} = State) ->
     {stop, connection_down(Reason), State};
 handle_info(Info, #state{cb_mod = CbMod, cb_state = CbState} = State) ->
@@ -249,7 +269,16 @@ code_change(_OldVsn, State, _Extra) ->
 %%%
 %%% Priv
 %%%
-%%%
+close_fd(Fd) ->
+    case dbus_fd:close(Fd) of
+        ok ->
+            ok;
+        {error, Reason} ->
+            %% Closed by the callback module, most likely, and the number may be
+            %% another file's the next time.
+            ?LOG_WARNING("File descriptor ~b of a message not closed: ~p", [Fd, Reason])
+    end.
+
 resolve(Conn) when is_pid(Conn) ->
     Conn;
 resolve({local, Name}) when is_atom(Name) ->
@@ -409,6 +438,49 @@ a_module_without_handle_info_is_not_disturbed_test() ->
         Proxy ! {'DOWN', make_ref(), process, self(), done},
         ?assertEqual(ok, call(Proxy, anything))
     end).
+
+%% By a module that does not look at them, and whatever the type of the message.
+descriptors_are_closed_after_the_callback_test_() ->
+    Messages = [
+        {signal, dbus_signal:build(<<"/a">>, <<"a.b">>, <<"C">>, {[], []})},
+        %% No reply, which the connection of these tests would not take.
+        {method_call, dbus_method_call:build(<<"M">>, <<"/a">>, [], [no_reply_expected])},
+        {method_return, #dbus_message{header = #dbus_header{type = ?TYPE_METHOD_RETURN}}},
+        {error, #dbus_message{header = #dbus_header{type = ?TYPE_ERROR}}}
+    ],
+    [
+        {atom_to_list(Type), fun() ->
+            with_proxy(dbus_export_object, <<"/a">>, [], fun(Conn, Proxy) ->
+                with_fd(fun(Fd) ->
+                    Proxy ! {dbus, Conn, Type, 1, Message#dbus_message{fds = [Fd]}},
+                    ok = call(Proxy, anything),
+                    ?assertEqual({error, ebadf}, dbus_fd:close(Fd))
+                end)
+            end)
+        end}
+     || {Type, Message} <- Messages
+    ].
+
+%% There is no process of that name, and the callback fails when it sends to it.
+descriptors_are_closed_if_the_callback_fails_test() ->
+    with_proxy(dbus_proxy_object, {forward, nobody_has_this_name}, [], fun(Conn, Proxy) ->
+        with_fd(fun(Fd) ->
+            Signal = dbus_signal:build(<<"/a">>, <<"a.b">>, <<"C">>, {[], []}),
+            Proxy ! {dbus, Conn, signal, 1, Signal#dbus_message{fds = [Fd]}},
+            ?assertMatch({badarg, _}, exit_reason(Proxy)),
+            ?assertEqual({error, ebadf}, dbus_fd:close(Fd))
+        end)
+    end).
+
+with_fd(Fun) ->
+    {ok, Sock} = socket:open(inet, stream, tcp),
+    try
+        {ok, Fd} = socket:getopt(Sock, {otp, fd}),
+        {ok, Copy} = dbus_fd:dup(Fd),
+        Fun(Copy)
+    after
+        _ = socket:close(Sock)
+    end.
 
 forwarded(Proxy) ->
     receive

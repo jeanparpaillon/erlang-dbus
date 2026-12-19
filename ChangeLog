@@ -64,6 +64,11 @@
 	  given to start_link/2, whose type was opaque (#94)
 	- dbus_rpc:call/2,3 left open the file descriptors of a reply, and let a
 	  reply that came after the timeout into the mailbox of the caller (#96)
+	- A signal that carries file descriptors gave the same ones to every
+	  subscriber: each has its own. Without a subscriber they are closed
+	  (#100)
+	- A dbus_rpc call waited for its whole timeout, and for ever with
+	  infinity, when the connection ended or was given by its name (#100)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path
@@ -78,6 +83,10 @@
 	- A dbus_proxy stops when its connection ends, where it stayed and
 	  heard nothing more: start it under a supervisor, or stop it before
 	  its connection (#95)
+	- A dbus_proxy closes the file descriptors of a message when its callback
+	  returns: keep one with dbus_fd:dup/1, and close none of the others (#100)
+	- A dbus_rpc call returns {error, {connection_down, Reason}} when there is
+	  no connection, where it exited with noproc (#100)
 	- An integer out of the range of its type is refused, with
 	  {error, {marshal, {invalid_parameters, Types}}}, where a byte, an
 	  int64 or a uint64 was sent truncated: -1 as a byte was 255 (#89)

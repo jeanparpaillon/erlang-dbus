@@ -50,6 +50,9 @@ Call a method, and wait `Timeout` milliseconds for its reply.
 - `{error, {Name, Text}}` or `{error, Name}`: the peer, or the bus, answered with
   an error.
 - `{error, timeout}`: no reply came in time. The method may have run all the same.
+- `{error, {connection_down, Reason}}`: the connection ended before the reply came,
+  and the method may have run; or there was none, as when `dbus:get_conn/1`
+  answered `undefined` or `restarting`.
 - `{error, Reason}`: the call was not sent.
 
 The file descriptors of a reply are closed, with a warning in the log: the value
@@ -109,27 +112,58 @@ call_message(Conn, Call, Timeout) ->
             {error, {invalid_call, Call}}
     end.
 
-do_call(Conn, Call, Timeout) ->
-    case dbus_connection:send(Conn, Call) of
+do_call(Ref, Call, Timeout) ->
+    case resolve(Ref) of
+        undefined ->
+            {error, {connection_down, noproc}};
+        Conn ->
+            %% Before the call is sent: a connection that ends from here on is heard
+            %% of, with its reason.
+            Monitor = monitor(process, Conn),
+            try
+                do_call(Conn, Monitor, Call, Timeout)
+            after
+                demonitor(Monitor, [flush])
+            end
+    end.
+
+do_call(Conn, Monitor, Call, Timeout) ->
+    case send(Conn, Call) of
         {ok, Serial} ->
             case dbus_method_call:no_reply_expected(Call) of
                 true ->
                     ok;
                 false ->
-                    wait_for_return(Conn, Serial, Timeout)
+                    wait_for_return(Conn, Monitor, Serial, Timeout)
             end;
         {error, Reason} ->
             {error, Reason}
     end.
 
-wait_for_return(Conn, Serial, Timeout) ->
-    case receive_return(Conn, Serial, Timeout) of
+%% A reply says which pid it comes from, so a name would wait for one that never
+%% matches. `undefined' and `restarting' are names that no process has.
+resolve(Name) when is_atom(Name) -> whereis(Name);
+resolve(Conn) -> Conn.
+
+%% The same event as in `receive_return/4', a moment earlier: it has the same answer.
+%% A connection that does not answer is not one that is gone.
+send(Conn, Call) ->
+    try
+        dbus_connection:send(Conn, Call)
+    catch
+        exit:{Reason, {gen_server, call, _}} when Reason =/= timeout ->
+            {error, {connection_down, Reason}}
+    end.
+
+wait_for_return(Conn, Monitor, Serial, Timeout) ->
+    case receive_return(Conn, Monitor, Serial, Timeout) of
         {error, timeout} ->
             %% The reply may have been delivered since. Once the connection knows
             %% that nobody waits, it is in the mailbox or it never will be: left
             %% there, it would be found by whatever this process receives next.
             ok = abandon(Conn, Serial),
-            receive_return(Conn, Serial, 0);
+            %% The time was up first, whatever became of the connection since.
+            receive_return(Conn, undefined, Serial, 0);
         Answer ->
             Answer
     end.
@@ -139,13 +173,15 @@ wait_for_return(Conn, Serial, Timeout) ->
 %% its own -- `NameAcquired' arrives right behind the reply to `Hello', often
 %% framed from the same `recv'. Anything that is not the answer to this call
 %% is left where it is, for the caller's own `handle_info/2' to see.
-receive_return(Conn, Serial, Timeout) ->
+receive_return(Conn, Monitor, Serial, Timeout) ->
     receive
         {dbus, Conn, method_return, Serial, Message} ->
             {ok, Message};
         {dbus, Conn, error, Serial, Message} ->
             ok = close_fds(Message),
-            {error, dbus_error:cast(Message)}
+            {error, dbus_error:cast(Message)};
+        {'DOWN', Monitor, process, Conn, Reason} ->
+            {error, {connection_down, Reason}}
     after Timeout ->
         {error, timeout}
     end.
@@ -201,6 +237,49 @@ connection_gone_at_the_timeout_test() ->
     Conn = fake_conn(fun(_Caller) -> exit(normal) end),
     ?assertEqual({error, timeout}, call(Conn, method(), 0)),
     ?assertEqual([], mailbox()).
+
+connection_lost_during_the_call_test() ->
+    Conn = fake_conn(fun(_Caller) -> ok end, fun() -> self() ! {'$gen_call', from, die} end),
+    ?assertEqual({error, {connection_down, lost}}, call(Conn, method(), infinity)),
+    ?assertEqual([], mailbox()).
+
+%% The connection ends with the call in its mailbox.
+connection_lost_while_sending_test() ->
+    Conn = fake_conn(fun(_Caller) -> ok end, fun() -> exit(lost) end),
+    ?assertEqual({error, {connection_down, lost}}, call(Conn, method(), infinity)),
+    ?assertEqual([], mailbox()).
+
+%% What was delivered before the connection ended is an answer.
+reply_before_the_connection_ends_test() ->
+    Test = self(),
+    Conn = fake_conn(fun(_Caller) -> ok end, fun() ->
+        Test ! {dbus, self(), method_return, ?SERIAL, reply([])},
+        self() ! {'$gen_call', from, die}
+    end),
+    ?assertEqual({ok, <<"late">>}, call(Conn, method(), infinity)),
+    ?assertEqual([], mailbox()).
+
+no_connection_test() ->
+    {Dead, Monitor} = spawn_monitor(fun() -> ok end),
+    receive
+        {'DOWN', Monitor, process, Dead, _} -> ok
+    after 1000 -> error(timeout)
+    end,
+    NoReply = dbus_method_call:build(<<"M">>, <<"/a">>, [], [no_reply_expected]),
+    [
+        ?assertEqual({error, {connection_down, noproc}}, call(Conn, Call, infinity))
+     || Conn <- [Dead, undefined, restarting], Call <- [method(), NoReply]
+    ],
+    ?assertEqual([], mailbox()).
+
+connection_given_by_its_name_test() ->
+    Test = self(),
+    Conn = fake_conn(
+        fun(_) -> ok end,
+        fun() -> Test ! {dbus, self(), method_return, ?SERIAL, reply([])} end
+    ),
+    true = register(a_connection, Conn),
+    ?assertEqual({ok, <<"late">>}, call(a_connection, method(), 1000)).
 
 fds_of_a_reply_test_() ->
     [
@@ -268,6 +347,8 @@ fake_conn_loop(OnAbandon, OnSend) ->
             _ = OnSend(),
             gen_server:reply(From, {ok, ?SERIAL}),
             fake_conn_loop(OnAbandon, OnSend);
+        {'$gen_call', from, die} ->
+            exit(lost);
         {'$gen_call', {Caller, _} = From, {abandon, ?SERIAL}} ->
             _ = OnAbandon(Caller),
             gen_server:reply(From, ok)

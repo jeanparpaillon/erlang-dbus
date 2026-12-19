@@ -85,19 +85,14 @@ init(Conn, []) ->
             {error, {name_refused, Reason}}
     end.
 
-%% Any call may carry descriptors, the ones that are refused too, and they are
-%% open in this VM until somebody closes them. So they are all closed here, and a
-%% job reads a copy of its own.
 handle_dbus_method_call(Call, State) ->
-    Answer = route(
+    route(
         dbus_message:find_field(?FIELD_PATH, Call),
         dbus_message:find_field(?FIELD_INTERFACE, Call),
         dbus_message:find_field(?FIELD_MEMBER, Call),
         Call,
         State
-    ),
-    lists:foreach(fun dbus_fd:close/1, Call#dbus_message.fds),
-    Answer.
+    ).
 
 %% Nothing is called from this process, and no match rule is added.
 handle_dbus_method_return(_Message, State) -> {noreply, State}.
@@ -156,6 +151,8 @@ checksum(<<"Submit">>, Call, State) ->
 checksum(_Member, Call, State) ->
     {reply, dbus_error:unknown_method(Call), State}.
 
+%% The proxy closes the descriptors of a call when the callback returns, and those of
+%% the calls that are refused too. A job goes on after that, with a copy of its own.
 submit({ok, Fd}, Call, #state{next = Next, jobs = Jobs, readers = Readers} = State) ->
     {ok, Copy} = dbus_fd:dup(Fd),
     {_Pid, Ref} = checksum_reader:start(Copy),

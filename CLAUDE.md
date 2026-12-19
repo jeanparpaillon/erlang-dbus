@@ -178,8 +178,10 @@ proxy and makes the call **in the caller's process**, not inside the proxy.
 `#dbus_message.fds` carries the descriptors; an `h` (`unix_fd`) value in a body
 is an **index** into that list, resolved with `dbus_message:fd/2`. The
 `UNIX_FDS` header field is synthesised while marshalling and is never set by
-hand. Received descriptors belong to the process that receives the message; the
-library closes only the ones nobody took delivery of. `dbus_fd` is a small NIF
+hand. Received descriptors belong to the process that receives the message, and a
+message published to several subscribers gives each its own copies. `dbus_proxy`
+closes those of a message when its callback returns; beside that, the library
+closes only the ones nobody took delivery of. `dbus_fd` is a small NIF
 (`c_src/dbus_fd.c`) because OTP has no `close(2)` for a raw descriptor. The
 README section "Unix file descriptor passing" is the user-facing contract.
 

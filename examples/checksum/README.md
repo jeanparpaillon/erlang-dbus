@@ -127,8 +127,8 @@ What it shows:
   again: the objects and the name are back on the next one. **The jobs are not.**
   They were in the state of the process that ended. The client comes back too, and
   has to `watch/0` again.
-- **Descriptors are closed.** The ones a refused call carries too: they are open in
-  this VM from the moment the call is delivered.
+- **Descriptors.** Those of a call are closed when the callback returns, by the
+  proxy. The service passes a copy to the reader of the job, which closes it.
 
 What it leaves out: `busctl introspect` shows no method, because `dbus` does not
 answer `Introspect` for you.

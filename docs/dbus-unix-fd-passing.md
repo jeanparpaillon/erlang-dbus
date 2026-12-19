@@ -246,14 +246,19 @@ it. An earlier draft of this section proposed a configurable closer in the
 application environment; a NIF that is always there is better, because the
 discard paths below are exactly the ones nobody configures for.
 
-That gives a contract with two halves:
+That gives a contract with three parts:
 
 - **The owner owns what it receives.** `m:dbus_connection` puts the descriptors
   in `#dbus_message.fds` and hands them to the owner process with the message.
   From that point they are the application's, to consume with whatever can
   consume a descriptor -- `socket:open/2`, a port program, a NIF -- or to
   `dbus_fd:close/1`. `dbus_fd:dup/1` is how one outlives the message it came
-  with.
+  with. A message published to several subscribers gives each of them its own, so
+  that each can close them.
+- **A proxy is an owner that cleans up.** `m:dbus_proxy` closes the descriptors of a
+  message when its callback returns. Anybody on the bus can add descriptors to a
+  call, or send a signal that carries some, and a callback module that expects none
+  would leave them open until none is left.
 - **The paths where nobody takes delivery are the library's**: a message that
   fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
   exchanged, descriptors still queued when the connection dies.

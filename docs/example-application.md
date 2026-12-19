@@ -3,12 +3,11 @@
 **Feature:** [#81](https://github.com/jeanparpaillon/erlang-dbus/issues/81),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** agreed; tasks 9.1 to 9.7 are
-[#94](https://github.com/jeanparpaillon/erlang-dbus/issues/94) to [#100](https://github.com/jeanparpaillon/erlang-dbus/issues/100)
+**State:** done, in tasks 9.1 to 9.7
+([#94](https://github.com/jeanparpaillon/erlang-dbus/issues/94) to [#100](https://github.com/jeanparpaillon/erlang-dbus/issues/100))
 
-This is the design of the project in `examples/checksum`, of the list of what
-is public API in 1.0.0, and of the changes to the library that writing the
-example calls for.
+This is the design of the project in `examples/checksum`, and of what writing it
+changed in the library before 1.0.0.
 
 ## 1. Goal
 
@@ -106,9 +105,9 @@ checksum_service_sup (rest_for_one)
   objects. A name that is taken stops the application, with that as its reason.
   `already_owner` is accepted with `primary_owner`: the name is the connection's,
   so a service that is started again on the same connection has it already.
-- **Every call has its descriptors closed**, the refused ones too, and a job reads
-  a copy made with `dbus_fd:dup/1`. They are open in the VM as soon as the call is
-  delivered, whatever the call is.
+- **A job reads a copy of the descriptor**, made with `dbus_fd:dup/1`: the proxy
+  closes those of a call when the callback returns (§4.1). A call that is refused
+  needs nothing.
 - **A reader per job.** Reading blocks, and the process that serves the object
   must not. The reader opens a port on the descriptor, hashes what arrives, and
   ends with the result as its exit reason, which the service gets in `'DOWN'`.
@@ -156,76 +155,64 @@ Exports, match rules and names go with the connection. The example shows how
 they come back: nothing is repaired, and the process that made them is started
 again.
 
-`dbus` restarts its connection itself, so the supervisor above it sees nothing
-and does not restart the service. Today the service is left alive, deaf, and
-bound to a dead connection (§4.1). With task 9.2 the proxy ends with its
-connection, its supervisor starts it again, and `init/2` exports and requests
-the name on the new connection.
+`dbus` restarts its connection itself, so the supervisor above it sees nothing.
+It sees the service, which ends with the connection: it starts it again, and
+`init/2` exports and requests the name on the new connection. A start that comes
+before the new connection is there fails, and counts, so the supervisor allows a
+few in a row.
 
-A prototype that links the proxy to its connection behaves this way: after each
-of three kills in a row, the service answered again within 2 ms. Jobs in
-progress are lost, and the README of the example says so.
+Jobs in progress are lost, and the README of the example says so.
 
-## 4. What the API lacks
+## 4. What writing it changed in the library
 
-Found while designing the example, on a private bus at `6dd85b1`. The issue asks
-for these before the API is frozen.
+The example is the first application written on the API of 1.0.0. What was awkward
+in it was changed, filed or accepted before the API is frozen.
 
-### 4.1 A `dbus_proxy` outlives its connection, and hears nothing else
+### 4.1 Changed
 
-- When the connection ends, the proxy stays. `rpc_call/2` then exits with
-  `noproc`, and no callback is called.
-- `handle_info/2` drops every message that is not from the connection. A
-  callback module cannot monitor its connection, a process of its own or a
-  timer, and has no way to be told.
+| What was found | What was done |
+|---|---|
+| A `dbus_proxy` outlived its connection, deaf. Its callback module was not told, and heard of no other message either | It stops with its connection, and the optional callback `handle_info/2` gets the other messages (9.2) |
+| `dbus_rpc:call/2,3` left open the descriptors of a reply, and a late reply came into the mailbox of the caller | It closes them, and the connection drops a reply that nobody waits for. `call_message/2,3` returns the whole reply (9.3) |
+| The types of `dbus:get_conn/1` and `get_proxy/1` did not say `undefined` and `restarting` | They do (9.1) |
+| A service had to close the descriptors of every call, the ones it refuses included. One that did not know was left with those of anybody who sent some | A proxy closes the descriptors of a message when its callback returns. `dbus_fd:dup/1` keeps one (9.7) |
+| A signal gave the same descriptors to every subscriber, and none could close them | Each subscriber has its own (9.7) |
+| A call whose connection ended waited for its whole timeout, for ever with `infinity`; on a connection already gone it exited with `noproc` | `{error, {connection_down, Reason}}`, at once, in both cases (9.7) |
+| A connection given to `dbus_rpc` by its registered name never got its reply | It does (9.7) |
 
-**Decided (9.2):** the proxy monitors its connection and stops when it ends;
-and an optional callback, `handle_info/2`, gets the messages that are not the
-connection's. The second is an addition. The first changes what a process does,
-so it belongs before 1.0.0.
+`dbus_bus` is a proxy too, and does not stop by itself when `dbus` starts it. The
+VM does not order the exit of the connection and that of a proxy that stops
+because of it, so the supervisor, which allows one restart in 5 seconds, could
+count two and give up. No test could provoke that order, in 850 tries. But `dbus` is
+`rest_for_one` and replaces `dbus_bus` anyway.
 
-`dbus_bus` is a proxy too, under a supervisor that allows one restart in 5
-seconds. The VM does not order the exit of the connection and the exit of a
-proxy that stops because of it, so the supervisor could count two restarts and
-give up. No test could provoke that order, in 850 tries. But `dbus` is
-`rest_for_one` and replaces `dbus_bus` anyway, so the proxy it starts does not
-stop by itself.
+A process that uses `dbus_connection` without a proxy owns the descriptors of what
+it receives, as before: the connection cannot know when it is done with them.
 
-### 4.2 `dbus_rpc` leaves things behind
+### 4.2 Filed, for after 1.0.0
 
-- **Descriptors leak.** A reply that carries descriptors is reduced to its
-  body: `{ok, 0}`, an index into a list the caller never sees. Twenty such calls
-  left twenty descriptors open, with no way to find or close them.
-- **A late reply stays in the mailbox.** After `{error, timeout}`, the reply
-  still arrives, as a `{dbus, _, method_return, _, _}` message nobody expects. A
-  `gen_server` that makes calls gets it in `handle_info/2`.
+Each is an addition.
 
-**Decided (9.3):** after a timeout, `dbus_rpc` tells the connection that nobody
-waits, and the connection drops the reply with its descriptors when it comes.
-It keeps the serial until then: a reply it knows nothing of is published to
-every subscriber. `call/2,3` closes the descriptors of a reply,
-with a warning in the log. A new function, `dbus_rpc:call_message/2,3`, returns
-the whole message to a caller that wants them.
+- Two applications of one VM cannot both start `dbus` on the same bus
+  ([#103](https://github.com/jeanparpaillon/erlang-dbus/issues/103)).
+- ex_dbus uses functions that are internal
+  ([#104](https://github.com/jeanparpaillon/erlang-dbus/issues/104)).
 
-### 4.3 Smaller
+### 4.3 Accepted
 
-- `dbus:get_conn/1` and `get_proxy/1` can answer `undefined` or `restarting`,
-  and their type, `gen_server:server_ref()`, did not say so. Fixed by 9.1.
-- Descriptors are given to a message by updating its record,
-  `Call#dbus_message{fds = [Fd]}`. It is documented, and works. No builder takes
-  them. Left as it is: an option can be added after 1.0.0.
-
-### 4.4 Found while writing it
-
-For 9.7 to fix, file or accept.
-
-- **A service has to close the descriptors of every call**, the ones it refuses
-  included. Nothing reminds it, and a caller that adds one to each call exhausts
-  those of the service.
-- **Nobody can close the descriptors of a signal.** It goes to every subscriber
-  with the same descriptors, and `dbus` always has one, `dbus_bus`. A subscriber
-  that closes them closes those of the others, and `dbus_proxy` does not say
-  whose they are.
+- **Descriptors are given to a message by updating its record**,
+  `Call#dbus_message{fds = [Fd]}`. No builder takes them. It is documented and
+  works, and an option can be added later.
+- **`get_conn/1` answers `undefined` or `restarting`** while there is no
+  connection. `dbus_rpc` and `dbus_proxy:start_link/4` take either, and fail as
+  for a connection that is gone, so a caller needs no case of its own.
+- **`{error, timeout}` may come late**, by 5 seconds at most, when the connection is
+  blocked writing: the caller asks it to forget the call. A call that cannot even
+  be handed to such a connection in 5 seconds exits, as any `gen_server:call/2`.
+- **A process that starts a proxy and is not a supervisor** ends with it, unless it
+  traps exits. A link does that everywhere in OTP.
+- **A name stays with its connection** when the process that asked for it ends alone.
+  Started again, that process is answered `already_owner`.
 
 ## 5. The public API, and the example
 
@@ -254,12 +241,12 @@ checked is `exceptions/0`, in `checksum_SUITE` (§7).
 
 | Check | Answer |
 |---|---|
-| Repository and layer | **Decided:** erlang-dbus. The example is above the entry point. 9.2 is in the proxy; 9.3 is in `dbus_rpc` and the connection |
+| Repository and layer | **Decided:** erlang-dbus. The example is above the entry point. The changes of §4.1 are in the proxy, `dbus_rpc` and the connection |
 | Specification | **Decided:** nothing new is sent. `NO_REPLY_EXPECTED` is respected by `reply/3` |
-| Public API | **Decided:** 9.2 and 9.3, before 1.0.0. Breaking only for code that relies on a proxy outliving its connection |
+| Public API | **Decided:** §4.1, before 1.0.0. Breaking for code that relies on a proxy outliving its connection, that closes the descriptors of a message in a callback, or that catches the `noproc` of a call |
 | Processes and delivery | **Decided:** §3.2 and §3.3. Nothing blocks the process that serves, and no call is made in a proxy's loop |
 | Wire | **Decided:** `h`, `o` and `s` |
-| The chain | **Decided:** ex_dbus needs nothing from this. Its `DBus.Proxy` wraps `dbus_proxy` and gets 9.2 when its pin moves. The new callback is optional, so its modules still compile |
+| The chain | **Decided:** ex_dbus needs nothing from this. Its `DBus.Proxy` wraps `dbus_proxy` and gets §4.1 when its pin moves. The new callback is optional, so its modules still compile. Its servers do not use a proxy, and own their descriptors |
 | Failure | **Decided:** name taken, §3.2; no bus, the application does not start; service absent, the bus's `ServiceUnknown`; timeout, §2; connection lost, §3.4 |
 | Tests and docs | **Decided:** §7 |
 
@@ -292,30 +279,10 @@ The changes to the library have tests of their own: EUnit in `dbus_proxy`,
 `dbus_rpc` and `dbus_connection`, and a case in `dbus_client_SUITE` that kills
 the connection.
 
-Each task passes `make checks`, `make tests` and
-`dbus-run-session -- rebar3 ct`, and from 9.4 on, `dbus-run-session -- rebar3 ct`
-in `examples/checksum`.
+## 8. Decided on review
 
-## 8. Tasks
-
-Workstream 9, *Example application*.
-
-| Task | Outcome | Requires |
-|---|---|---|
-| 9.1 | What is public API in 1.0.0 is written down, and the types of `get_conn/1` and `get_proxy/1` say what they answer | none |
-| 9.2 | A `dbus_proxy` ends with its connection, and its callback module gets its own messages | none |
-| 9.3 | A call that times out, or whose reply carries descriptors, leaves nothing behind | none |
-| 9.4 | The checksum service answers `busctl`, and comes back after its connection is lost | 9.2 |
-| 9.5 | The client uses the service from another VM: result, refusal, timeout and signal | 9.3, 9.4 |
-| 9.6 | CI runs the example on each OTP release, and fails when a public function is neither used nor explained | 9.1, 9.5 |
-| 9.7 | What was awkward to write is fixed, filed or accepted, and #29 is closed | 9.6 |
-
-9.1, 9.2 and 9.3 are independent of each other.
-
-## 9. Decided on review
-
-- **9.2 and 9.3 come before the example.** Both are easier to change before
-  1.0.0, and the example would otherwise teach a workaround for each.
+- **The library was changed before the example was written**, for what was known then.
+  The example would otherwise have taught a workaround for each.
 - **The list of [public-api.md](public-api.md) is what 1.0.0 promises**, `dbus_address` and
   `dbus_connection:start_link/1,2` included: they are how a connection is made
   without `dbus`.

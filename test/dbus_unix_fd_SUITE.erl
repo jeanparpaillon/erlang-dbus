@@ -42,6 +42,7 @@ no `dbus-daemon' on `PATH', no `/proc' to identify a descriptor through.
     signal_carries_a_descriptor/1,
     rpc_leaves_no_descriptor_open/1,
     rpc_gives_the_descriptor_of_a_reply/1,
+    proxies_leave_no_descriptor_open/1,
     unix_fd_is_not_negotiated/1,
     descriptors_are_refused/1
 ]).
@@ -72,7 +73,8 @@ groups() ->
             descriptors_are_not_leaked,
             signal_carries_a_descriptor,
             rpc_leaves_no_descriptor_open,
-            rpc_gives_the_descriptor_of_a_reply
+            rpc_gives_the_descriptor_of_a_reply,
+            proxies_leave_no_descriptor_open
         ]},
         {tcp, [sequence], [
             unix_fd_is_not_negotiated,
@@ -197,6 +199,46 @@ rpc_gives_the_descriptor_of_a_reply(Config) ->
             ok = dbus_fd:close(Echoed)
         end
     end).
+
+%% Two objects on one connection, that know nothing of descriptors. They get one with
+%% a call they refuse, and both get one with each signal. The bus keeps the order of
+%% `A', so the signals have come when the call behind them is answered, and each
+%% proxy has closed what it got when it answers `sync'.
+proxies_leave_no_descriptor_open(Config) ->
+    Address = ?config(address, Config),
+    {ok, A} = dbus_connection:start_link([Address]),
+    {ok, B} = dbus_connection:start_link([Address]),
+    _AName = hello(A),
+    BName = hello(B),
+    Proxies = [
+        begin
+            {ok, Proxy} = dbus_proxy:start_link(dbus_export_object, Path, B, []),
+            Proxy
+        end
+     || Path <- [?ECHO_PATH, <<"/other">>]
+    ],
+    try
+        with_descriptor(fun(Fd) ->
+            Call = fd_call(BName, 0),
+            Signal = dbus_signal:build(
+                ?ECHO_PATH, ?ECHO_IFACE, ?HANDED_MEMBER, {[unix_fd], [0]}, [{destination, BName}]
+            ),
+            Round = fun() ->
+                {ok, _} = dbus_connection:send(A, Signal#dbus_message{fds = [Fd]}),
+                {error, {?DBUS_ERROR_UNKNOWN_METHOD, _}} =
+                    dbus_rpc:call(A, Call#dbus_message{fds = [Fd]}),
+                [ok = dbus_proxy:call(Proxy, sync) || Proxy <- Proxies]
+            end,
+            _ = Round(),
+            Before = open_fd_count(),
+            [Round() || _ <- lists:seq(1, 20)],
+            ?assertEqual(Before, open_fd_count())
+        end)
+    after
+        [dbus_proxy:stop(Proxy) || Proxy <- Proxies],
+        dbus_connection:stop(B),
+        dbus_connection:stop(A)
+    end.
 
 %%%
 %%% tcp

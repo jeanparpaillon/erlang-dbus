@@ -54,7 +54,8 @@ New functions of `dbus_connection`:
 
 - **It exports the calling process**, as `subscribe/1` subscribes it. The
   process that receives a call is the one that owns its file descriptors and
-  sends its reply, so there is no pid argument.
+  sends its reply, so there is no pid argument. If it is a `dbus_proxy`, the proxy
+  closes them when its callback returns.
 - **It is a call, not a cast.** When `export/2` returns, the path is served.
   An application exports its objects, then requests its well-known name:
   the other order leaves a window where the name answers `UnknownObject`.

@@ -30,17 +30,20 @@ requires: nobody receives it, and the connection goes on.
 ## File descriptors
 
 A message received with `UNIX_FDS` descriptors carries them on
-`#dbus_message.fds`, and they are handed to the owner process with the message:
-they are open in this OS process, they count against `RLIMIT_NOFILE`, and this
-module will not close them. Consuming one -- `socket:open/2`, a port program, a
+`#dbus_message.fds`, and they are handed with it to the process that receives it,
+which owns them: they are open in this OS process, they count against
+`RLIMIT_NOFILE`, and this module will not close them. A message that goes to
+several subscribers gives each of them descriptors of its own, for the same files.
+A `m:dbus_proxy` closes them for its callback module. For any other process,
+consuming one -- `socket:open/2`, a port program, a
 NIF -- or `dbus_fd:close/1` is the owner's job, and so is `dbus_fd:dup/1` for a
 descriptor that has to outlive the message it arrived with.
 
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
 exchanged, a method call the connection answers itself, a message of an unknown
-type, a reply that came too late for `m:dbus_rpc`, and the queue left over when the
-connection dies. Those are closed with
+type, a reply that came too late for `m:dbus_rpc`, a signal with no subscriber, and
+the queue left over when the connection dies. Those are closed with
 `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody can
 see is indistinguishable from a leak.
 
@@ -588,6 +591,7 @@ dispatch_return(Type, Message, State) ->
     case dbus_message:find_field(?FIELD_REPLY_SERIAL, Message) of
         undefined ->
             ?LOG_WARNING("Received ~p carrying no reply serial: ~p", [Type, Message]),
+            discard_fds(Message#dbus_message.fds, no_reply_serial),
             State;
         Serial ->
             dispatch_return(Type, Message, Serial, State)
@@ -666,10 +670,39 @@ send_own_reply(Reply, State) ->
             State1
     end.
 
+%% Whoever receives a descriptor has to close it, so that no two processes are
+%% given the same one: the first subscriber gets those that came, and each of the
+%% others has copies.
 publish_message(Message, #state{subscribers = Subscribers}) ->
-    Delivery =
-        {dbus, self(), dbus_message:get_type(Message), dbus_message:get_serial(Message), Message},
-    lists:foreach(fun(Pid) -> Pid ! Delivery end, maps:keys(Subscribers)).
+    case maps:keys(Subscribers) of
+        [] ->
+            discard_fds(Message#dbus_message.fds, no_subscriber);
+        [First | Others] ->
+            %% Copied before anything is delivered: the first subscriber may close
+            %% its own at once.
+            Copies = [{Pid, copy_fds(Message)} || Pid <- Others],
+            lists:foreach(fun deliver/1, [{First, Message} | Copies])
+    end.
+
+deliver({Pid, Message}) ->
+    Pid !
+        {dbus, self(), dbus_message:get_type(Message), dbus_message:get_serial(Message), Message}.
+
+copy_fds(#dbus_message{fds = Fds} = Message) ->
+    Message#dbus_message{fds = copy_fds(Fds, [])}.
+
+%% All of them or none: the body of the message has indexes into the whole list.
+copy_fds([], Copies) ->
+    lists:reverse(Copies);
+copy_fds([Fd | Fds], Copies) ->
+    case dbus_fd:dup(Fd) of
+        {ok, Copy} ->
+            copy_fds(Fds, [Copy | Copies]);
+        {error, Posix} ->
+            ?LOG_WARNING("A subscriber gets a message without its file descriptors: ~p", [Posix]),
+            lists:foreach(fun close_fd/1, Copies),
+            []
+    end.
 
 %% Subscribing twice is subscribing once: one delivery, and one monitor.
 add_subscriber(Pid, #state{subscribers = Subscribers} = State) when is_map_key(Pid, Subscribers) ->
@@ -903,6 +936,10 @@ framing_test_() ->
         fun unknown_type_is_ignored/0,
         fun unknown_type_closes_its_descriptors/0,
         fun late_reply_is_dropped/0,
+        fun reply_without_a_serial_closes_its_descriptors/0,
+        fun each_subscriber_has_its_own_descriptors/0,
+        fun descriptors_are_copied_together_or_not_at_all/0,
+        fun signal_without_a_subscriber_closes_its_descriptors/0,
         fun only_the_caller_gives_up_a_call/0,
         fun unnegotiated_descriptors_stop_the_connection/0,
         fun unmarshal_failure_closes_the_queue/0,
@@ -1086,6 +1123,57 @@ late_reply_is_dropped([First, Second]) ->
     %% The serial is not kept once its reply has come.
     ?assertEqual([], ets:tab2list(State1#state.callers)),
     ?assertEqual(ok, dbus_fd:close(Second)).
+
+reply_without_a_serial_closes_its_descriptors() ->
+    with_fds(1, fun(Fds) ->
+        Reply = (fd_message(Fds))#dbus_message{header = #dbus_header{type = ?TYPE_METHOD_RETURN}},
+        _ = dispatch_message(Reply, negotiated_state()),
+        assert_closed(Fds),
+        ?assertEqual([], delivered())
+    end).
+
+%% Each closes what it got, and neither finds it closed by the other.
+each_subscriber_has_its_own_descriptors() ->
+    with_fds(2, fun(Fds) ->
+        Test = self(),
+        Other = spawn_link(fun() ->
+            receive
+                {dbus, _, _, _, Message} -> Test ! {other, Message#dbus_message.fds}
+            after 1000 -> ok
+            end
+        end),
+        State = subscribed(Other, negotiated_state()),
+        {noreply, _} = handle_info(data(signal_bytes(), Fds), State),
+        Theirs =
+            receive
+                {other, Received} -> Received
+            after 1000 -> error(not_delivered)
+            end,
+        [#dbus_message{fds = Ours}] = delivered(),
+        ?assertEqual({2, 2}, {length(Ours), length(Theirs)}),
+        ?assertEqual([ok, ok, ok, ok], [dbus_fd:close(Fd) || Fd <- Ours ++ Theirs])
+    end).
+
+%% The second one is not a descriptor, and cannot be copied. The copy of the first
+%% has the lowest free number, which is free again afterwards.
+descriptors_are_copied_together_or_not_at_all() ->
+    with_fds(1, fun([Fd]) ->
+        Free = dup(Fd),
+        ok = dbus_fd:close(Free),
+        ?assertMatch(#dbus_message{fds = []}, copy_fds(fd_message([Fd, 16#7FFFFFFE]))),
+        assert_closed([Free]),
+        ok = dbus_fd:close(Fd)
+    end).
+
+signal_without_a_subscriber_closes_its_descriptors() ->
+    with_fds(2, fun(Fds) ->
+        State = #state{reader = self(), agree_unix_fd = true},
+        {noreply, _} = handle_info(data(signal_bytes(), Fds), State),
+        assert_closed(Fds)
+    end).
+
+signal_bytes() ->
+    dbus_marshaller:marshal_message(fd_message([3, 4])).
 
 %% Given up by another process, never sent, or answered already: nothing to do.
 only_the_caller_gives_up_a_call() ->

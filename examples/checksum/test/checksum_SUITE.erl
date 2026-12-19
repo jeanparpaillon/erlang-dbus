@@ -326,9 +326,9 @@ unreadable_descriptor_fails_its_job(Config) ->
     ),
     ?assertEqual({ok, sha256(<<"content">>)}, call(submit(<<"content">>), <<"Result">>)).
 
-%% A job has closed its descriptor when it answers, and a call is answered once
-%% what it carried is closed: nothing has to settle. The first job is not counted:
-%% it opens what is opened once.
+%% A job has closed its descriptor when it answers, and the service takes a call once
+%% what the one before it carried is closed: nothing has to settle. The first job is
+%% not counted: it opens what is opened once.
 no_descriptor_is_left_open(Config) ->
     Vm = ?config(vm, Config),
     Job = submit(<<"first">>),
@@ -342,6 +342,7 @@ no_descriptor_is_left_open(Config) ->
     "Call failed: Unknown object" ++ _ = busctl(
         "/org/example/Checksum/other", "Nope h 3 3</dev/null"
     ),
+    {error, _} = call(?PATH, <<"Nope">>),
     ?assertEqual(Before, peer:call(Vm, ?MODULE, descriptors, [])).
 
 second_service_does_not_start(_Config) ->

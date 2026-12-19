@@ -185,9 +185,13 @@ A message carries its descriptors on `#dbus_message.fds`. The value of an `h`
 from `fds` while marshalling, so a caller sets `fds` and never the field. At
 most `?MAX_UNIX_FDS` (16) descriptors travel with one message.
 
-Received descriptors belong to the **owner process**: they are open in this OS
+In a `dbus_proxy` callback module, the descriptors of a message are open while its
+callback runs, and the proxy closes them when it returns. `dbus_fd:dup/1` gives a
+copy that is yours to keep, and to close.
+
+Any other process **owns** the descriptors it receives: they are open in this OS
 process, they count against `RLIMIT_NOFILE`, and the library will not close
-them. Consuming one -- `socket:open/1`, a port program, a NIF -- or
+them. A signal gives each subscriber descriptors of its own. Consuming one -- `socket:open/1`, a port program, a NIF -- or
 `dbus_fd:close/1` is the owner's job, and `dbus_fd:dup/1` is how one outlives
 the message it arrived with. The descriptors nobody takes delivery of are the
 library's and are closed with a logged warning: a message that fails to parse,
