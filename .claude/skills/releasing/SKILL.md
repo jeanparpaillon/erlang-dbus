@@ -45,6 +45,10 @@ gh issue list -R jeanparpaillon/erlang-dbus --state all \
 - **The names match exactly** between hex.pm and the workflow: `release.yml` and the
   environment `hex`. Renaming either breaks the next release, and no rehearsal shows
   it.
+- **A rehearsal stops before it authenticates.** It passed, and the tag failed, with a
+  rebar3 older than 3.27.1.
+- **A run uses the workflow of the tagged commit.** A fix of the workflow needs the tag
+  moved, not the job run again.
 - **`id-token: write` is the `publish` job's alone.** `ci` runs code of many
   dependencies.
 - **`HEX_API_KEY` set in the job wins** over the exchange: it must not come back.
@@ -65,6 +69,7 @@ From 10.3, `make package` too. From 10.4, a rehearsal on the commit.
 
 ## When the workstream is done
 
-- `docs/releasing.md` stays, in the present tense: its §2 and §6 go.
+- `docs/releasing.md` stays, and is corrected with the workflow. Its §3.8 is the way to
+  publish a version.
 - The row of workstream 10 stays in the `draft-issue` skill: its numbers are used.
 - This skill stays until 1.0.0 is published (#86), which takes the same way.
