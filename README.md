@@ -15,7 +15,7 @@ The erlang platform needs an erlang native implementation.
 In the `rebar.config` of your project:
 
 ```erlang
-{deps, [{dbus, "1.0.0-rc.1"}]}.
+{deps, [{dbus, "1.0.0-rc.2"}]}.
 ```
 
 It needs OTP 27 or later, and a C compiler: OTP has no function that closes a file
