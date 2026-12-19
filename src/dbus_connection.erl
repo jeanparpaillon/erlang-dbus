@@ -8,7 +8,8 @@ What the peer sends reaches a process in one of three ways, by the type of the
 message, always as `{dbus, Conn, Type, Serial, Message}`:
 
 - a **reply**, `method_return` or `error`, goes to the process that sent the
-  call it answers, with `send/2`;
+  call it answers, with `send/2`. One that comes after `m:dbus_rpc` gave up
+  waiting goes to nobody;
 - a **method call** goes to the process that exported its object path, with
   `export/2`, or a subtree that contains it, with `export/3`, and to no other;
 - **everything else** -- signals, and replies nobody is waiting for -- goes to
@@ -38,7 +39,8 @@ descriptor that has to outlive the message it arrived with.
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
 exchanged, a method call the connection answers itself, a message of an unknown
-type, and the queue left over when the connection dies. Those are closed with
+type, a reply that came too late for `m:dbus_rpc`, and the queue left over when the
+connection dies. Those are closed with
 `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody can
 see is indistinguishable from a leak.
 
@@ -73,7 +75,8 @@ to `send/2` are still open here when it returns.
     unexport/2,
     children/2,
     send/2,
-    reply/3
+    reply/3,
+    abandon/2
 ]).
 -export([
     init/1,
@@ -327,6 +330,17 @@ send_reply(Connection, Reply) ->
         {error, Reason} -> {error, Reason}
     end.
 
+%% Internal, for `dbus_rpc': nobody waits any more for the reply to the call sent
+%% with this serial. The connection drops it when it comes, with its descriptors.
+%%
+%% A call and not a cast: once it returns, the reply is either in the mailbox of
+%% the caller already, or will never be. Only the process that sent the call can
+%% give it up; for any other serial this does nothing.
+-doc false.
+-spec abandon(connection(), dbus_serial()) -> ok.
+abandon(Connection, Serial) ->
+    gen_server:call(Connection, {abandon, Serial}).
+
 %%%
 %%% Callbacks implementation
 %%%
@@ -367,6 +381,14 @@ handle_call({send, Type, Message}, From, State) ->
         {error, Reason, State1} ->
             {reply, {error, Reason}, State1}
     end;
+%% The entry is kept, with nobody in it: a reply with no entry at all is
+%% published to every subscriber.
+handle_call({abandon, Serial}, {Pid, _Tag}, #state{callers = Callers} = State) ->
+    case ets:lookup(Callers, Serial) of
+        [{Serial, {Pid, _}}] -> true = ets:insert(Callers, {Serial, abandoned});
+        _ -> true
+    end,
+    {reply, ok, State};
 handle_call({export, Kind, Path, Pid}, _From, State) ->
     case valid_path(Path) of
         true ->
@@ -575,6 +597,10 @@ dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
         [{Serial, {Pid, _Tag}}] ->
             Pid ! {dbus, self(), Type, Serial, Message},
             ets:delete(Callers, Serial),
+            State;
+        [{Serial, abandoned}] ->
+            ets:delete(Callers, Serial),
+            discard_fds(Message#dbus_message.fds, {late_reply, Serial}),
             State;
         [] ->
             publish_message(Message, State),
@@ -875,6 +901,8 @@ framing_test_() ->
         fun short_body_stops_the_connection/0,
         fun unknown_type_is_ignored/0,
         fun unknown_type_closes_its_descriptors/0,
+        fun late_reply_is_dropped/0,
+        fun only_the_caller_gives_up_a_call/0,
         fun unnegotiated_descriptors_stop_the_connection/0,
         fun unmarshal_failure_closes_the_queue/0,
         fun terminate_closes_the_queue/0
@@ -1037,6 +1065,56 @@ unknown_type_closes_its_descriptors([First, Second, Third]) ->
     ?assertMatch([#dbus_message{fds = [Third]}], delivered()),
     ?assertEqual([], State2#state.fds),
     ?assertEqual(ok, dbus_fd:close(Third)).
+
+%% The caller and the subscriber are both the test, so the mailbox says that the
+%% late reply went to neither. The reply behind it, in the same read, says that
+%% the connection goes on.
+late_reply_is_dropped() ->
+    with_fds(2, fun late_reply_is_dropped/1).
+
+late_reply_is_dropped([First, Second]) ->
+    State = awaiting([7, 8], self()),
+    ?assertEqual({reply, ok, State}, handle_call({abandon, 7}, {self(), tag}, State)),
+    Late = return_message(7, [unix_fd], [0], [3]),
+    Awaited = return_message(8, [unix_fd], [0], [3]),
+    {noreply, State1} = handle_info(
+        data(<<Late/binary, Awaited/binary>>, [First, Second]), State
+    ),
+    assert_closed([First]),
+    ?assertMatch([#dbus_message{fds = [Second]}], delivered()),
+    %% The serial is not kept once its reply has come.
+    ?assertEqual([], ets:tab2list(State1#state.callers)),
+    ?assertEqual(ok, dbus_fd:close(Second)).
+
+%% Given up by another process, never sent, or answered already: nothing to do.
+only_the_caller_gives_up_a_call() ->
+    Other = spawn_idle(),
+    State = awaiting([7], self()),
+    ?assertEqual({reply, ok, State}, handle_call({abandon, 7}, {Other, tag}, State)),
+    ?assertEqual({reply, ok, State}, handle_call({abandon, 9}, {self(), tag}, State)),
+    {noreply, State1} = handle_info(data(return_message(7, [byte], [1], []), []), State),
+    ?assertMatch([#dbus_message{body = 1}], delivered()),
+    ?assertEqual({reply, ok, State1}, handle_call({abandon, 7}, {self(), tag}, State1)),
+    ?assertEqual([], ets:tab2list(State1#state.callers)),
+    Other ! stop.
+
+%% A connection on which `Pid' made the calls of these serials.
+awaiting(Serials, Pid) ->
+    Callers = ets:new(?MODULE, [set, private]),
+    true = ets:insert(Callers, [{Serial, {Pid, tag}} || Serial <- Serials]),
+    (negotiated_state())#state{callers = Callers}.
+
+return_message(ReplySerial, Signature, Body, Fds) ->
+    dbus_marshaller:marshal_message(#dbus_message{
+        header = #dbus_header{
+            type = ?TYPE_METHOD_RETURN,
+            serial = 1,
+            fields = [{?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = ReplySerial}}]
+        },
+        body_sig = Signature,
+        body = Body,
+        fds = Fds
+    }).
 
 unnegotiated_descriptors_stop_the_connection() ->
     with_fds(2, fun unnegotiated_descriptors_stop_the_connection/1).

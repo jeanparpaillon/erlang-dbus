@@ -18,10 +18,12 @@ decision:
 3. a call that expects a reply answers `{ok, Body}' for a `METHOD_RETURN',
    `{error, dbus_error:t()}' for an `ERROR', and `{error, Reason}' when the
    send itself failed;
-4. and `{error, timeout}' when nothing comes back.
+4. and `{error, timeout}' when nothing comes back. The connection is then told,
+   once, that nobody waits for that serial any more, and after no other answer:
+   it is what keeps a late reply out of the caller's mailbox.
 
 The connection is a stub, not a `dbus_connection': `dbus_rpc' reaches it through
-`dbus_connection:send/2', which is one `gen_server:call', and the reply it waits
+`dbus_connection:send/2' and `abandon/2', one `gen_server:call' each, and the reply it waits
 for arrives as the `{dbus, Conn, Type, Serial, Message}' message
 `dbus_connection' would have sent it. Nothing here marshals, so the generated
 messages need only be well-formed records -- which is why law 1 can reuse
@@ -93,7 +95,9 @@ prop_reply_expected() ->
         {method_call([]), serial(), reply_outcome()},
         begin
             {Script, Expected} = script(Serial, Outcome),
-            with_conn(Script, fun(Conn) -> Expected =:= dbus_rpc:call(Conn, Call) end)
+            with_conn(Script, fun(Conn) ->
+                Expected =:= dbus_rpc:call(Conn, Call) andalso [] =:= abandoned(Conn)
+            end)
         end
     ).
 
@@ -106,7 +110,8 @@ prop_no_reply_times_out() ->
         {Call, Serial},
         {method_call([]), serial()},
         with_conn(#{send => {ok, Serial}}, fun(Conn) ->
-            {error, timeout} =:= dbus_rpc:call(Conn, Call, ?SHORT_TIMEOUT)
+            {error, timeout} =:= dbus_rpc:call(Conn, Call, ?SHORT_TIMEOUT) andalso
+                [Serial] =:= abandoned(Conn)
         end)
     ).
 
@@ -238,7 +243,8 @@ error_message(Serial, Name, Body) ->
 %%% what its script says, then delivers the script's reply -- if it has one --
 %%% the way `dbus_connection:dispatch_return/4' does: straight to the caller's
 %%% mailbox, tagged with the serial the send returned. It also counts the sends
-%%% it was asked for, which is how law 1 sees that a refused call wrote nothing.
+%%% it was asked for, which is how law 1 sees that a refused call wrote nothing,
+%%% and keeps the serials it was told nobody waits for.
 
 with_conn(Script, Fun) ->
     Conn = start_conn(Script),
@@ -251,17 +257,23 @@ with_conn(Script, Fun) ->
 
 start_conn(Script) ->
     Owner = self(),
-    spawn(fun() -> conn_loop(Owner, Script, 0) end).
+    spawn(fun() -> conn_loop(Owner, Script, 0, []) end).
 
-conn_loop(Owner, #{send := Result} = Script, Sends) ->
+conn_loop(Owner, #{send := Result} = Script, Sends, Abandoned) ->
     receive
         {'$gen_call', From, {send, _Type, _Message}} ->
             gen_server:reply(From, Result),
             deliver(Owner, Script),
-            conn_loop(Owner, Script, Sends + 1);
+            conn_loop(Owner, Script, Sends + 1, Abandoned);
+        {'$gen_call', From, {abandon, Serial}} ->
+            gen_server:reply(From, ok),
+            conn_loop(Owner, Script, Sends, [Serial | Abandoned]);
         {'$gen_call', From, sends} ->
             gen_server:reply(From, Sends),
-            conn_loop(Owner, Script, Sends)
+            conn_loop(Owner, Script, Sends, Abandoned);
+        {'$gen_call', From, abandoned} ->
+            gen_server:reply(From, Abandoned),
+            conn_loop(Owner, Script, Sends, Abandoned)
     end.
 
 deliver(Owner, #{send := {ok, Serial}, reply := Message}) ->
@@ -272,6 +284,9 @@ deliver(_Owner, _Script) ->
 
 sends(Conn) ->
     gen_server:call(Conn, sends).
+
+abandoned(Conn) ->
+    gen_server:call(Conn, abandoned).
 
 %% A reply the call under test did not consume -- what a failing `wait_for_return'
 %% would leave behind -- must not be there for the next test to find. Nothing

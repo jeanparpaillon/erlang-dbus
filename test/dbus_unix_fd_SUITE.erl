@@ -40,6 +40,8 @@ no `dbus-daemon' on `PATH', no `/proc' to identify a descriptor through.
     descriptor_survives_the_bus/1,
     descriptors_are_not_leaked/1,
     signal_carries_a_descriptor/1,
+    rpc_leaves_no_descriptor_open/1,
+    rpc_gives_the_descriptor_of_a_reply/1,
     unix_fd_is_not_negotiated/1,
     descriptors_are_refused/1
 ]).
@@ -68,7 +70,9 @@ groups() ->
             unix_fd_is_negotiated,
             descriptor_survives_the_bus,
             descriptors_are_not_leaked,
-            signal_carries_a_descriptor
+            signal_carries_a_descriptor,
+            rpc_leaves_no_descriptor_open,
+            rpc_gives_the_descriptor_of_a_reply
         ]},
         {tcp, [sequence], [
             unix_fd_is_not_negotiated,
@@ -169,6 +173,31 @@ signal_carries_a_descriptor(Config) ->
         end
     end).
 
+%% `dbus_rpc:call/2' returns the body of the reply, here an index and nothing it
+%% could be resolved in. Both ends are in this VM, so what either leaves open is
+%% counted. The first call is made before counting: it is not the one that opens
+%% what is opened once.
+rpc_leaves_no_descriptor_open(Config) ->
+    with_echo(?config(address, Config), fun(Conn, Call) ->
+        {ok, 0} = dbus_rpc:call(Conn, Call),
+        Before = open_fd_count(),
+        ?assertEqual([{ok, 0}], lists:usort([dbus_rpc:call(Conn, Call) || _ <- lists:seq(1, 20)])),
+        ?assertEqual(Before, settled_fd_count(Before))
+    end).
+
+rpc_gives_the_descriptor_of_a_reply(Config) ->
+    with_echo(?config(address, Config), fun(Conn, #dbus_message{fds = [Fd]} = Call) ->
+        {ok, Reply} = dbus_rpc:call_message(Conn, Call),
+        [Index] = dbus_message:get_args(Reply),
+        {ok, Echoed} = dbus_message:fd(Index, Reply),
+        try
+            ?assertNotEqual(Fd, Echoed),
+            ?assertEqual(fd_identity(Fd), fd_identity(Echoed))
+        after
+            ok = dbus_fd:close(Echoed)
+        end
+    end).
+
 %%%
 %%% tcp
 %%%
@@ -255,6 +284,44 @@ echo_through_bus(A, AName, B, BName, Fd) ->
     ?assertEqual(0, Echo#dbus_message.body),
     {ok, Echoed} = dbus_message:fd(0, Echo),
     Echoed.
+
+%% The same, for a caller that waits in `dbus_rpc': the process that answers is
+%% another one. `Fun' gets the connection to call on, and the call.
+with_echo(Address, Fun) ->
+    {ok, A} = dbus_connection:start_link([Address]),
+    {ok, B} = dbus_connection:start_link([Address]),
+    try
+        _AName = hello(A),
+        BName = hello(B),
+        Case = self(),
+        Server = spawn_link(fun() ->
+            ok = dbus_connection:export(B, ?ECHO_PATH),
+            Case ! {serving, self()},
+            echo_loop(B)
+        end),
+        receive
+            {serving, Server} -> ok
+        end,
+        with_descriptor(fun(Fd) ->
+            Call = fd_call(BName, 0),
+            Fun(A, Call#dbus_message{fds = [Fd]})
+        end),
+        unlink(Server),
+        exit(Server, kill)
+    after
+        dbus_connection:stop(B),
+        dbus_connection:stop(A)
+    end.
+
+echo_loop(Conn) ->
+    receive
+        {dbus, Conn, method_call, _Serial, Call} ->
+            {ok, Relayed} = dbus_message:fd(0, Call),
+            Return = dbus_method_return:build(Call, [unix_fd], [0]),
+            ok = dbus_connection:reply(Conn, Call, Return#dbus_message{fds = [Relayed]}),
+            ok = dbus_fd:close(Relayed),
+            echo_loop(Conn)
+    end.
 
 %% `A' emits, `B' receives. The signal is addressed to `B', which therefore
 %% needs no match rule, only a subscriber: the subscription is a cast made

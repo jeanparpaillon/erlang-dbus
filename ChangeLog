@@ -16,6 +16,8 @@
 	  path of a connection (#51)
 	- A dbus_proxy callback module may have handle_info/2, which gets the
 	  messages that are not from the connection (#95)
+	- dbus_rpc:call_message/2,3 returns the whole reply, with the file
+	  descriptors it carries (#96)
 	- Emit signals: dbus_signal:build/4,5 builds a broadcast signal, or
 	  one for a single connection with {destination, Name} (#49)
 	- Support UNIX FD passing
@@ -55,6 +57,8 @@
 	- The types of dbus:get_conn/1 and get_proxy/1 say that they may answer
 	  undefined or restarting, and Dialyzer no longer refuses the options
 	  given to start_link/2, whose type was opaque (#94)
+	- dbus_rpc:call/2,3 left open the file descriptors of a reply, and let a
+	  reply that came after the timeout into the mailbox of the caller (#96)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path

@@ -134,7 +134,8 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
 
 - **Replies** (`method_return`, `error`): `dbus_connection:send/2` records
   `{Serial, From}` in an ETS table for each method call that expects a reply.
-  The reply goes straight to the process that called `send/2`.
+  The reply goes straight to the process that called `send/2`. One that
+  `dbus_rpc` gave up waiting for (`abandon/2`) is dropped, its descriptors closed.
 - **Method calls** go to the one process that exported their object path with
   `dbus_connection:export/2,3`: the exact export first, then the longest
   subtree that contains the path. Routing reads `PATH` and nothing else. The

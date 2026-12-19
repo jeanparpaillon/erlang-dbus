@@ -190,6 +190,19 @@ library's and are closed with a logged warning: a message that fails to parse,
 descriptors arriving when `AGREE_UNIX_FD` was never exchanged, and the queue
 left over when a connection dies.
 
+A method that **returns** a descriptor is called with
+`dbus_rpc:call_message/2,3`, which gives the whole reply:
+
+```erlang
+{ok, Reply} = dbus_rpc:call_message(Conn, Call),
+[Index] = dbus_message:get_args(Reply),
+{ok, Fd} = dbus_message:fd(Index, Reply).
+```
+
+`dbus_rpc:call/2,3` returns the values of the reply alone, and closes its
+descriptors, with a warning. Those of a reply that comes after the timeout are
+closed too.
+
 Descriptors **sent** stay the sender's. `sendmsg(2)` gives the peer a copy of
 the open file description, not the number, so the descriptors in a message
 passed to `dbus_connection:send/2` are still open here when it returns.

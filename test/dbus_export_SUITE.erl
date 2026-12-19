@@ -48,6 +48,7 @@ The suite skips rather than fails without a `unix:` session bus.
     unknown_path_gets_unknown_object/1,
     unknown_member_gets_unknown_method/1,
     no_reply_expected_gets_no_error/1,
+    late_reply_reaches_nobody/1,
     exports_go_with_the_process/1,
     second_export_is_refused/1,
     subtree_serves_the_paths_below/1,
@@ -88,6 +89,7 @@ all() ->
         unknown_path_gets_unknown_object,
         unknown_member_gets_unknown_method,
         no_reply_expected_gets_no_error,
+        late_reply_reaches_nobody,
         exports_go_with_the_process,
         second_export_is_refused,
         subtree_serves_the_paths_below,
@@ -519,6 +521,41 @@ start_object(Config) ->
     true = unlink(Proxy),
     Proxy.
 
+%% The object keeps the first call until the second one comes, and answers them in
+%% order: the first caller cannot but time out, and the bus delivers its reply
+%% ahead of the one that ends the second call. The case is the caller and a
+%% subscriber of the connection, so the late reply is looked for in both places.
+late_reply_reaches_nobody(Config) ->
+    {Caller, _} = ?config(caller, Config),
+    ok = dbus_connection:subscribe(Caller),
+    serve_in_pairs(Config),
+    ?assertEqual({error, timeout}, call_path(Config, ?PATH, <<"First">>, [], 100)),
+    ?assertEqual({ok, <<"Second">>}, call(Config, <<"Second">>)),
+    ?assertEqual([], [Type || Type <- heard(Caller), Type =/= signal]).
+
+serve_in_pairs(Config) ->
+    {Conn, _Bus} = ?config(callee, Config),
+    Case = self(),
+    Server = spawn_link(fun() ->
+        ok = dbus_connection:export(Conn, ?PATH),
+        Case ! {serving, self()},
+        Calls = [
+            receive
+                {dbus, Conn, method_call, _Serial, Call} -> Call
+            end
+         || _ <- [first, second]
+        ],
+        [
+            ok = dbus_connection:reply(
+                Conn, Call, dbus_method_return:build(Call, [string], [member(Call)])
+            )
+         || Call <- Calls
+        ]
+    end),
+    receive
+        {serving, Server} -> Server
+    end.
+
 %%%
 %%% Calling
 %%%
@@ -533,12 +570,15 @@ call_path(Config, Path, Member) ->
     call_path(Config, Path, Member, []).
 
 call_path(Config, Path, Member, Args) ->
+    call_path(Config, Path, Member, Args, ?CALL_TIMEOUT).
+
+call_path(Config, Path, Member, Args, Timeout) ->
     {Conn, _Bus} = ?config(caller, Config),
     Call = dbus_method_call:build(Member, Path, Args, [
         {interface, ?IFACE},
         {destination, ?config(name, Config)}
     ]),
-    dbus_rpc:call(Conn, Call, ?CALL_TIMEOUT).
+    dbus_rpc:call(Conn, Call, Timeout).
 
 peer_call(Config, Path, Member) ->
     {Conn, _Bus} = ?config(caller, Config),
