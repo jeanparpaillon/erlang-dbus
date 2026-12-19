@@ -1,0 +1,9 @@
+{application, checksum_service, [
+    {description, "Computes the SHA-256 of what a file descriptor gives, over D-Bus"},
+    {vsn, "0.1.0"},
+    {registered, [checksum_service_sup, checksum_service]},
+    {mod, {checksum_service_app, []}},
+    {applications, [kernel, stdlib, crypto, dbus]},
+    {env, []},
+    {modules, []}
+]}.

@@ -84,6 +84,8 @@
 	  refused (#90)
 
 	Quality:
+	- An example application, examples/checksum: a service that answers
+	  busctl, tested on a bus (#97)
 	- Migrate to modern edoc
 	- CI-tested with OTP 27-29
 	- Add property based testing for marshaller

@@ -22,6 +22,9 @@ BusProxy = dbus:get_proxy(Bus),
 `{ok, _}` is not ownership: `request_name/2,3` answers `{ok, in_queue}` or
 `{ok, exists}` for a name another connection holds.
 
+[`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/next/examples/checksum)
+is a whole application, with its supervisor and its tests.
+
 # Receiving signals
 
 A broadcast signal reaches a connection only if the bus was given a match rule

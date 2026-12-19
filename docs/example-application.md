@@ -57,7 +57,9 @@ The name and the interface are both `org.example.Checksum`.
 `Forget` on a running job is refused with
 `org.example.Checksum.Error.StillRunning`. A job that could not be read answers
 `Result` with `org.freedesktop.DBus.Error.Failed`. Anything else is
-`UnknownObject`, `UnknownInterface` or `UnknownMethod`.
+`UnknownObject`, `UnknownInterface` or `UnknownMethod`, and a `Submit` without
+its descriptor is `org.freedesktop.DBus.Error.InvalidArgs`. `Finished` is not sent
+for a job that failed.
 
 From a shell, the file is opened as descriptor 3, because `busctl` refuses 0:
 
@@ -101,11 +103,18 @@ checksum_service_sup (rest_for_one)
 
 - **`init/2`** exports the object, then the subtree of the jobs, and only then
   requests the name, with `do_not_queue`: a client that sees the name finds the
-  objects. Any answer but `primary_owner` stops the application, with the
-  answer as its reason.
+  objects. A name that is taken stops the application, with that as its reason.
+  `already_owner` is accepted with `primary_owner`: the name is the connection's,
+  so a service that is started again on the same connection has it already.
+- **Every call has its descriptors closed**, the refused ones too, and a job reads
+  a copy made with `dbus_fd:dup/1`. They are open in the VM as soon as the call is
+  delivered, whatever the call is.
 - **A reader per job.** Reading blocks, and the process that serves the object
   must not. The reader opens a port on the descriptor, hashes what arrives, and
-  sends the result to the service.
+  ends with the result as its exit reason, which the service gets in `'DOWN'`.
+- **A port does not say that it cannot read**: it is silent. A directory is told
+  apart beforehand, and fails its job. A descriptor opened for writing only is a
+  job that never ends, as for a client that never closes its end.
 - **The reader owns the descriptor.** It closes the port, then the descriptor,
   in that order and in one process: a descriptor closed under an open port may
   already be another file. It also monitors the service, and cleans up if the
@@ -220,7 +229,7 @@ is what the example uses of it, and why it leaves the rest.
 | `dbus_signal` | `build/4` | `build/5`: a signal to one destination |
 | `dbus_message` | `find_field/2`, `get_args/1`, `fd/2` | `find_field/3`, `get_body/1`, `get_type/1`, `get_serial/1` |
 | `dbus_match` | the type `rule/0` | `to_binary/1`: done by `dbus_bus` |
-| `dbus_fd` | `close/1` | `dup/1`: no descriptor is kept past its message |
+| `dbus_fd` | `close/1`, `dup/1` | |
 | `dbus_address` | | `parse/1`, `escape/1`, `unescape/1`: for a connection without `dbus` |
 | `dbus.hrl` | the `FIELD_*` and `DBUS_ERROR_*` macros, `#dbus_message.fds` | `#dbus_variant{}`: no variant here |
 

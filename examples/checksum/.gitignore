@@ -1,0 +1,3 @@
+/_build
+# Empty while `dbus' comes from `_checkouts', which rebar3 does not lock.
+/rebar.lock
