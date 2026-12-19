@@ -2,8 +2,7 @@
 
 **Feature:** [#112](https://github.com/jeanparpaillon/erlang-dbus/issues/112)
 **Repository:** erlang-dbus. The part of ex_dbus is in
-[its own document](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/coding-agents.md),
-and the order of the two in [the plan](plans/usage-rules.md)
+[its own document](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/coding-agents.md)
 **State:** in place since tasks 12.1 to 12.3
 ([#113](https://github.com/jeanparpaillon/erlang-dbus/issues/113) to [#115](https://github.com/jeanparpaillon/erlang-dbus/issues/115)),
 tried with usage_rules 1.3.1, rebar3 3.27.0, Elixir 1.20.2 and OTP 29
