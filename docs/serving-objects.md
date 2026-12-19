@@ -311,14 +311,15 @@ The questions this plan left open, as answered on 2026-12-18.
    its own names. An option to turn the automatic reply off can be added if
    a monitoring tool is ever built on this library.
 3. **`Introspect` on an intermediate path is ex_dbus's.** `busctl tree`
-   walks down from `/`, and `Introspectable` is ex_dbus's: its service
-   answers for the paths above its objects through a subtree export.
-   erlang-dbus answers none of these nodes and exposes nothing more than
-   `subtree`. ex_dbus has a `subtree` option of its own, on top of this one
+   walks down from `/`, and `Introspectable` is ex_dbus's: one process per
+   connection answers there for the paths above the objects, through a subtree
+   export at `/`
+   ([introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
+   §3.5). It is not its service, since two services on one connection cannot both
+   export that subtree. erlang-dbus answers none of these nodes, and exposes
+   `subtree` and `children/2` for it. ex_dbus is to have a `subtree` option of its
+   own, on top of this one
    ([F3.6](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md)).
-   Left to the plan of
-   [ex_dbus#3](https://github.com/jeanparpaillon/ex_dbus/issues/3): two
-   services on one connection cannot both export the subtree at `/`.
 4. **The name is `export`**, the word of godbus, dbus-python and the ex_dbus
    design.
 5. **Workstream 7 is "Serving objects".** #49 and #51 take their task
