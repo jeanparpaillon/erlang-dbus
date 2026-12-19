@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, 6.21 for a list), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
+description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, 6.21 for a list), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the conformance to the specification, feature #83 (6.6, 6.7 and 6.23 to 6.26): NaN and infinity in a double, invalid names, paths, strings, signatures, header fields, sizes and nesting refused by send/2 or closing the connection on reception, dbus_valid, an unknown transport in an address list, the client states of dbus_auth_client_mech, dbus_auth_SUITE, the page docs/specification.md and make specification.
 ---
 
 # Workstream 6: Testing
@@ -19,7 +19,7 @@ or should have found. It touches erlang-dbus only.
    |---|---|---|
    | erlang-dbus | `docs/wire-format.md` | 6.13 to 6.18, for [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80) |
    | erlang-dbus | `docs/wire-format.md` §3.4, and the task itself | 6.20 and 6.21, for [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86) |
-   | erlang-dbus | none yet: to plan with [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) | 6.6 to 6.8 |
+   | erlang-dbus | `docs/conformance.md` | 6.6, 6.7 and 6.23 to 6.26, for [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) |
 
 3. `CLAUDE.md`, "Tests", and the moduledocs of `prop_dbus_marshaller` and
    `dbus_marshaller_gen`.
@@ -51,6 +51,16 @@ From `docs/wire-format.md`, §3.
 - What is *invalid* in content (sizes, paths, names, UTF-8, type 0, serial 0)
   is #83's, not #80's.
 
+From `docs/conformance.md`, §3 and §8.
+
+- An invalid message received closes the connection. It is not dropped.
+- Everything is checked on reception: the cost was measured.
+- A NaN and the infinities are `nan`, `infinity` and `neg_infinity`. A bare atom in a variant
+  stays a string.
+- The reserved path and interface `org.freedesktop.DBus.Local` are refused on sending only. A key
+  given twice in a dict is accepted.
+- `ALLOW_INTERACTIVE_AUTHORIZATION` is not covered in 1.0.0.
+
 ## Rules that are easy to break
 
 - **`more` has two causes**: bytes missing from the message, and descriptors
@@ -68,6 +78,11 @@ From `docs/wire-format.md`, §3.
   its sender. A test of what is sent makes a call afterwards.
 - **`unmarshal_body/4` raises or returns an error; `unmarshal_data/1,2` only
   return.** An error there stops the connection, which is wanted.
+- **A refused message has its descriptors closed.** A test that makes up their numbers has the
+  connection close those of the VM, which aborts: take them from `with_fds/2`.
+- **The oracles do not call `dbus_valid`** either.
+- **The bus hides what is received**: it refuses an invalid message before this library sees it. A
+  test of reception gives the bytes to `unmarshal_data/1` or to the connection.
 - **PropEr stays in the `test` profile.**
 
 ## Order and checks
@@ -76,11 +91,15 @@ From `docs/wire-format.md`, §3.
 is apart. 6.18 once 6.13 to 6.16 are merged. 6.20, then 6.21, before
 1.0.0: they change what peers receive, or what is refused.
 
+For #83: 6.23 first, since any process of a bus can stop a connection until it is done. Then 6.6,
+6.7 and 6.24, one after the other. 6.25 is apart. 6.26 last. All before 1.0.0.
+
 Before a task is done: `make checks`, `make tests PROPS_ITER=1000`, and
 `dbus-run-session -- rebar3 ct`, whose output has to show that no suite was
 skipped.
 
 ## When the workstream is done
 
-- `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go.
+- `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go. 6.26 does the same for
+  `docs/conformance.md`.
 - This skill is removed once no task of the workstream is open.

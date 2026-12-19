@@ -213,13 +213,7 @@ Common Test and Dialyzer. It is not in the repository.
 
 ## 6. Effect on the drafts 6.6 to 6.8
 
-They belong to #83 and are to be read again when it is planned:
-
-- [6.6](issues/6_6.md): the dead clause of `unmarshal_header_fields/2` is gone
-  already. The rest stands.
-- [6.7](issues/6_7.md): the limits on arrays and messages apply in the framing
-  of §3.1.
-- [6.8](issues/6_8.md): its first item is about the guard element, which is gone.
+They belong to #83. Its design, [conformance.md](conformance.md), says what became of them.
 
 ## 7. Tasks
 
