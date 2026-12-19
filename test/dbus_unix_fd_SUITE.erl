@@ -42,6 +42,7 @@ no `dbus-daemon' on `PATH', no `/proc' to identify a descriptor through.
     signal_carries_a_descriptor/1,
     rpc_leaves_no_descriptor_open/1,
     rpc_gives_the_descriptor_of_a_reply/1,
+    killed_callers_leave_no_descriptor_open/1,
     proxies_leave_no_descriptor_open/1,
     unix_fd_is_not_negotiated/1,
     descriptors_are_refused/1
@@ -74,6 +75,7 @@ groups() ->
             signal_carries_a_descriptor,
             rpc_leaves_no_descriptor_open,
             rpc_gives_the_descriptor_of_a_reply,
+            killed_callers_leave_no_descriptor_open,
             proxies_leave_no_descriptor_open
         ]},
         {tcp, [sequence], [
@@ -199,6 +201,44 @@ rpc_gives_the_descriptor_of_a_reply(Config) ->
             ok = dbus_fd:close(Echoed)
         end
     end).
+
+%% The caller is killed once the service has its call, and the reply comes after. The
+%% call behind it is answered on the same way, so the lost reply has been handled
+%% when that answer is here.
+killed_callers_leave_no_descriptor_open(Config) ->
+    Address = ?config(address, Config),
+    {ok, A} = dbus_connection:start_link([Address]),
+    {ok, B} = dbus_connection:start_link([Address]),
+    ok = dbus_connection:export(B, ?ECHO_PATH),
+    AName = hello(A),
+    BName = hello(B),
+    try
+        with_descriptor(fun(Fd) ->
+            Call = fd_call(BName, 0),
+            Round = fun() ->
+                {Caller, Monitor} = spawn_monitor(fun() ->
+                    dbus_rpc:call_message(A, Call#dbus_message{fds = [Fd]}, infinity)
+                end),
+                Received = expect_call(B, ?ECHO_MEMBER),
+                exit(Caller, kill),
+                receive
+                    {'DOWN', Monitor, process, Caller, Reason} -> ?assertEqual(killed, Reason)
+                end,
+                {ok, Relayed} = dbus_message:fd(0, Received),
+                Return = dbus_method_return:build(Received, [unix_fd], [0]),
+                ok = dbus_connection:reply(B, Received, Return#dbus_message{fds = [Relayed]}),
+                ok = dbus_fd:close(Relayed),
+                ok = dbus_fd:close(echo_through_bus(A, AName, B, BName, Fd))
+            end,
+            _ = Round(),
+            Before = open_fd_count(),
+            [Round() || _ <- lists:seq(1, 20)],
+            ?assertEqual(Before, open_fd_count())
+        end)
+    after
+        dbus_connection:stop(B),
+        dbus_connection:stop(A)
+    end.
 
 %% Two objects on one connection, that know nothing of descriptors. They get one with
 %% a call they refuse, and both get one with each signal. The bus keeps the order of

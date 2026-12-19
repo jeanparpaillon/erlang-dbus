@@ -224,8 +224,8 @@ A method that **returns** a descriptor is called with
 ```
 
 `dbus_rpc:call/2,3` returns the values of the reply alone, and closes its
-descriptors, with a warning. Those of a reply that comes after the timeout are
-closed too.
+descriptors, with a warning. Those of a reply that comes after the timeout, or after
+its caller has ended, are closed too.
 
 Descriptors **sent** stay the sender's. `sendmsg(2)` gives the peer a copy of
 the open file description, not the number, so the descriptors in a message

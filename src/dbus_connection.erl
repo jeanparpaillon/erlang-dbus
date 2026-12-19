@@ -600,8 +600,11 @@ dispatch_return(Type, Message, State) ->
 dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
     case ets:lookup(Callers, Serial) of
         [{Serial, {Pid, _Tag}}] ->
-            Pid ! {dbus, self(), Type, Serial, Message},
             ets:delete(Callers, Serial),
+            case takes_delivery(Pid, Message) of
+                true -> Pid ! {dbus, self(), Type, Serial, Message};
+                false -> discard_fds(Message#dbus_message.fds, {caller_ended, Serial})
+            end,
             State;
         [{Serial, abandoned}] ->
             ets:delete(Callers, Serial),
@@ -611,6 +614,19 @@ dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
             publish_message(Message, State),
             State
     end.
+
+%% A caller that gives up says so, with `abandon/2'. One that was killed says
+%% nothing, and what is sent to it is lost: descriptors would stay open for as long
+%% as the VM runs.
+%%
+%% Asked for a reply with descriptors only. The others need no closing, and the
+%% answer may have to wait for the process that is asked about.
+%%
+%% A process of another node cannot be asked about: `is_process_alive/1' raises, and
+%% would stop the connection.
+takes_delivery(_Pid, #dbus_message{fds = []}) -> true;
+takes_delivery(Pid, _Message) when node(Pid) =/= node() -> true;
+takes_delivery(Pid, _Message) -> is_process_alive(Pid).
 
 %% A call is never published: a subscriber that answered one would answer
 %% beside the process that serves the path, or instead of nobody.
@@ -936,6 +952,9 @@ framing_test_() ->
         fun unknown_type_is_ignored/0,
         fun unknown_type_closes_its_descriptors/0,
         fun late_reply_is_dropped/0,
+        fun reply_to_a_caller_that_ended_closes_its_descriptors/0,
+        fun reply_to_a_caller_that_ended_is_not_published/0,
+        fun reply_to_a_caller_of_another_node/0,
         fun reply_without_a_serial_closes_its_descriptors/0,
         fun each_subscriber_has_its_own_descriptors/0,
         fun descriptors_are_copied_together_or_not_at_all/0,
@@ -1123,6 +1142,53 @@ late_reply_is_dropped([First, Second]) ->
     %% The serial is not kept once its reply has come.
     ?assertEqual([], ets:tab2list(State1#state.callers)),
     ?assertEqual(ok, dbus_fd:close(Second)).
+
+%% As above, for a caller that could not say that it gives up.
+reply_to_a_caller_that_ended_closes_its_descriptors() ->
+    with_fds(2, fun([First, Second]) ->
+        State = awaiting([7], ended()),
+        true = ets:insert(State#state.callers, {8, {self(), tag}}),
+        Lost = return_message(7, [unix_fd], [0], [3]),
+        Awaited = return_message(8, [unix_fd], [0], [3]),
+        {noreply, State1} = handle_info(
+            data(<<Lost/binary, Awaited/binary>>, [First, Second]), State
+        ),
+        assert_closed([First]),
+        ?assertMatch([#dbus_message{fds = [Second]}], delivered()),
+        ?assertEqual([], ets:tab2list(State1#state.callers)),
+        ?assertEqual(ok, dbus_fd:close(Second))
+    end).
+
+%% The test is a subscriber, and gets the reply to no call but its own.
+reply_to_a_caller_that_ended_is_not_published() ->
+    State = awaiting([7], ended()),
+    {noreply, State1} = handle_info(data(return_message(7, [byte], [1], []), []), State),
+    ?assertEqual([], delivered()),
+    ?assertEqual(State, State1),
+    ?assertEqual([], ets:tab2list(State1#state.callers)).
+
+%% Whether it is alive cannot be told from here: the connection must not stop for
+%% having asked. Its name is that of a node which does not exist, in the external
+%% format (NEW_PID_EXT), since a pid of another node has no other notation.
+reply_to_a_caller_of_another_node() ->
+    with_fds(1, fun([Fd]) ->
+        Node = <<"nobody@nowhere.invalid">>,
+        Remote = binary_to_term(
+            <<131, 88, 119, (byte_size(Node)), Node/binary, 1:32, 0:32, 1:32>>
+        ),
+        State = awaiting([7], Remote),
+        Reply = return_message(7, [unix_fd], [0], [3]),
+        ?assertMatch({noreply, _}, handle_info(data(Reply, [Fd]), State)),
+        ?assertEqual([], delivered()),
+        ok = dbus_fd:close(Fd)
+    end).
+
+ended() ->
+    {Pid, Monitor} = spawn_monitor(fun() -> ok end),
+    receive
+        {'DOWN', Monitor, process, Pid, _} -> Pid
+    after 1000 -> error(timeout)
+    end.
 
 reply_without_a_serial_closes_its_descriptors() ->
     with_fds(1, fun(Fds) ->
