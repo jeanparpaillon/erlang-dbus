@@ -454,15 +454,8 @@ prop_bare_variant_value_roundtrip() ->
         begin
             {Io, _Pos} = dbus_marshaller:marshal(variant, Value, 0),
             Bin = iolist_to_binary(Io),
-            %% `infer_type/1' picks the encoded type from the value, and a list
-            %% is inferred to be a byte array rather than a string.
-            Expected =
-                case is_binary(Value) of
-                    true -> binary_to_list(Value);
-                    false -> Value
-                end,
             case dbus_marshaller:unmarshal(variant, Bin, 0, $l) of
-                {ok, Decoded, <<>>, _} -> Decoded =:= Expected;
+                {ok, Decoded, <<>>, _} -> Decoded =:= Value;
                 _Other -> false
             end
         end

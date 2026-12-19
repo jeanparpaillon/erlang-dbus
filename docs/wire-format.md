@@ -123,6 +123,15 @@ is `a{vv}`. The caller states the type:
 of the keys, and an error can become a success later without breaking anyone,
 where the contrary cannot.
 
+A bare binary in a variant is a `string`, and so is a list, at any depth. Bytes
+need their type, `{array, byte}`: without it, those that are not a valid string
+are refused (§3.5), and the others are sent as one.
+
+**Decided on 2026-12-19 (task 6.20):** it was `{array, byte}`, which a peer that
+expects a string refuses or ignores, with no error here. A binary is a string
+everywhere else in the API, and a bare atom was already sent as one. So it is not
+refused, as a map is: its type is not a guess.
+
 ### 3.5 The encoder writes only strings and paths the bus accepts
 
 The bus disconnects the sender of a `string` that is not UTF-8 or that holds a nul

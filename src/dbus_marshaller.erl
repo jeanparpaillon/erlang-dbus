@@ -117,14 +117,19 @@ A variant carries its type with it. It is stated with
 | Value | Type |
 |---|---|
 | `true`, `false` | `boolean` |
-| any other atom | `string` |
+| any other atom, a binary, a list | `string` |
 | a float | `double` |
 | a negative integer | the first of `int16`, `int32` and `int64` that holds it |
 | any other integer | `uint16` below 32768, then `uint32`, then `uint64` |
-| a binary | `{array, byte}`, and not a string |
-| a list | `{array, byte}`, or `string` for one inside of a tuple |
 | a tuple | a struct, each field typed by this table |
 | a `#dbus_variant{}` inside of a tuple | `variant` |
+
+Bytes that are not text need their type, `{array, byte}`: without it they are
+refused, or sent as a string when they happen to be a valid one.
+
+```erlang
+#dbus_variant{type = {array, byte}, value = <<255, 0>>}
+```
 
 A map has no type of its own, since the type of its keys would be a guess: it is
 refused, and so is the empty tuple, a struct having at least one field. State
@@ -384,7 +389,7 @@ marshal({struct, SubTypes}, Value, Pos) when is_list(Value) ->
 marshal({dict, KeyType, ValueType}, Value, Pos) ->
     marshal_dict(KeyType, ValueType, Value, Pos);
 marshal(variant, Value, Pos) when is_binary(Value) ->
-    marshal_variant({array, byte}, Value, Pos);
+    marshal_variant(string, Value, Pos);
 marshal(variant, #dbus_variant{type = Type, value = Value}, Pos) ->
     marshal_variant(Type, Value, Pos);
 marshal(variant, true = Value, Pos) ->
@@ -434,8 +439,12 @@ is_path_element(_Other, _Length) ->
 
 %% The type a peer sees of a value given without one. The table is in the
 %% documentation of `marshal_message/1'.
+%%
+%% A binary is a string, as it is in the rest of the API. Whether it is a valid one is
+%% for `marshal/3' to say: choosing `{array, byte}' for the others would have the
+%% type depend on the content.
 infer_type(Value) when is_binary(Value) ->
-    {array, byte};
+    string;
 infer_type(true) ->
     boolean;
 infer_type(false) ->
@@ -1644,12 +1653,25 @@ inferred_type_test_() ->
             {1.5, <<"d">>},
             {-1, <<"n">>},
             {1, <<"q">>},
-            {<<"abc">>, <<"ay">>},
-            {"abc", <<"ay">>},
+            {<<"abc">>, <<"s">>},
+            {"abc", <<"s">>},
             {{"abc"}, <<"(s)">>},
-            {{true, 'a.B', 1.5, -1, 1, <<"abc">>, {1}}, <<"(bsdnqay(q))">>},
+            {{true, 'a.B', 1.5, -1, 1, <<"abc">>, {1}}, <<"(bsdnqs(q))">>},
             {{#dbus_variant{type = uint32, value = 1}}, <<"(v)">>}
         ]
+    ].
+
+%% Bytes are sent when their type says so, and never guessed from what they hold.
+bytes_in_a_variant_test_() ->
+    [
+        [
+            ?_assertError({marshaling, string, Bytes}, marshal(variant, Bytes, 0)),
+            ?_assertError({marshaling, string, Bytes}, marshal(variant, {Bytes}, 0)),
+            ?_assertEqual(
+                <<"ay">>, variant_signature(#dbus_variant{type = {array, byte}, value = Bytes})
+            )
+        ]
+     || Bytes <- [<<255>>, <<"a", 0>>]
     ].
 
 variant_signature(Value) ->

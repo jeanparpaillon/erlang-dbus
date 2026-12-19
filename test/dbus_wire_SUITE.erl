@@ -40,7 +40,8 @@ The suite skips rather than fails without a `unix:` session bus, and the group
     array_of_dicts_is_received/1,
     nested_mix_is_received/1,
     shapes_are_sent/1,
-    integer_ends_are_sent/1
+    integer_ends_are_sent/1,
+    bare_string_in_a_variant_is_sent/1
 ]).
 
 -define(RECV_TIMEOUT, 5000).
@@ -65,7 +66,8 @@ groups() ->
         ]},
         {sent, [], [
             shapes_are_sent,
-            integer_ends_are_sent
+            integer_ends_are_sent,
+            bare_string_in_a_variant_is_sent
         ]}
     ].
 
@@ -181,13 +183,27 @@ integer_ends_are_sent(Config) ->
     ),
     still_connected(Config).
 
+%% The value alone would not do: an array of bytes decodes too. The type is what a
+%% peer goes by.
+bare_string_in_a_variant_is_sent(Config) ->
+    {Receiver, _Bus} = ?config(receiver, Config),
+    send(Config, [{dict, string, variant}], [#{<<"reason">> => <<"Downloading">>}]),
+    ?assertEqual(
+        [#{<<"reason">> => #dbus_variant{type = string, value = <<"Downloading">>}}],
+        dbus_message:get_typed_args(recv(Receiver, ?MEMBER))
+    ),
+    still_connected(Config).
+
 sends(Config, Types, Args, Decoded) ->
-    {Sender, _SBus} = ?config(sender, Config),
-    {Receiver, _RBus} = ?config(receiver, Config),
+    {Receiver, _Bus} = ?config(receiver, Config),
+    send(Config, Types, Args),
+    ?assertEqual(Decoded, recv_body(Receiver, ?MEMBER)).
+
+send(Config, Types, Args) ->
+    {Sender, _Bus} = ?config(sender, Config),
     {ok, _Serial} = dbus_connection:send(
         Sender, dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {Types, Args})
-    ),
-    ?assertEqual(Decoded, recv_body(Receiver, ?MEMBER)).
+    ).
 
 %% Any call would do: this one is made to the bus, which answers it.
 still_connected(Config) ->
@@ -241,14 +257,17 @@ nested_mix() ->
 %%% Connections
 %%%
 
-%% The body of the next `Member' to arrive. `Conn' is bound in the pattern: every
-%% connection of a case delivers into this mailbox.
 recv_body(Conn, Member) ->
+    dbus_message:get_body(recv(Conn, Member)).
+
+%% The next `Member' to arrive. `Conn' is bound in the pattern: every
+%% connection of a case delivers into this mailbox.
+recv(Conn, Member) ->
     receive
         {dbus, Conn, signal, _Serial, Msg} ->
             case dbus_message:find_field(?FIELD_MEMBER, Msg) of
-                Member -> dbus_message:get_body(Msg);
-                _ -> recv_body(Conn, Member)
+                Member -> Msg;
+                _ -> recv(Conn, Member)
             end
     after ?RECV_TIMEOUT ->
         ct:fail({no_signal, Member})

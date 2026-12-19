@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, sent as ay), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
+description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the drafts 6.6 to 6.8 (message shapes, limits, generators), which belong to #83.
 ---
 
 # Workstream 6: Testing
@@ -43,6 +43,7 @@ From `docs/wire-format.md`, §3.
 - An integer out of the range of its type is refused, not truncated.
 - The type a bare non-negative integer gets in a variant does not change: peers
   see it.
+- A bare binary or list in a variant is a `string`. Bytes state `{array, byte}`.
 - A bare map in a variant is refused. No type is guessed for it.
 - A message of an unknown type is dropped by the connection, not by the
   decoder, and `get_type/1` gets no new answer.

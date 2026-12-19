@@ -78,7 +78,7 @@ Each was checked against `src/` at the baseline.
 | Values | Names, paths, interfaces and members are binaries |
 | Builders | The order of the arguments differs: a method call takes the member, then the path; a signal takes the path, the interface, the member. Arguments are always a list, beside the list of their types |
 | Replies | `dbus_rpc:call/2,3` gives a bare value for one, a tuple for several, `undefined` for none. `dbus_message:get_args/1` always gives a list |
-| Variants | A `#dbus_variant{}` states the type. A bare binary in a variant goes as an array of bytes, and a bare map is refused |
+| Variants | A `#dbus_variant{}` states the type. A bare binary in a variant goes as a string, so bytes need their type, and a bare map is refused |
 | Calls | The call is made in the process that waits for the reply. A callback of `dbus_proxy` never calls `dbus_proxy:rpc_call/2,3` on its own proxy: it would wait for itself |
 | Signals | Two steps, `dbus_connection:subscribe/1` and `dbus_bus:add_match/2`. Every subscriber gets what any rule of the connection matches, so the receiver filters |
 | Serving | Export first, request the name last. `{ok, in_queue}` and `{ok, exists}` are not ownership |
