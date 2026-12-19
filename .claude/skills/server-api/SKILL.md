@@ -24,8 +24,10 @@ and errors.
    | ex_dbus | `docs/method-calls.md` | 8.1 to 8.7, for ex_dbus#2 |
    | ex_dbus | `docs/introspection.md` | 8.8 to 8.10, for ex_dbus#3 |
    | ex_dbus | `docs/properties.md` | 8.11 to 8.14, for ex_dbus#4 |
+   | ex_dbus | `docs/signals.md` | 8.15 to 8.18, for ex_dbus#5 |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
    | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs; 7.8 (§2.7), which 8.9 needs; 7.9 (§2.8), which 8.13 needs |
+   | erlang-dbus | `docs/wire-format.md` | 6.19 (§3.5), which 8.16 needs |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
    descriptors".
@@ -44,7 +46,8 @@ gh issue list -R jeanparpaillon/ex_dbus --state all \
 ## Decided, not to reopen
 
 From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8),
-`docs/introspection.md` (§7, §8) and `docs/properties.md` (§7, §8).
+`docs/introspection.md` (§7, §8), `docs/properties.md` (§7, §8) and
+`docs/signals.md` (§7, §8).
 
 - One process per exported object. It exports its own path, and the
   connection delivers each call to it. The service dispatches nothing: it
@@ -84,8 +87,14 @@ From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8),
 - A getter and a setter answer at once: there is no `{:noreply, state}`.
 - A server that lacks a callback its contracts need does not start.
 - A property type with an `h` does not compile.
-- `PropertiesChanged` is ex_dbus#5's, in the XML too. The policy is declared and
-  published before it is followed.
+- `DBus.Server.emit/3,4` and `properties_changed/2` return `{:error, reason}` for
+  what does not fit the contract, and do not raise. They send at once, from a
+  callback of the server only.
+- `properties_changed/2` takes the new values, and does not run the getter. After a
+  `Set`, the library announces what the getter gives, before the reply. A getter
+  that fails then fails the `Set`.
+- A string that is not UTF-8, and an object path that is none, are refused on
+  sending by erlang-dbus, and not checked in ex_dbus.
 
 ## Rules that are easy to break
 
@@ -118,7 +127,8 @@ From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8),
 - **`DBus.Tree` answers through `DBus.Server.Dispatch`.** A standard interface is
   added there, and gets no rule of its own in `DBus.Tree`.
 - **Every value written in the XML is escaped.** Names are not checked, and may
-  hold anything.
+  hold anything, but for that of a signal and of its interface: the bus closes the
+  connection that sends a wrong one.
 - **Nothing is pushed to ex_dbus's `main`**, and the pull request from `next`
   is the user's to open.
 
@@ -133,6 +143,9 @@ on erlang-dbus `next`, and takes it the same way.
 
 8.11, then 8.12, 8.13 and 8.14. 8.13 needs 7.9 pushed on erlang-dbus `next`, and
 takes it the same way; 8.11 and 8.12 do not wait for it.
+
+8.15, then 8.16, 8.17 and 8.18. 8.16 needs 6.19 pushed on erlang-dbus `next`, and
+takes it the same way; 8.15 does not wait for it.
 
 Before a task is done, in ex_dbus:
 
@@ -153,8 +166,8 @@ closed by hand once it is pushed (`draft-issue`, §5).
 
 ## When the workstream is done
 
-- `docs/method-calls.md`, `docs/introspection.md`, `docs/properties.md` and
-  `docs/api-design.md` stay in ex_dbus, as the design, corrected with the code.
+- `docs/method-calls.md`, `docs/introspection.md`, `docs/properties.md`,
+  `docs/signals.md` and `docs/api-design.md` stay in ex_dbus, as the design, corrected with the code.
 - The row of workstream 8 stays in the `draft-issue` skill: its numbers are
   used.
 - This skill is removed once ex_dbus#2 to ex_dbus#7 are closed.

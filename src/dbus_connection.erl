@@ -281,7 +281,8 @@ and nothing is written; the descriptors stay open and stay the caller's.
 
 A message that does not marshal is `{error, {marshal, Reason}}`, `Reason` being
 what `dbus_marshaller:marshal_message/1` raised: `{invalid_parameters, Types}`
-for a body that does not fit its signature, `{bad_signature, _}` for a signature
+for a body that does not fit its signature, a string that is not UTF-8 or an
+object path that is not one included, `{bad_signature, _}` for a signature
 the specification forbids, `{marshaling, Type, Value}` for a header field whose
 value is not of its type, `{too_many_fds, N}` for more descriptors than a message
 may carry. Nothing is written for it either, no serial is spent, and the

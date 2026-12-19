@@ -44,6 +44,8 @@ defect: a property that fails on a valid value has found something to fix.
     array_typed_value/0,
     alignment_probe/0,
     bare_variant_value/0,
+    invalid_object_path/0,
+    invalid_string/0,
     lax/2,
     canon/2,
     canon_list/2,
@@ -557,11 +559,69 @@ text() ->
 object_path() ->
     ?LET(
         Elems,
-        list(non_empty(list(union([integer($a, $z), integer($0, $9), $_])))),
+        list(path_element()),
         case Elems of
             [] -> <<"/">>;
             _ -> list_to_binary([[$/, E] || E <- Elems])
         end
+    ).
+
+path_element() ->
+    non_empty(list(union([integer($a, $z), integer($A, $Z), integer($0, $9), $_]))).
+
+-doc """
+A path that breaks one rule of the specification's "Valid Object Paths", each
+made from a valid one.
+""".
+invalid_object_path() ->
+    ?LET(
+        {Before, Element, After, Bad},
+        {
+            object_path(),
+            path_element(),
+            object_path(),
+            union([$-, $., $\s, $:, 0, 16#7F, 16#C3, 255])
+        },
+        union([
+            <<>>,
+            %% It does not begin with a slash.
+            iolist_to_binary([Element, After]),
+            %% An empty element.
+            iolist_to_binary([$/, $/, Element]),
+            iolist_to_binary([$/, Element, $/, After]),
+            %% A slash at the end.
+            iolist_to_binary([$/, Element, $/]),
+            %% A byte that no element has.
+            iolist_to_binary([Before, $/, Element, Bad]),
+            iolist_to_binary([$/, Bad, Element])
+        ])
+    ).
+
+-doc """
+Bytes that are no D-Bus string: a nul byte, or what is not UTF-8, among valid
+text.
+""".
+invalid_string() ->
+    ?LET(
+        {Before, Bad, After},
+        {
+            text(),
+            union([
+                <<0>>,
+                %% A byte that begins no character, and one that only continues one.
+                <<255>>,
+                <<16#80>>,
+                %% Cut short: what follows is text, and never a continuation.
+                <<16#C3>>,
+                <<16#E4, 16#B8>>,
+                %% A surrogate, an overlong form, and past U+10FFFF.
+                <<16#ED, 16#A0, 16#80>>,
+                <<16#C0, 16#80>>,
+                <<16#F4, 16#90, 16#80, 16#80>>
+            ]),
+            text()
+        },
+        <<Before/binary, Bad/binary, After/binary>>
     ).
 
 %%%

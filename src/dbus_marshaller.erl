@@ -107,6 +107,10 @@ signature and from `#dbus_message.fds`; a caller sets neither. The descriptors
 themselves stay on the record -- what is returned is bytes, and it is
 `m:dbus_connection` that hands both to the transport.
 
+A string that is not UTF-8 or that holds a nul byte, and an object path that is
+not one, are refused as a value of another type is: the bus would close the
+connection for them.
+
 A variant carries its type with it. It is stated with
 `#dbus_variant{type = Type, value = Value}`, or chosen from a bare value:
 
@@ -346,12 +350,25 @@ marshal(unix_fd, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
     marshal_uint(4, Value, Pos);
 marshal(string, Value, Pos) when is_atom(Value) ->
     marshal(string, atom_to_binary(Value, utf8), Pos);
+%% The bus disconnects whoever sends a string or a path it finds invalid, and the
+%% names and the exports of the connection go with it. Refused here, it costs its
+%% caller an error.
 marshal(string, Value, Pos) when is_binary(Value) ->
-    marshal_string(uint32, Value, Pos);
+    case is_valid_string(Value) of
+        true -> marshal_string(uint32, Value, Pos);
+        false -> error({marshaling, string, Value})
+    end;
 marshal(string, Value, Pos) when is_list(Value) ->
     marshal(string, list_to_binary(Value), Pos);
-marshal(object_path, Value, Pos) ->
-    marshal(string, Value, Pos);
+marshal(object_path, Value, Pos) when is_atom(Value) ->
+    marshal(object_path, atom_to_binary(Value, utf8), Pos);
+marshal(object_path, Value, Pos) when is_binary(Value) ->
+    case is_valid_object_path(Value) of
+        true -> marshal_string(uint32, Value, Pos);
+        false -> error({marshaling, object_path, Value})
+    end;
+marshal(object_path, Value, Pos) when is_list(Value) ->
+    marshal(object_path, list_to_binary(Value), Pos);
 marshal(signature, Value, Pos) ->
     marshal_string(byte, Value, Pos);
 marshal({array, {struct, [_KeyType, _ValueType]} = SubType}, Value, Pos) when is_map(Value) ->
@@ -387,6 +404,33 @@ marshal(Type, #dbus_variant{type = Type, value = Value}, Pos) ->
     marshal(Type, Value, Pos);
 marshal(Type, Value, _) ->
     error({marshaling, Type, Value}).
+
+%% "Valid UTF-8" and no "nul bytes" ("Summary of types"). The noncharacters of
+%% Unicode are allowed since 0.21 of the specification, and `unicode' takes them.
+is_valid_string(Value) ->
+    is_binary(unicode:characters_to_binary(Value)) andalso
+        binary:match(Value, <<0>>) =:= nomatch.
+
+%% The rules of "Valid Object Paths". `/' alone is the root, and the only path that
+%% ends with a slash.
+is_valid_object_path(<<"/">>) ->
+    true;
+is_valid_object_path(<<"/", Rest/binary>>) ->
+    is_path_element(Rest, 0);
+is_valid_object_path(_Value) ->
+    false.
+
+%% `Length' is that of the element being read: none is empty.
+is_path_element(<<>>, Length) ->
+    Length > 0;
+is_path_element(<<"/", Rest/binary>>, Length) ->
+    Length > 0 andalso is_path_element(Rest, 0);
+is_path_element(<<C, Rest/binary>>, Length) when
+    C >= $a, C =< $z; C >= $A, C =< $Z; C >= $0, C =< $9; C =:= $_
+->
+    is_path_element(Rest, Length + 1);
+is_path_element(_Other, _Length) ->
+    false.
 
 %% The type a peer sees of a value given without one. The table is in the
 %% documentation of `marshal_message/1'.
@@ -1227,6 +1271,54 @@ pad(Type, Pos) when
 %%% Tests
 %%%
 -ifdef(TEST).
+
+%%% What "must not be sent": the bus disconnects the sender of any of these. The
+%%% properties hold the rest of the language.
+
+invalid_string_is_refused_test_() ->
+    [
+        ?_assertError({marshaling, string, Value}, marshal(string, Value, 0))
+     || Value <- [
+            <<255>>,
+            <<"a", 0, "b">>,
+            %% Cut inside of a character, a surrogate, and an overlong `/'.
+            <<"h", 16#C3>>,
+            <<16#ED, 16#A0, 16#80>>,
+            <<16#C0, 16#AF>>
+        ]
+    ].
+
+%% U+FFFF is a noncharacter, which Corrigendum #9 of Unicode has let through.
+valid_string_is_written_test_() ->
+    [
+        ?_assertMatch({_, _}, marshal(string, Value, 0))
+     || Value <- [<<>>, <<"hé"/utf8>>, <<16#FFFF/utf8>>, <<16#10FFFF/utf8>>]
+    ].
+
+%% Wherever the value is: in a variant, as a key, in a header field.
+invalid_string_inside_of_a_message_is_refused_test_() ->
+    Header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1, fields = []},
+    Path = {?FIELD_PATH, #dbus_variant{type = object_path, value = <<"nope">>}},
+    [
+        ?_assertError(
+            {invalid_parameters, [variant]},
+            marshal_message(#dbus_message{
+                header = Header,
+                body_sig = [variant],
+                body = [#dbus_variant{type = string, value = <<255>>}]
+            })
+        ),
+        ?_assertError(
+            {invalid_parameters, [{dict, string, byte}]},
+            marshal_message(#dbus_message{
+                header = Header, body_sig = [{dict, string, byte}], body = [#{<<255>> => 1}]
+            })
+        ),
+        ?_assertError(
+            {marshaling, object_path, <<"nope">>},
+            marshal_message(#dbus_message{header = Header#dbus_header{fields = [Path]}})
+        )
+    ].
 
 %%% What `h' and the `UNIX_FDS' header field owe the specification's "Summary of
 %%% types" and "Header Fields" sections:

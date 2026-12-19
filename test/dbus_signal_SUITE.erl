@@ -40,6 +40,7 @@ skips without `dbus-monitor`.
     broadcast_reaches_a_matching_connection/1,
     body_shapes_survive_the_bus/1,
     unicast_reaches_its_destination_alone/1,
+    invalid_text_costs_an_error_and_not_the_connection/1,
     subscriber_outlives_other_connections/1,
     foreign_listener_reads_the_signal/1
 ]).
@@ -59,6 +60,7 @@ all() ->
         broadcast_reaches_a_matching_connection,
         body_shapes_survive_the_bus,
         unicast_reaches_its_destination_alone,
+        invalid_text_costs_an_error_and_not_the_connection,
         subscriber_outlives_other_connections,
         foreign_listener_reads_the_signal
     ].
@@ -150,6 +152,31 @@ unicast_reaches_its_destination_alone(Config) ->
     after
         disconnect(Bystander)
     end.
+
+%% The bus disconnects the sender of a string or a path that is not one. Each is
+%% refused before it is sent, so the emitter is still there for the last signal,
+%% which is also the first to arrive.
+invalid_text_costs_an_error_and_not_the_connection(Config) ->
+    {RConn, RBus, _RName} = ?config(receiver, Config),
+    {EConn, _EBus, _EName} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+    lists:foreach(
+        fun({Type, Value}) ->
+            Signal = dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {[Type], [Value]}),
+            ?assertEqual(
+                {error, {marshal, {invalid_parameters, [Type]}}},
+                dbus_connection:send(EConn, Signal)
+            )
+        end,
+        [{string, <<255>>}, {string, <<"a", 0, "b">>}, {object_path, <<"nope">>}]
+    ),
+    NoPath = dbus_signal:build(<<"nope">>, ?IFACE, ?MEMBER, {[], []}),
+    ?assertEqual(
+        {error, {marshal, {marshaling, object_path, <<"nope">>}}},
+        dbus_connection:send(EConn, NoPath)
+    ),
+    emit(EConn, {[string, object_path], [<<"hé"/utf8>>, <<"/A_1/b">>]}, []),
+    ?assertEqual({<<"hé"/utf8>>, <<"/A_1/b">>}, next_signal(RConn)).
 
 %% Connections of one VM have nothing in common. One that its supervisor shuts
 %% down, then one that is killed, leave the receiver as it was: the same

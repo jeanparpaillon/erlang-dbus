@@ -20,7 +20,8 @@ message whose type it does not know.
 
 Out of scope: refusing what is *invalid* in content, which is
 [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) (size limits,
-object paths, names, UTF-8, the type `INVALID`, a zero serial).
+names, the type `INVALID`, a zero serial, and object paths and UTF-8 in what is
+received). Sending them is §3.5.
 
 ## 2. What is wrong today
 
@@ -122,7 +123,19 @@ is `a{vv}`. The caller states the type:
 of the keys, and an error can become a success later without breaking anyone,
 where the contrary cannot.
 
-### 3.5 A message of an unknown type is ignored by the connection
+### 3.5 The encoder writes only strings and paths the bus accepts
+
+The bus disconnects the sender of a `string` that is not UTF-8 or that holds a nul
+byte, and of an `object_path` that breaks "Valid Object Paths". The connection has
+one sender for every object it serves, so a method that returned one such string
+took them all down. `marshal/3` refuses both, with the error of a value of another
+type, wherever the value is: an argument, a variant, the key of a dict, the `PATH`
+of the header.
+
+**On sending only.** What is read is left to #83, and so are the names of the
+header fields, the values of type `signature`, and the limits on sizes.
+
+### 3.6 A message of an unknown type is ignored by the connection
 
 "Unknown types must be ignored" (Message Format), and they "must still be
 well-formed" (Invalid Protocol and Spec Extensions). So the decoder treats it as
@@ -144,13 +157,13 @@ not reach it. The case is mostly that of a peer connected without a bus.
 
 | # | Check | Answer |
 |---|---|---|
-| 1 | Repository and layer | **Decided:** erlang-dbus, the wire format, and one clause of the connection for §3.5. |
+| 1 | Repository and layer | **Decided:** erlang-dbus, the wire format, and one clause of the connection for §3.6. |
 | 2 | Specification | **Decided:** "Message Format", "Marshalling containers", "Valid Signatures", and "Invalid Protocol and Spec Extensions", which has an invalid message drop the connection: the errors of §3.1 stop it, as decoding errors already do. |
 | 3 | Public API | **Decided:** no export changes. Breaking before 1.0.0, only for what was wrong: an integer out of range and a variant holding a bare map or `{}` are errors of `send/2`. The type `signature_error()` takes a D-Bus type beside a byte in `bad_dict_key`. |
 | 4 | Processes and delivery | **Decided:** unchanged. A message refused on sending costs its caller an error, not the connection to everyone. |
 | 5 | Wire | **Decided:** §3. Variants keep decoding to their bare value. Descriptors are still claimed after the bytes are complete. |
 | 6 | The chain | **Decided:** ex_dbus needs no change. It gets the fixes with `mix deps.update dbus`; properties ([ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4)) are where `a{sv}` and variants become common. |
-| 7 | Failure | **Decided:** §3.1 and §3.5. **Left to #83:** whether the valid messages that precede an invalid one in the same read are delivered; today they are lost with the connection. |
+| 7 | Failure | **Decided:** §3.1 and §3.6. **Left to #83:** whether the valid messages that precede an invalid one in the same read are delivered; today they are lost with the connection. |
 | 8 | Tests and docs | **Decided:** §5. |
 
 ## 5. Tests and checks
@@ -204,6 +217,7 @@ connection.
 | 6.16 | A signature the specification forbids is refused before it is sent (case 6) | – |
 | 6.17 | A message of an unknown type is ignored, and its descriptors are closed (case 5) | – |
 | 6.18 | The shapes of §2 cross a real bus in both directions in CI, and no comment cites the missing triage document | 6.13 to 6.16 |
+| 6.19 | A string or an object path that the bus would refuse is refused by `send/2`, and the connection goes on (§3.5) | – |
 
 6.13 comes first: it is the one that freezes a connection silently. 6.13 to 6.16
 all change `dbus_marshaller`, so they are better done one after the other; 6.17
