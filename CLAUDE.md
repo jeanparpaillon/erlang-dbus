@@ -60,9 +60,10 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
 session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`,
-`dbus_signal_SUITE`, `dbus_wire_SUITE` and `dbus_client_SUITE`. They **skip
-rather than fail** when those are missing, so a green run is not proof they ran;
-CI wraps it as `dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE`
+`dbus_signal_SUITE`, `dbus_wire_SUITE` and `dbus_client_SUITE`, and the `bus`
+group of `dbus_usage_rules_SUITE`. They **skip rather than fail** when those are
+missing, so a green run is not proof they ran; CI wraps it as
+`dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE`
 also skips without `dbus-send`, one of `dbus_signal_SUITE` without
 `dbus-monitor`, and the `received` group of `dbus_wire_SUITE` without `busctl`.
 
@@ -80,9 +81,10 @@ Three kinds, in three places:
   from `docs/serving-objects.md`.
 - **Common Test** suites are `test/*_SUITE.erl` and talk to a real `dbus-daemon`.
   `dbus_client_SUITE` is the one that goes through the entry point,
-  `dbus:start_link/1,2`; the others start `dbus_connection` themselves. All of
-  them skip without a `unix:` session bus, the `tcp` group of
-  `dbus_unix_fd_SUITE` excepted. `dbus_export_object` is the `dbus_proxy`
+  `dbus:start_link/1,2`; the others start `dbus_connection` themselves.
+  `dbus_usage_rules_SUITE` takes its code out of `usage-rules.md`, compiles it and
+  runs it. All of them skip without a `unix:` session bus, the `tcp` group of
+  `dbus_unix_fd_SUITE` and the cases that only compile the rules excepted. `dbus_export_object` is the `dbus_proxy`
   callback module `dbus_export_SUITE` serves an object with. `dbus_wire_SUITE`
   has sd-bus, through `busctl`, write what this library reads; the messages
   written by GLib are EUnit tests of `dbus_marshaller`, kept as bytes.
