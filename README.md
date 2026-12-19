@@ -10,6 +10,21 @@ The erlang platform needs an erlang native implementation.
 [![codecov](https://codecov.io/gh/jeanparpaillon/erlang-dbus/branch/master/graph/badge.svg?token=mLKxwRF4GV)](https://codecov.io/gh/jeanparpaillon/erlang-dbus)
 [![Hex.pm](https://img.shields.io/hexpm/v/dbus.svg)](https://hex.pm/packages/dbus)
 
+# Installation
+
+In the `rebar.config` of your project:
+
+```erlang
+{deps, [{dbus, "1.0.0-rc.1"}]}.
+```
+
+It needs OTP 27 or later, and a C compiler: OTP has no function that closes a file
+descriptor, so a small NIF does, and `rebar3` builds it with the rest. Without a
+compiler the build stops on `cc: not found`.
+
+This is a release candidate, and has to be named in full. `dbus` without a version gives
+0.8.0, whose API is another one, and `"~> 1.0"` finds nothing.
+
 # Example
 
 ```erlang

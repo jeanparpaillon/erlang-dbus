@@ -128,10 +128,10 @@ ci (27, 28, 29)  →  prepare (29)  →  publish (29)  →  installed (27, 28, 2
   dependency is that version compiles, and the example passes on it, without
   `_checkouts`. It waits for the version to be in the registry, with a limit.
 
-**The version.** The first line of the ChangeLog starts with `vsn`, and the tag is `v`
-followed by `vsn`. `make check-version` compares the first two, and the tag as well
-with `TAG=v1.0.0-rc.1`, for the workflow and for the maintainer before they push.
-HexDocs links to the source by that same tag.
+**The version.** The first line of the ChangeLog starts with `vsn`, the README and the
+example depend on it, and the tag is `v` followed by `vsn`. `make check-version`
+compares them, the tag with `TAG=v1.0.0-rc.1`, for the workflow and for the maintainer
+before they push. HexDocs links to the source by that same tag.
 
 **Decided: a run started by hand is a rehearsal.** `workflow_dispatch` goes through
 `ci` and `prepare` on any branch, or on a tag, and stops there. On a branch with a failing test,

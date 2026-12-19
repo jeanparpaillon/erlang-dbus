@@ -51,8 +51,8 @@ package:
 rules:
 	tools/check-rules.sh
 
-# The version, in the application and in the ChangeLog, and against a tag before it is
-# pushed: `make check-version TAG=v1.0.0'.
+# The version, in each place it is written, and against a tag before it is pushed:
+# `make check-version TAG=v1.0.0'.
 check-version:
 	tools/check-version.sh
 

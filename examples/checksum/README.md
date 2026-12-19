@@ -144,9 +144,13 @@ fails.
 
 ## Start from it
 
-Copy the directory, remove the application you do not need, remove `_checkouts`, which is a link to this repository, and
-say in `rebar.config` where `dbus` comes from:
+Copy the directory, and remove the application you do not need. Remove `_checkouts` too,
+which is a link to this repository: `dbus` then comes from Hex, in the version that
+`rebar.config` names:
 
 ```erlang
-{deps, [{dbus, {git, "https://github.com/jeanparpaillon/erlang-dbus.git", {branch, "master"}}}]}.
+{deps, [{dbus, "1.0.0-rc.1"}]}.
 ```
+
+`rebar3` writes that version in `rebar.lock`. Take the file out of `.gitignore`, and
+commit it.

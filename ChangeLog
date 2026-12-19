@@ -1,5 +1,8 @@
 1.0.0-rc.1 Jean Parpaillon <jean@parpaillon.info>
 
+	A rewrite, and a release candidate of it. The API is not that of 0.8.0,
+	and may still change before 1.0.0.
+
 	Features:
 	- Serve objects: dbus_connection:export/2,3 and unexport/2 route a
 	  method call to the one process that exported its path or a subtree
@@ -74,7 +77,7 @@
 	- A dbus_rpc call waited for its whole timeout, and for ever with
 	  infinity, when the connection ended or was given by its name (#100)
 
-	Breaking, for code written against earlier commits of this branch:
+	Breaking, for code written against earlier commits of the rewrite:
 	- A subscriber no longer receives method calls: export the path
 	- The body given to dbus_error:build/3 and
 	  dbus_method_return:build/3 is the list of arguments

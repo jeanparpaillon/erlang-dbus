@@ -74,7 +74,7 @@ busctl --user call org.example.Checksum /org/example/Checksum \
 ```text
 examples/checksum/
   README.md                the commands, and where to start reading
-  rebar.config             {deps, [dbus]}
+  rebar.config             {deps, [{dbus, <version>}]}
   _checkouts/dbus          symbolic link to the repository
   apps/checksum_service/   application, supervisor, checksum_service
   apps/checksum_client/    application, supervisor, checksum_client

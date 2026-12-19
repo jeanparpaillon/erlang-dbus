@@ -1,7 +1,8 @@
 #!/bin/sh
-# The version is written in `src/dbus.app.src' and at the top of the ChangeLog, and a
-# release is the tag `v<version>'. Compares the first two, and the tag as well when
-# `TAG' is set: HexDocs links to the sources by that name.
+# The version is written in `src/dbus.app.src', at the top of the ChangeLog, and where
+# a user reads what to depend on: the README, which a published package keeps as it is,
+# and the example. A release is the tag `v<version>', by which HexDocs links to the
+# sources: it is compared too when `TAG' is set.
 
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,6 +15,12 @@ if [ "$title" != "$vsn" ]; then
     echo "src/dbus.app.src says $vsn, and the top of the ChangeLog $title" >&2
     status=1
 fi
+for file in README.md examples/checksum/README.md examples/checksum/rebar.config; do
+    if ! grep -qF "{deps, [{dbus, \"$vsn\"}]}." "$file"; then
+        echo "src/dbus.app.src says $vsn, and $file does not depend on it" >&2
+        status=1
+    fi
+done
 if [ -n "${TAG:-}" ] && [ "$TAG" != "v$vsn" ]; then
     echo "src/dbus.app.src says $vsn, and the tag is $TAG instead of v$vsn" >&2
     status=1
