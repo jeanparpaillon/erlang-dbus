@@ -38,6 +38,8 @@ make checks       # fmt + warnings + lint + dialyze
 make tests        # eunit + props + ct
 make example      # the suite of examples/checksum, on a bus of its own
 make package      # the Hex package: its contents, then the example on it
+make check-version TAG=v1.0.0   # vsn against the ChangeLog, and the tag if given
+make installed VERSION=1.0.0    # a new project and the example, on that version from Hex
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
 make warnings     # rebar3 as check compile: a warning is an error there
 make lint         # rebar3 lint (elvis)
@@ -226,7 +228,9 @@ Do not assume these exist; each has an open GitHub issue.
   `draft-issue` skill (`.claude/skills/`) gives the format and files one on
   GitHub with `gh`; `user-story` and `plan-feature` are the two steps before
   it. ex_dbus's issues are in its own tracker, `jeanparpaillon/ex_dbus`.
-- A release is a pushed `v*` tag: `.github/workflows/release.yml` publishes the
-  package and HexDocs. `vsn` in `src/dbus.app.src` and the title of the top
+- A release is a `v*` tag, pushed by the maintainer:
+  `.github/workflows/release.yml` runs `ci.yml`, publishes the package and HexDocs
+  without a stored key, then installs them. The same workflow started by hand is a
+  rehearsal, and never publishes. `vsn` in `src/dbus.app.src` and the title of the top
   `ChangeLog` entry are the version, and change together. `docs/releasing.md`
   is the design.

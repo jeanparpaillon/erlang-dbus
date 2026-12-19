@@ -7,6 +7,12 @@ on:
     branches: [master, next]
   pull_request:
   workflow_dispatch:
+  # `release.yml' runs these same jobs before it publishes.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 
 env:
   TEST_OTP_VERSION: '29'
@@ -73,8 +79,10 @@ jobs:
       - name: Creates Cobertura coverage report
         run: rebar3 covertool generate
 
+      # Not for a release: the commit was measured when it was pushed, and an outage of
+      # Codecov would stop it.
       - name: Upload coverage to Codecov
-        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
+        if: "${{ matrix.otp == env.TEST_OTP_VERSION && !inputs.release }}"
         uses: codecov/codecov-action@v7
         with:
           files: _build/test/covertool/dbus.covertool.xml

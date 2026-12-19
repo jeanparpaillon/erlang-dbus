@@ -115,7 +115,7 @@ one before:
 
 ```text
 ci (27, 28, 29)  →  prepare (29)  →  publish (29)  →  installed (27, 28, 29)
-└───── any run ──────────────────┘  └───── a tag `v*` only ──────────────────┘
+└───── any run ──────────────────┘  └───── the push of a tag `v*` only ──────┘
 ```
 
 - **`ci`** is `ci.yml`, without the upload to Codecov: an outage there must not stop
@@ -124,7 +124,7 @@ ci (27, 28, 29)  →  prepare (29)  →  publish (29)  →  installed (27, 28, 2
   `rebar3 hex publish --dry-run --yes`.
 - **`publish`** runs `rebar3 hex publish --yes`, and is the only job that can obtain a
   credential (§3.5).
-- **`installed`** runs `make installed VERSION=<version>`: a new project whose only
+- **`installed`** runs `make installed`: a new project whose only
   dependency is that version compiles, and the example passes on it, without
   `_checkouts`. It waits for the version to be in the registry, with a limit.
 
@@ -134,7 +134,7 @@ with `TAG=v1.0.0-rc.1`, for the workflow and for the maintainer before they push
 HexDocs links to the source by that same tag.
 
 **Decided: a run started by hand is a rehearsal.** `workflow_dispatch` goes through
-`ci` and `prepare` on any branch, and stops there. On a branch with a failing test,
+`ci` and `prepare` on any branch, or on a tag, and stops there. On a branch with a failing test,
 `prepare` is seen not to run; `publish` needs it, so it would not either.
 What a rehearsal cannot show is the exchange of §3.5, which only a tag can make. It
 comes before anything is sent: if Hex refuses it, nothing is published, and the job is

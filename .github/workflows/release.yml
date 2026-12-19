@@ -1,18 +1,28 @@
 # .github/workflows/release.yml
+#
+# The design is `docs/releasing.md'. hex.pm knows this file by its name, and the
+# environment `hex' too: renaming either stops the next release.
 
 name: Release
 
 on:
   push:
     tags: ['v*']
+  # A rehearsal: it stops before `publish'.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  release:
-    runs-on: ubuntu-24.04
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+
+  prepare:
+    needs: ci
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
@@ -24,17 +34,70 @@ jobs:
           otp-version: 29
           rebar3-version: 3.27.0
 
-      - name: Compile
-        run: rebar3 compile
+      - name: Check the version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: make check-version
 
       - name: Generate documentation
         run: rebar3 ex_doc
 
-      - name: Check Hex package
-        run: rebar3 hex build
+      - name: Publish, without sending anything
+        run: rebar3 hex publish --dry-run --yes
+
+  publish:
+    needs: prepare
+    # Not the kind of reference: a run started by hand on a tag is a rehearsal too.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: hex
+    # Of this job alone: rebar3_hex exchanges the token that it gives for one of Hex.
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      # By commit and not by tag: what runs here can publish.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Erlang and Rebar3
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: 29
+          rebar3-version: 3.27.0
 
       - name: Publish package and HexDocs
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
         run: rebar3 hex publish --yes
+
+  installed:
+    needs: publish
+    # The example has `busctl' send a file descriptor, as in `ci.yml'.
+    runs-on: ubuntu-26.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - otp: '27'
+            rebar3: '3.25.1'
+          - otp: '28'
+            rebar3: '3.25.1'
+          - otp: '29'
+            rebar3: '3.27.0'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Erlang and Rebar3
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          rebar3-version: ${{ matrix.rebar3 }}
+
+      - name: Install the version from Hex, and run the example on it
+        run: make installed

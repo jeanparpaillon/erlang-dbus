@@ -11,15 +11,9 @@ set -eu
 export LC_ALL=C
 
 cd "$(dirname "$0")/.."
+. tools/common.sh
 
-tmp=$(mktemp -d)
-trap 'rm -rf "${tmp:?}"' EXIT
-trap 'exit 1' INT TERM
-
-vsn=$(erl -noshell -eval '
-    {ok, [{application, dbus, Keys}]} = file:consult("src/dbus.app.src"),
-    io:put_chars(proplists:get_value(vsn, Keys)),
-    halt().')
+vsn=$(dbus_vsn)
 
 rebar3 hex build package
 
@@ -41,11 +35,8 @@ if [ -s "$tmp/extra" ] || [ -s "$tmp/missing" ]; then
 fi
 echo "dbus $vsn holds the sources, and nothing that was built."
 
-# The example, with the package where the link to this repository is. A copy of what
-# git tracks, so that nothing built here is used there.
-git ls-files -z examples/checksum | tar -cf "$tmp/example.tar" --null -T -
-tar -xf "$tmp/example.tar" -C "$tmp"
-rm "$tmp/examples/checksum/_checkouts/dbus"
+# The example, with the package where the link to this repository was.
+copy_example
 mv "$tmp/dbus" "$tmp/examples/checksum/_checkouts/dbus"
 cd "$tmp/examples/checksum"
 dbus-run-session -- rebar3 ct

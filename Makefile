@@ -46,6 +46,16 @@ example:
 package:
 	tools/package.sh
 
+# The version, in the application and in the ChangeLog, and against a tag before it is
+# pushed: `make check-version TAG=v1.0.0'.
+check-version:
+	tools/check-version.sh
+
+# A new project, and the example, on a version that is on Hex:
+# `make installed VERSION=1.0.0'.
+installed:
+	tools/installed.sh
+
 coverage:
 	rebar3 cover --verbose
 	xdg-open _build/test/cover/index.html
@@ -58,4 +68,5 @@ clean:
 
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
-.PHONY: fmt warnings lint dialyze checks eunit ct example package
+.PHONY: fmt warnings lint dialyze checks eunit ct example
+.PHONY: package check-version installed
