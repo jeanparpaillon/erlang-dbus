@@ -63,8 +63,9 @@ From `docs/client.md` (§3, §8).
   member. All that the application serves goes with it. Check before sending.
 - **The type of a property is read with `DBus.Message.typed_args/1`**: the value
   of `args/1` has lost it.
-- **A bare string in a variant is sent as `ay`.** Its type is stated with
-  `dbus_variant`.
+- **A bare value in a variant has a type chosen from the value**: a string is
+  `s`, and an integer the first type that fits. Another one, bytes included, is
+  stated with `dbus_variant`.
 - **The descriptors of a reply belong to who receives it**: `call_message/3`
   closes none of them.
 - **`DBus.get_conn/1` returns `nil` without a connection**, and `dbus_rpc` then
