@@ -41,6 +41,7 @@ skips without `dbus-monitor`.
     body_shapes_survive_the_bus/1,
     unicast_reaches_its_destination_alone/1,
     invalid_text_costs_an_error_and_not_the_connection/1,
+    list_in_a_variant_needs_its_type/1,
     subscriber_outlives_other_connections/1,
     foreign_listener_reads_the_signal/1
 ]).
@@ -61,6 +62,7 @@ all() ->
         body_shapes_survive_the_bus,
         unicast_reaches_its_destination_alone,
         invalid_text_costs_an_error_and_not_the_connection,
+        list_in_a_variant_needs_its_type,
         subscriber_outlives_other_connections,
         foreign_listener_reads_the_signal
     ].
@@ -177,6 +179,28 @@ invalid_text_costs_an_error_and_not_the_connection(Config) ->
     ),
     emit(EConn, {[string, object_path], [<<"hé"/utf8>>, <<"/A_1/b">>]}, []),
     ?assertEqual({<<"hé"/utf8>>, <<"/A_1/b">>}, next_signal(RConn)).
+
+%% Taken for text, the first list would arrive as the string `ab'. It is refused, as
+%% the others are, and the first signal to arrive is the one whose type is stated.
+list_in_a_variant_needs_its_type(Config) ->
+    {RConn, RBus, _RName} = ?config(receiver, Config),
+    {EConn, _EBus, _EName} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+    Types = [{dict, string, variant}],
+    List = [<<"a">>, <<"b">>],
+    lists:foreach(
+        fun(Bare) ->
+            Signal = dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {Types, [#{<<"k">> => Bare}]}),
+            ?assertEqual(
+                {error, {marshal, {invalid_parameters, Types}}},
+                dbus_connection:send(EConn, Signal)
+            )
+        end,
+        [List, [], "abc"]
+    ),
+    Stated = #dbus_variant{type = {array, string}, value = List},
+    emit(EConn, {Types, [#{<<"k">> => Stated}]}, []),
+    ?assertEqual(#{<<"k">> => List}, next_signal(RConn)).
 
 %% Connections of one VM have nothing in common. One that its supervisor shuts
 %% down, then one that is killed, leave the receiver as it was: the same

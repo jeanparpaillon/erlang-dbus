@@ -123,14 +123,22 @@ is `a{vv}`. The caller states the type:
 of the keys, and an error can become a success later without breaking anyone,
 where the contrary cannot.
 
-A bare binary in a variant is a `string`, and so is a list, at any depth. Bytes
-need their type, `{array, byte}`: without it, those that are not a valid string
-are refused (§3.5), and the others are sent as one.
+A bare binary in a variant is a `string`, at any depth. Bytes need their type,
+`{array, byte}`: without it, those that are not a valid string are refused (§3.5),
+and the others are sent as one.
 
 **Decided on 2026-12-19 (task 6.20):** it was `{array, byte}`, which a peer that
 expects a string refuses or ignores, with no error here. A binary is a string
 everywhere else in the API, and a bare atom was already sent as one. So it is not
 refused, as a map is: its type is not a guess.
+
+A bare list in a variant is refused, at any depth. The caller states its type,
+`{array, string}` for one of strings, and writes text as a binary.
+
+**Decided on 2026-12-19 (task 6.21):** a list was taken for text, so that
+`[<<"a">>, <<"b">>]` was sent as the string `ab`. Accepting flat text alone would
+leave `[]` and `[1, 2]`, which are text too, and a type chosen from the elements
+would change with them. As for a map, the error can become a success later.
 
 ### 3.5 The encoder writes only strings and paths the bus accepts
 

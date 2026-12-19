@@ -117,7 +117,7 @@ A variant carries its type with it. It is stated with
 | Value | Type |
 |---|---|
 | `true`, `false` | `boolean` |
-| any other atom, a binary, a list | `string` |
+| any other atom, a binary | `string` |
 | a float | `double` |
 | a negative integer | the first of `int16`, `int32` and `int64` that holds it |
 | any other integer | `uint16` below 32768, then `uint32`, then `uint64` |
@@ -131,12 +131,14 @@ refused, or sent as a string when they happen to be a valid one.
 #dbus_variant{type = {array, byte}, value = <<255, 0>>}
 ```
 
-A map has no type of its own, since the type of its keys would be a guess: it is
-refused, and so is the empty tuple, a struct having at least one field. State
-the type of a map:
+A map and a list have no type of their own. That of the keys of a map would be a
+guess, and a list may be text or an array: `[]` is both. They are refused, and so
+is the empty tuple, a struct having at least one field. State the type of a map or
+of a list, and write text as a binary:
 
 ```erlang
 #dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => 1}}
+#dbus_variant{type = {array, string}, value = [<<"a">>, <<"b">>]}
 ```
 """.
 -spec marshal_message(dbus_message()) -> binary().
@@ -398,8 +400,6 @@ marshal(variant, false = Value, Pos) ->
     marshal_variant(boolean, Value, Pos);
 marshal(variant, Value, Pos) when is_float(Value) ->
     marshal_variant(double, Value, Pos);
-marshal(variant, Value, Pos) when is_list(Value) ->
-    marshal(variant, list_to_binary(Value), Pos);
 marshal(variant, Value, Pos) when is_atom(Value) ->
     marshal_variant(string, atom_to_binary(Value, utf8), Pos);
 marshal(variant, Value, Pos) ->
@@ -462,10 +462,12 @@ infer_type(Value) when is_tuple(Value) ->
     infer_struct(tuple_to_list(Value));
 infer_type(Value) when is_atom(Value) ->
     string;
-infer_type(Value) when is_list(Value) ->
-    string;
 %% A map is one of these. The type of its keys would be a guess, and `a{vv}',
 %% which says nothing of them, is no valid signature.
+%%
+%% So is a list. Taken for text, one of strings is joined into a string that nobody
+%% wrote. Nothing in the value tells the two apart: `[]' is no string and no array
+%% more than the other, and `[1, 2]' is text as well.
 infer_type(Value) ->
     error({marshaling, variant, Value}).
 
@@ -1654,8 +1656,6 @@ inferred_type_test_() ->
             {-1, <<"n">>},
             {1, <<"q">>},
             {<<"abc">>, <<"s">>},
-            {"abc", <<"s">>},
-            {{"abc"}, <<"(s)">>},
             {{true, 'a.B', 1.5, -1, 1, <<"abc">>, {1}}, <<"(bsdnqs(q))">>},
             {{#dbus_variant{type = uint32, value = 1}}, <<"(v)">>}
         ]
@@ -1689,7 +1689,27 @@ no_type_to_infer_test_() ->
         ?_assertError({marshaling, variant, #{a := 1}}, marshal(variant, #{a => 1}, 0)),
         ?_assertError({marshaling, variant, #{}}, marshal(variant, {1, #{}}, 0)),
         ?_assertError({bad_signature, empty_struct}, marshal(variant, {}, 0)),
-        ?_assertError({bad_signature, empty_struct}, marshal(variant, {1, {}}, 0))
+        ?_assertError({bad_signature, empty_struct}, marshal(variant, {1, {}}, 0)),
+        [
+            [
+                ?_assertError({marshaling, variant, List}, marshal(variant, List, 0)),
+                ?_assertError({marshaling, variant, List}, marshal(variant, {1, List}, 0))
+            ]
+         || List <- ["abc", [<<"a">>, <<"b">>], [1, 2], []]
+        ]
+    ].
+
+list_of_a_stated_type_test_() ->
+    [
+        ?_assertMatch(
+            {ok, {List}, <<>>, _},
+            through([variant], [#dbus_variant{type = {array, Type}, value = List}])
+        )
+     || {Type, List} <- [
+            {string, [<<"a">>, <<"b">>]},
+            {string, []},
+            {uint32, [1, 2]}
+        ]
     ].
 
 map_of_a_stated_type_test() ->

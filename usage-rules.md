@@ -28,8 +28,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   the path. `dbus_signal:build/4` takes the path, the interface, then the member.
 - Types and arguments are two lists of the same length, even for one: `{[string], [<<"a">>]}`.
 - State the type of a variant: `#dbus_variant{type = uint32, value = 1}`. Without it, a binary is sent as a string,
-  an integer with the type its size suggests, and a map is refused. Bytes need `{array, byte}`. A received variant
-  is its bare value; `dbus_message:get_typed_args/1` keeps the type.
+  an integer with the type its size suggests, and a map or a list is refused, `"text"` included. Bytes need
+  `{array, byte}`. A received variant is its bare value; `dbus_message:get_typed_args/1` keeps the type.
 - Read the arguments of any message with `dbus_message:get_args/1`, always a list, and its header with
   `dbus_message:find_field/2` and the `?FIELD_*` macros of `dbus/include/dbus.hrl`.
 

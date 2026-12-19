@@ -101,9 +101,13 @@
 	  #dbus_variant{type = {dict, string, variant}, value = Map}, and a
 	  struct with no field or a dict whose key is not of a basic type is
 	  refused (#90)
-	- A binary or a list given without a type in a variant is sent as a
-	  string, where it was an array of bytes. To send bytes, state it:
+	- A binary given without a type in a variant is sent as a string, where
+	  it was an array of bytes. To send bytes, state it:
 	  #dbus_variant{type = {array, byte}, value = Bytes} (#116)
+	- A list in a variant needs its type, as in
+	  #dbus_variant{type = {array, string}, value = List}, and text is
+	  written as a binary. Without it the list is refused, where 1.0.0-rc.1
+	  joined it into a string, and [<<"a">>, <<"b">>] was sent as ab (#118)
 	- sasl and xmerl are no longer started with dbus, which uses neither:
 	  an application that does lists them itself (#107)
 	- OTP 27 is required, and rebar3 refuses an older one (#107)

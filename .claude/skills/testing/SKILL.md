@@ -43,8 +43,9 @@ From `docs/wire-format.md`, §3.
 - An integer out of the range of its type is refused, not truncated.
 - The type a bare non-negative integer gets in a variant does not change: peers
   see it.
-- A bare binary or list in a variant is a `string`. Bytes state `{array, byte}`.
-- A bare map in a variant is refused. No type is guessed for it.
+- A bare binary in a variant is a `string`. Bytes state `{array, byte}`.
+- A bare map or list in a variant is refused, `"abc"` included. No type is guessed
+  for it.
 - A message of an unknown type is dropped by the connection, not by the
   decoder, and `get_type/1` gets no new answer.
 - What is *invalid* in content (sizes, paths, names, UTF-8, type 0, serial 0)
