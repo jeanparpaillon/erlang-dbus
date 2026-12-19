@@ -610,11 +610,14 @@ start_tcp_daemon(Exe, Config) ->
             {line, 4096}
         ]
     ),
+    %% Its pid, and not the port: the port closes with this process, which has ended
+    %% when `end_per_group/2' runs, and the daemon does not stop with it.
+    Daemon = erlang:port_info(Port, os_pid),
     case daemon_address(Port) of
         {ok, Address} ->
-            [{address, Address}, {daemon, Port} | Config];
+            [{address, Address}, {daemon, Daemon} | Config];
         {error, Reason} ->
-            stop_tcp_daemon(Port),
+            stop_tcp_daemon(Daemon),
             {skip, lists:flatten(io_lib:format("no tcp dbus-daemon: ~p", [Reason]))}
     end.
 
@@ -635,16 +638,8 @@ daemon_address(Port) ->
 
 stop_tcp_daemon(undefined) ->
     ok;
-stop_tcp_daemon(Port) ->
-    case erlang:port_info(Port, os_pid) of
-        {os_pid, OsPid} -> _ = os:cmd("kill " ++ integer_to_list(OsPid));
-        undefined -> ok
-    end,
-    try
-        erlang:port_close(Port)
-    catch
-        error:badarg -> ok
-    end,
+stop_tcp_daemon({os_pid, OsPid}) ->
+    _ = os:cmd("kill " ++ integer_to_list(OsPid)),
     ok.
 
 daemon_config() ->
