@@ -50,6 +50,9 @@
 	  and a #dbus_variant{} was sent as a struct of its own fields (#90)
 	- A message of a type the specification does not define stopped the
 	  connection: it is ignored, and its descriptors are closed (#91)
+	- The types of dbus:get_conn/1 and get_proxy/1 say that they may answer
+	  undefined or restarting, and Dialyzer no longer refuses the options
+	  given to start_link/2, whose type was opaque (#94)
 
 	Breaking, for code written against earlier commits of this branch:
 	- A subscriber no longer receives method calls: export the path

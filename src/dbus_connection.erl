@@ -111,9 +111,10 @@ to `send/2` are still open here when it returns.
 -type export_kind() :: exact | subtree.
 
 -type connection() :: gen_server:server_ref().
--opaque option() ::
+%% Not opaque: a caller writes these options itself, and Dialyzer refuses a term
+%% built outside the module of an opaque type.
+-type option() ::
     {server_ref, gen_server:server_ref()}
-    | {scope, atom()}
     %% Per-mechanism context, key is module name
     | {auth_ctx, map()}.
 

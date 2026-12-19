@@ -50,11 +50,34 @@ start_link(Address, ConnOpts) ->
             {error, Reason}
     end.
 
--spec get_conn(address()) -> gen_server:server_ref().
+-doc """
+The connection to a bus that `start_link/1,2` was called for, under the same
+`Address`.
+
+It is not always a pid:
+
+- `undefined`: there is none. `start_link/1,2` was not called for this address,
+  or the supervisor it started has stopped.
+- `restarting`: the connection ended, and the attempt to make it again failed.
+  The supervisor is about to try once more, or to give up.
+
+While the connection is being made again, this call waits for the outcome.
+
+The pid is that of one connection, and the next one has another. Exports, names
+and match rules go with it too: ask again after a restart, rather than keep it.
+""".
+-spec get_conn(address()) -> pid() | undefined | restarting.
 get_conn(Address) ->
     get_children(Address, dbus_connection).
 
--spec get_proxy(address()) -> gen_server:server_ref().
+-doc """
+The proxy of a bus that `start_link/1,2` was called for, under the same
+`Address`. It is what the functions of `m:dbus_bus` take.
+
+It is not always a pid, for the reasons `get_conn/1` gives. It is also
+`undefined` while the connection is `restarting`, since it is started after it.
+""".
+-spec get_proxy(address()) -> pid() | undefined | restarting.
 get_proxy(Address) ->
     get_children(Address, dbus_bus).
 
@@ -212,6 +235,12 @@ system_fallback_test() ->
 
 given_address_is_left_alone_test() ->
     ?assertEqual(<<"unix:path=/tmp/given">>, resolve_address(<<"unix:path=/tmp/given">>)).
+
+%% Not an exit: a caller asks before the bus is started, or after it is gone.
+no_bus_started_test() ->
+    Address = <<"unix:path=/tmp/dbus-test-never-started">>,
+    ?assertEqual(undefined, get_conn(Address)),
+    ?assertEqual(undefined, get_proxy(Address)).
 
 %% `false' for a variable that must not be set.
 with_env(Name, Value, Fun) ->

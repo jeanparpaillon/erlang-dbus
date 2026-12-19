@@ -184,6 +184,9 @@ Do not assume these exist; each has an open GitHub issue.
 
 ## Conventions
 
+- `docs/public-api.md` lists what is public and what 1.0.0 promises of it. An
+  export added to a public module, or a change of one it names, changes that
+  page; any other module is internal.
 - Names, paths, interfaces and members are **binaries**, not atoms or strings.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
   A body given to a builder is always the list of its arguments, and

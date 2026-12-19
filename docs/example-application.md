@@ -196,17 +196,17 @@ the whole message to a caller that wants them.
 ### 4.3 Smaller
 
 - `dbus:get_conn/1` and `get_proxy/1` can answer `undefined` or `restarting`,
-  and their type, `gen_server:server_ref()`, does not say so. Fixed with 9.1.
+  and their type, `gen_server:server_ref()`, did not say so. Fixed by 9.1.
 - Descriptors are given to a message by updating its record,
   `Call#dbus_message{fds = [Fd]}`. It is documented, and works. No builder takes
   them. Left as it is: an option can be added after 1.0.0.
 
-## 5. The public API
+## 5. The public API, and the example
 
-Task 9.1 moves this list to `docs/public-api.md`, where #85 reads it. A module
-not named here is internal, and may change in any release.
+[public-api.md](public-api.md) says what is public, and what that promises. This
+is what the example uses of it, and why it leaves the rest.
 
-| Module | Used by the example | Public, not used, and why |
+| Module | Used by the example | Not used, and why |
 |---|---|---|
 | `dbus` | `start_link/1`, `get_conn/1`, `get_proxy/1` | `start_link/2`: no option is needed. `stop/1`: the supervisor stops it |
 | `dbus_bus` | `request_name/3`, `add_match/2`, `remove_match/2` | `request_name/2`: `/3` with no option. `start_link/2`: done by `dbus` |
@@ -216,16 +216,12 @@ not named here is internal, and may change in any release.
 | `dbus_method_call` | `build/4` | `build/2,3`: shorter forms. `no_reply_expected/1`: `reply/3` reads it |
 | `dbus_method_return` | `build/3` | `cast/1`: done by `dbus_rpc` |
 | `dbus_error` | `build/3`, `unknown_object/1`, `unknown_interface/1`, `unknown_method/1` | `cast/1`: done by `dbus_rpc` |
-| `dbus_signal` | `build/4` | `build/5`: a signal to one destination. `cast/1` |
+| `dbus_signal` | `build/4` | `build/5`: a signal to one destination |
 | `dbus_message` | `find_field/2`, `get_args/1`, `fd/2` | `find_field/3`, `get_body/1`, `get_type/1`, `get_serial/1` |
 | `dbus_match` | the type `rule/0` | `to_binary/1`: done by `dbus_bus` |
 | `dbus_fd` | `close/1` | `dup/1`: no descriptor is kept past its message |
 | `dbus_address` | | `parse/1`, `escape/1`, `unescape/1`: for a connection without `dbus` |
 | `dbus.hrl` | the `FIELD_*` and `DBUS_ERROR_*` macros, `#dbus_message.fds` | `#dbus_variant{}`: no variant here |
-
-Exported, but internal even in these modules: `dbus_message:set_serial/2` and
-`reply_fields/1`, `dbus_address:scheme/1`, and the callbacks of `gen_server` and
-`supervisor`.
 
 ## 6. Checked against the model
 
@@ -256,7 +252,7 @@ in `examples/checksum`:
 - **It fails without a bus**, where the suites of the library skip. It has no
   other purpose, and a skipped run would pass CI.
 - One case compares the calls the two applications make into `dbus`, read with
-  `xref`, with the exports of the modules of §5. A function neither called nor
+  `xref`, with the exports of the public modules. A function neither called nor
   on the list of exceptions fails the case, so a new public function has to be
   used or explained.
 
@@ -292,6 +288,6 @@ Workstream 9, *Example application*.
 
 - **9.2 and 9.3 come before the example.** Both are easier to change before
   1.0.0, and the example would otherwise teach a workaround for each.
-- **The list of §5 is what 1.0.0 promises**, `dbus_address` and
+- **The list of [public-api.md](public-api.md) is what 1.0.0 promises**, `dbus_address` and
   `dbus_connection:start_link/1,2` included: they are how a connection is made
   without `dbus`.

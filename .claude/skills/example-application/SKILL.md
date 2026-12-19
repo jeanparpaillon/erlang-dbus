@@ -44,7 +44,7 @@ From `docs/example-application.md`.
   supervisor starts it again.
 - `dbus_rpc:call/2,3` keeps its result. Descriptors are returned by
   `call_message/2,3`.
-- The list of §5 is the promise of 1.0.0. `dbus_bus` gets no new function.
+- The list of `docs/public-api.md` is the promise of 1.0.0. `dbus_bus` gets no new function.
 - Out of scope: the guide (#85), the package from Hex (#82), introspection and
   properties (ex_dbus).
 
