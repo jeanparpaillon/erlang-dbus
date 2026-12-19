@@ -91,7 +91,12 @@ all() ->
 init_per_suite(Config) ->
     case os:getenv("DBUS_SESSION_BUS_ADDRESS") of
         false -> ct:fail("no session bus: run `dbus-run-session -- rebar3 ct'");
-        _ -> Config
+        _ -> ok
+    end,
+    %% An older one refuses the argument of `Submit'.
+    case busctl_version() of
+        {ok, Version} when Version >= 257 -> Config;
+        Other -> ct:fail("busctl of systemd 257 or later is needed: ~p", [Other])
     end.
 
 end_per_suite(_Config) ->
@@ -513,6 +518,16 @@ ended(Job) ->
     {ok, _} = checksum_client:result(Job, ?TIMEOUT),
     {ok, _} = checksum_client:result(Job, ?TIMEOUT),
     Job.
+
+%% The first line is `systemd 259 (259.9)'.
+busctl_version() ->
+    case os:cmd("busctl --version") of
+        "systemd " ++ Version ->
+            {Major, _} = string:to_integer(Version),
+            {ok, Major};
+        Other ->
+            {error, Other}
+    end.
 
 busctl(Path, Args) ->
     Command = io_lib:format("busctl --user call ~s ~s ~s ~s 2>&1", [?NAME, Path, ?NAME, Args]),

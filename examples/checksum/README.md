@@ -8,7 +8,8 @@ open it.
 ## Run the service
 
 You need a session bus, which a desktop session has, OTP 27 or later, `rebar3`, a C
-compiler, and `busctl`, which comes with systemd. In this directory:
+compiler, and the `busctl` of systemd 257 or later: an older one does not send file
+descriptors. In this directory:
 
 ```sh
 rebar3 shell --apps checksum_service
