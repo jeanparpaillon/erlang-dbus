@@ -1,11 +1,11 @@
-# A checksum service
+# A checksum service, and its client
 
-A D-Bus service written with [`dbus`](../../README.md), as an application of your
-own would be. It computes the SHA-256 of what it reads from a file descriptor:
+A D-Bus service and a client of it, written with [`dbus`](../../README.md) as
+applications of your own would be. The service computes the SHA-256 of what it reads from a file descriptor:
 the caller opens the file, and the service needs neither its path nor the right to
 open it.
 
-## Run it
+## Run the service
 
 You need a session bus, which a desktop session has, OTP 27 or later, `rebar3`, a C
 compiler, and `busctl`, which comes with systemd. In this directory:
@@ -38,10 +38,69 @@ busctl --user call org.example.Checksum /org/example/Checksum/jobs/1 \
 ```
 
 Where there is no session bus, `dbus-run-session -- bash` starts a shell with one.
+The other terminals need its address: `echo $DBUS_SESSION_BUS_ADDRESS` there, and
+`export` it in each.
+
+## Run the client
+
+Leave the service running, and start the client in another terminal:
+
+```sh
+rebar3 shell --apps checksum_client
+```
+
+The prompt comes first, and the client is ready after `===> Booted checksum_client`.
+
+**A complete exchange.** The client opens the file, submits it, waits for the
+result and forgets the job:
+
+```erlang
+checksum_client:file("README.md").
+```
+
+**A timeout.** The same steps, one at a time. Until the writing end is closed, the
+service cannot know that there is nothing more to read:
+
+```erlang
+{Writer, Reader} = checksum_pipe:open().
+{ok, Job} = checksum_client:submit(Reader).
+checksum_client:result(Job, 1000).
+```
+
+This is `{error,timeout}`. The job is still there, and has a result once the content
+is complete:
+
+```erlang
+socket:send(Writer, "hello").
+socket:close(Writer).
+checksum_client:result(Job, 1000).
+```
+
+**A signal.** Ask for the `Finished` of every job:
+
+```erlang
+checksum_client:watch().
+```
+
+Submit a file from a third terminal, with the first `busctl` command above. The
+client did not submit it, and knows its checksum:
+
+```erlang
+checksum_client:finished().
+checksum_client:unwatch().
+```
+
+**A refusal.** Stop the service, with `q().` in its shell. The bus answers in its
+place:
+
+```erlang
+checksum_client:running().
+checksum_client:file("README.md").
+```
 
 ## Read it
 
-In [`apps/checksum_service/src`](apps/checksum_service/src):
+The service, in [`apps/checksum_service/src`](apps/checksum_service/src):
 
 1. `checksum_service_sup.erl`: where the connection to the bus goes in a
    supervision tree.
@@ -50,14 +109,23 @@ In [`apps/checksum_service/src`](apps/checksum_service/src):
    module has the interface.
 3. `checksum_reader.erl`: reading a file descriptor, and closing it.
 
+The client, in [`apps/checksum_client/src`](apps/checksum_client/src):
+
+1. `checksum_client.erl`: calling methods, with and without waiting for an answer,
+   and receiving signals.
+2. `checksum_pipe.erl`: where the descriptor that is sent comes from.
+
 What it shows:
 
 - **An answer that comes later.** `Result` waits for the job to end, and the service
   answers other calls meanwhile.
 - **A subtree.** One process serves every job, and the jobs come and go.
+- **Calls are made where the answer is waited for**, in the process that calls the
+  function. The process of the client only receives.
 - **A lost connection.** The service ends with it, and its supervisor starts it
   again: the objects and the name are back on the next one. **The jobs are not.**
-  They were in the state of the process that ended.
+  They were in the state of the process that ended. The client comes back too, and
+  has to `watch/0` again.
 - **Descriptors are closed.** The ones a refused call carries too: they are open in
   this VM from the moment the call is delivered.
 
@@ -70,12 +138,12 @@ answer `Introspect` for you.
 dbus-run-session -- rebar3 ct
 ```
 
-The suite runs the service in a second VM, on a bus of its own. Without a bus, it
+The suite runs the client, and the service in a second VM, on a bus of their own. Without a bus, it
 fails.
 
 ## Start from it
 
-Copy the directory, remove `_checkouts`, which is a link to this repository, and
+Copy the directory, remove the application you do not need, remove `_checkouts`, which is a link to this repository, and
 say in `rebar.config` where `dbus` comes from:
 
 ```erlang

@@ -131,7 +131,7 @@ of supervisor. Its functions are the ones a user runs in a shell:
 | Function | Shows |
 |---|---|
 | `file/1` | A complete exchange: `Submit` with a descriptor, then `Result`, then `Forget` sent with `no_reply_expected` |
-| `submit/1`, `result/2` | The two steps apart, with a timeout |
+| `submit/1`, `result/2`, `forget/1` | The steps apart, with a timeout |
 | `watch/0`, `unwatch/0` | `add_match/2` and `remove_match/2` for `Finished`, by path namespace |
 | `finished/0` | What `handle_dbus_signal/2` collected, asked with `dbus_proxy:call/2` |
 | `running/0` | A method of the bus that `dbus_bus` does not wrap, `NameHasOwner`, called with `dbus_rpc` |
@@ -142,9 +142,13 @@ of supervisor. Its functions are the ones a user runs in a shell:
   subscribed to a connection gets what any rule matched.
 - **Where the descriptor comes from.** OTP documents no way to get the
   descriptor of an open *file*, but `socket:getopt(Socket, {otp, fd})` gives a
-  socket's. The client makes a pair of connected `local` sockets, passes one
-  end and writes the content into the other. The sender closes its copy once
-  the message is sent.
+  socket's. `checksum_pipe` makes a pair of connected `local` sockets. `submit/1`
+  passes one end and closes its copy once the message is sent; the content is
+  written to the other.
+- **The rule of `watch/0` names its sender.** Any program can send a signal with
+  this interface, and only the bus knows who has the name.
+- **`watch/0` is not repeated after a lost connection.** The process that asked is
+  the caller, not the client, and it is the one to ask again.
 
 ### 3.4 When the connection is lost
 
@@ -211,6 +215,18 @@ the whole message to a caller that wants them.
   `Call#dbus_message{fds = [Fd]}`. It is documented, and works. No builder takes
   them. Left as it is: an option can be added after 1.0.0.
 
+### 4.4 Found while writing it
+
+For 9.7 to fix, file or accept.
+
+- **A service has to close the descriptors of every call**, the ones it refuses
+  included. Nothing reminds it, and a caller that adds one to each call exhausts
+  those of the service.
+- **Nobody can close the descriptors of a signal.** It goes to every subscriber
+  with the same descriptors, and `dbus` always has one, `dbus_bus`. A subscriber
+  that closes them closes those of the others, and `dbus_proxy` does not say
+  whose they are.
+
 ## 5. The public API, and the example
 
 [public-api.md](public-api.md) says what is public, and what that promises. This
@@ -220,7 +236,7 @@ is what the example uses of it, and why it leaves the rest.
 |---|---|---|
 | `dbus` | `start_link/1`, `get_conn/1`, `get_proxy/1` | `start_link/2`: no option is needed. `stop/1`: the supervisor stops it |
 | `dbus_bus` | `request_name/3`, `add_match/2`, `remove_match/2` | `request_name/2`: `/3` with no option. `start_link/2`: done by `dbus` |
-| `dbus_connection` | `export/2,3`, `send/2`, `reply/3` | `subscribe/1`: done by `dbus_proxy`. `start_link/1,2`, `stop/1`, `get_guid/1`: for a connection without `dbus`. `unexport/2`: exports end with their process. `children/2`: for introspection |
+| `dbus_connection` | `export/2,3`, `send/2`, `reply/3`, the type `connection/0` | `subscribe/1`: done by `dbus_proxy`. `start_link/1,2`, `stop/1`, `get_guid/1`: for a connection without `dbus`. `unexport/2`: exports end with their process. `children/2`: for introspection |
 | `dbus_proxy` | `start_link/4`, `call/2`, `rpc_call/2,3`, the callbacks | `call/3`, `get_conn/1`, `stop/1` |
 | `dbus_rpc` | `call/2` | `call/3`: used through `rpc_call/3`. `call_message/2,3`: no method here returns a descriptor |
 | `dbus_method_call` | `build/4` | `build/2,3`: shorter forms. `no_reply_expected/1`: `reply/3` reads it |

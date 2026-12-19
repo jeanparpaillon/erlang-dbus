@@ -1,0 +1,9 @@
+{application, checksum_client, [
+    {description, "Asks org.example.Checksum for the SHA-256 of files, over D-Bus"},
+    {vsn, "0.1.0"},
+    {registered, [checksum_client_sup, checksum_client]},
+    {mod, {checksum_client_app, []}},
+    {applications, [kernel, stdlib, crypto, dbus]},
+    {env, []},
+    {modules, []}
+]}.

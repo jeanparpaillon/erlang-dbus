@@ -1,9 +1,9 @@
 -module(checksum_SUITE).
 -moduledoc """
-The service on a real bus, called from outside.
+The service and the client on a real bus, each in a VM of its own, as for a user.
 
-The service runs in a VM of its own, as it does for a user, and there is one per
-case. The case calls it over the session bus, with `busctl` or with `dbus`.
+The client is in this one, and its connection is also the one a case makes its own
+calls on. There is a new service for each case, which `busctl` calls too.
 
 Both VMs find the bus in their environment. There has to be one:
 
@@ -28,6 +28,14 @@ Without it the suite fails. It does not skip: to run on a bus is all it is for.
 ]).
 
 -export([
+    client_asks_for_a_file/1,
+    client_gives_up_and_asks_again/1,
+    client_watches_the_jobs_of_others/1,
+    client_collects_nothing_else/1,
+    client_watches_the_service_only/1,
+    client_hears_of_a_missing_service/1,
+    client_comes_back_on_a_new_connection/1,
+    client_leaves_no_descriptor_open/1,
     busctl_submits_a_file/1,
     result_waits_for_the_end/1,
     finished_is_announced/1,
@@ -41,7 +49,7 @@ Without it the suite fails. It does not skip: to run on a bus is all it is for.
     service_comes_back_on_the_same_connection/1
 ]).
 
-%% Called in the VM of the service.
+%% Called in the VM of the service too.
 -export([descriptors/0, kill_connection/0, kill_service/0]).
 
 -define(NAME, <<"org.example.Checksum">>).
@@ -53,6 +61,14 @@ suite() ->
 
 all() ->
     [
+        client_asks_for_a_file,
+        client_gives_up_and_asks_again,
+        client_watches_the_jobs_of_others,
+        client_collects_nothing_else,
+        client_watches_the_service_only,
+        client_hears_of_a_missing_service,
+        client_comes_back_on_a_new_connection,
+        client_leaves_no_descriptor_open,
         busctl_submits_a_file,
         result_waits_for_the_end,
         finished_is_announced,
@@ -76,25 +92,129 @@ init_per_suite(Config) ->
 end_per_suite(_Config) ->
     ok.
 
+init_per_testcase(client_hears_of_a_missing_service, Config) ->
+    {ok, _} = application:ensure_all_started(checksum_client),
+    Config;
 init_per_testcase(_Case, Config) ->
-    {ok, _} = dbus:start_link(session),
+    {ok, _} = application:ensure_all_started(checksum_client),
     Vm = start_vm(),
     {ok, _} = start_service(Vm),
     [{vm, Vm} | Config].
 
 end_per_testcase(_Case, Config) ->
-    ok = peer:stop(?config(vm, Config)),
-    ok = dbus:stop(session).
+    case ?config(vm, Config) of
+        undefined -> ok;
+        Vm -> ok = peer:stop(Vm)
+    end,
+    ok = application:stop(checksum_client).
 
 %%%
-%%% Cases
+%%% Cases: the client
 %%%
 
-%% More than one read's worth, so that the checksum is of all of them.
+%% More than a socket holds, so that it is written while it is read.
+client_asks_for_a_file(Config) ->
+    ?assert(checksum_client:running()),
+    {File, Content} = a_file(Config),
+    ?assertEqual({ok, sha256(Content)}, checksum_client:file(File)),
+    %% The job was forgotten.
+    ?assertMatch(
+        {error, {?DBUS_ERROR_UNKNOWN_OBJECT, _}},
+        checksum_client:result(<<?PATH/binary, "/jobs/1">>, ?TIMEOUT)
+    ),
+    ?assertEqual({error, enoent}, checksum_client:file(File ++ ".missing")).
+
+%% The job cannot have ended, so the timeout may be as short as one likes. The last
+%% `result/2' is a round trip: the reply to the first one was sent before its own.
+client_gives_up_and_asks_again(_Config) ->
+    {Job, Writer} = submit_open(),
+    ?assertEqual({error, timeout}, checksum_client:result(Job, 1)),
+    ok = socket:send(Writer, <<"content">>),
+    ok = socket:close(Writer),
+    ?assertEqual({ok, sha256(<<"content">>)}, checksum_client:result(Job, ?TIMEOUT)),
+    ?assertEqual({ok, sha256(<<"content">>)}, checksum_client:result(Job, ?TIMEOUT)),
+    ?assertEqual({messages, []}, process_info(self(), messages)).
+
+%% `busctl' submits. See `ended/1' for why nothing is waited for.
+client_watches_the_jobs_of_others(Config) ->
+    {File, Content} = a_file(Config),
+    ok = checksum_client:watch(),
+    "o \"/org/example/Checksum/jobs/1\"" = busctl(?PATH, "Submit h 3 3<" ++ File),
+    First = ended(<<?PATH/binary, "/jobs/1">>),
+    ?assertEqual([{First, sha256(Content)}], checksum_client:finished()),
+    ok = checksum_client:unwatch(),
+    "o \"/org/example/Checksum/jobs/2\"" = busctl(?PATH, "Submit h 3 3<" ++ File),
+    _ = ended(<<?PATH/binary, "/jobs/2">>),
+    ?assertEqual([], checksum_client:finished()).
+
+%% Another user of the same connection asks for more. The bus sends a connection its
+%% own signals too, and in order: they are all here when it answers `running/0'.
+client_collects_nothing_else(_Config) ->
+    Conn = dbus:get_conn(session),
+    ok = dbus_bus:add_match(dbus:get_proxy(session), [{type, signal}, {path, ?PATH}]),
+    ok = dbus_connection:subscribe(Conn),
+    Signals = [
+        {<<"org.example.Other">>, <<"Finished">>, {[string], [<<"interface">>]}},
+        {?NAME, <<"Started">>, {[string], [<<"member">>]}},
+        {?NAME, <<"Finished">>, {[], []}},
+        {?NAME, <<"Finished">>, {[string], [<<"first">>]}},
+        {?NAME, <<"Finished">>, {[string], [<<"second">>]}}
+    ],
+    [
+        {ok, _} = dbus_connection:send(Conn, dbus_signal:build(?PATH, Interface, Member, Args))
+     || {Interface, Member, Args} <- Signals
+    ],
+    true = checksum_client:running(),
+    ?assertEqual([{?PATH, <<"first">>}, {?PATH, <<"second">>}], checksum_client:finished()),
+    %% All of them did reach this connection.
+    [
+        receive
+            {dbus, Conn, signal, _, _} -> ok
+        after 0 -> ct:fail(no_signal)
+        end
+     || _ <- Signals
+    ].
+
+%% A `Finished' that the service did not send, on the path of a job. The bus would have
+%% sent it back before it answers `running/0'.
+client_watches_the_service_only(_Config) ->
+    ok = checksum_client:watch(),
+    Forged = dbus_signal:build(
+        <<?PATH/binary, "/jobs/1">>, ?NAME, <<"Finished">>, {[string], [<<"forged">>]}
+    ),
+    {ok, _} = dbus_connection:send(dbus:get_conn(session), Forged),
+    true = checksum_client:running(),
+    ?assertEqual([], checksum_client:finished()).
+
+client_hears_of_a_missing_service(Config) ->
+    {File, _Content} = a_file(Config),
+    ?assertNot(checksum_client:running()),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.ServiceUnknown">>, _}}, checksum_client:file(File)
+    ).
+
+client_comes_back_on_a_new_connection(Config) ->
+    {File, Content} = a_file(Config),
+    Client = whereis(checksum_client),
+    ok = kill_connection(),
+    ok = restarted(checksum_client_sup, client, Client),
+    ?assertEqual({ok, sha256(Content)}, checksum_client:file(File)).
+
+%% The first one is not counted: it opens what is opened once.
+client_leaves_no_descriptor_open(Config) ->
+    {File, Content} = a_file(Config),
+    {ok, _} = checksum_client:file(File),
+    Before = descriptors(),
+    Expected = {ok, sha256(Content)},
+    [Expected = checksum_client:file(File) || _ <- lists:seq(1, 20)],
+    ?assertEqual(Before, descriptors()).
+
+%%%
+%%% Cases: the service
+%%%
+
 busctl_submits_a_file(Config) ->
-    File = filename:join(?config(priv_dir, Config), "file"),
-    Content = crypto:strong_rand_bytes(1_000_000),
-    ok = file:write_file(File, Content),
+    {File, Content} = a_file(Config),
     "o \"/org/example/Checksum/jobs/1\"" = busctl(?PATH, "Submit h 3 3<" ++ File),
     Result = busctl("/org/example/Checksum/jobs/1", "Result"),
     ?assertEqual("s \"" ++ binary_to_list(sha256(Content)) ++ "\"", Result).
@@ -275,17 +395,32 @@ kill_connection() ->
 kill_service() ->
     Pid = whereis(checksum_service),
     true = exit(Pid, kill),
-    restarted(Pid).
+    restarted(checksum_service_sup, service, Pid).
 
-restarted(Pid) ->
-    case lists:keyfind(service, 1, supervisor:which_children(checksum_service_sup)) of
-        {service, New, _, _} when is_pid(New), New =/= Pid -> ok;
-        _ -> restarted(Pid)
+%% The supervisor answers between two restarts, and not during one.
+restarted(Sup, Id, Pid) ->
+    case lists:keyfind(Id, 1, supervisor:which_children(Sup)) of
+        {Id, New, _, _} when is_pid(New), New =/= Pid -> ok;
+        _ -> restarted(Sup, Id, Pid)
     end.
 
 %%%
 %%% Calls
 %%%
+
+a_file(Config) ->
+    File = filename:join(?config(priv_dir, Config), "file"),
+    Content = crypto:strong_rand_bytes(1_000_000),
+    ok = file:write_file(File, Content),
+    {File, Content}.
+
+%% Returns once the `Finished' of the job would be here. The first `Result' is
+%% answered just before the signal is sent, and the second one after. The bus keeps
+%% the order of a sender.
+ended(Job) ->
+    {ok, _} = checksum_client:result(Job, ?TIMEOUT),
+    {ok, _} = checksum_client:result(Job, ?TIMEOUT),
+    Job.
 
 busctl(Path, Args) ->
     Command = io_lib:format("busctl --user call ~s ~s ~s ~s 2>&1", [?NAME, Path, ?NAME, Args]),
@@ -306,28 +441,11 @@ submit(Content) ->
     ok = socket:close(Writer),
     Job.
 
-%% A job whose end is the caller's to decide: it comes when `Writer' is closed. The
-%% reading end is closed here once it is sent, the service having its own copy.
+%% A job whose end is the caller's to decide: it comes when `Writer' is closed.
 submit_open() ->
-    {Writer, Reader} = socket_pair(),
-    {ok, Fd} = socket:getopt(Reader, {otp, fd}),
-    Call = method_call(?PATH, <<"Submit">>, {[unix_fd], [0]}),
-    {ok, Job} = rpc(Call#dbus_message{fds = [Fd]}),
-    ok = socket:close(Reader),
+    {Writer, Reader} = checksum_pipe:open(),
+    {ok, Job} = checksum_client:submit(Reader),
     {Job, Writer}.
-
-%% The name is abstract, so that no file is left behind.
-socket_pair() ->
-    Name = io_lib:format("checksum-~s-~b", [os:getpid(), erlang:unique_integer([positive])]),
-    Address = #{family => local, path => iolist_to_binary([0, Name])},
-    {ok, Listener} = socket:open(local, stream),
-    ok = socket:bind(Listener, Address),
-    ok = socket:listen(Listener),
-    {ok, Writer} = socket:open(local, stream),
-    ok = socket:connect(Writer, Address),
-    {ok, Reader} = socket:accept(Listener, ?TIMEOUT),
-    ok = socket:close(Listener),
-    {Writer, Reader}.
 
 await_finished(Conn) ->
     receive
