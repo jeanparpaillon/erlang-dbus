@@ -21,7 +21,7 @@ plan and the same rules.
    | erlang-dbus | `docs/coding-agents.md` | 12.1 to 12.3 |
    | ex_dbus | `docs/coding-agents.md` | 13.1, 13.2 |
 
-3. The code that a rule is about. **The code wins over the table of §3.2**: it was checked
+3. The code that a rule is about. **The code wins over the table of §2.2**: it was checked
    on 2026-12-19, and both APIs move.
 
 ## Decided, not to reopen

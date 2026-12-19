@@ -25,6 +25,63 @@ compiler the build stops on `cc: not found`.
 This is a release candidate, and has to be named in full. `dbus` without a version gives
 0.8.0, whose API is another one, and `"~> 1.0"` finds nothing.
 
+# With a coding agent
+
+The package has a file of rules for coding agents, `usage-rules.md`: what is easy to get
+wrong, and that this is not the `dbus` 0.8 that an agent may know. It is that of the
+version your project depends on.
+
+## With rebar3
+
+In the `CLAUDE.md` at the root of your project, a line of its own:
+
+```markdown
+@_build/default/lib/dbus/usage-rules.md
+```
+
+The file is there once the dependencies are fetched. `_build` is not in git, so this
+comes first in each new clone:
+
+```sh
+rebar3 get-deps
+```
+
+For an agent that does not read `@`, say it in words, in its `AGENTS.md` for instance:
+
+```markdown
+Before you write code that uses `dbus`, read `_build/default/lib/dbus/usage-rules.md`.
+If it is not there, run `rebar3 get-deps`.
+```
+
+## With mix
+
+[usage_rules](https://hexdocs.pm/usage_rules) copies the rules into the `AGENTS.md` of the
+project, or into its `CLAUDE.md`, and leaves the rest of that file as it is. It is one more
+dependency, in `mix.exs`:
+
+```elixir
+{:dbus, "1.0.0-rc.2"},
+{:usage_rules, "~> 1.3", only: :dev, runtime: false}
+```
+
+and an entry in `project/0`:
+
+```elixir
+usage_rules: [file: "AGENTS.md", usage_rules: [:dbus]]
+```
+
+`dbus` has to be in the dependencies of the project itself: usage_rules does not read those
+of its dependencies.
+
+This shows what it is about to write, and asks. Run it again after an update of `dbus`:
+
+```sh
+mix deps.get
+mix usage_rules.sync
+```
+
+Where nobody can answer, as in a script, it needs `--yes`.
+
 # Example
 
 ```erlang

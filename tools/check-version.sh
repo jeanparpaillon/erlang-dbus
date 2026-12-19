@@ -21,6 +21,11 @@ for file in README.md examples/checksum/README.md examples/checksum/rebar.config
         status=1
     fi
 done
+# The same for mix, in "With a coding agent".
+if ! grep -qF "{:dbus, \"$vsn\"}" README.md; then
+    echo "src/dbus.app.src says $vsn, and the mix.exs of README.md does not depend on it" >&2
+    status=1
+fi
 if [ -n "${TAG:-}" ] && [ "$TAG" != "v$vsn" ]; then
     echo "src/dbus.app.src says $vsn, and the tag is $TAG instead of v$vsn" >&2
     status=1
