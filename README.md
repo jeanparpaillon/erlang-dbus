@@ -159,7 +159,12 @@ connection is restarted the exports are gone, as are the names: a process that
 serves an object watches the connection and exports again on the new one.
 
 A `dbus_proxy` callback module serves an object in the same way, by exporting
-its path in `init/2` and answering in `handle_dbus_method_call/2`.
+its path in `init/2` and answering in `handle_dbus_method_call/2`. The proxy does
+the watching: it stops when its connection ends. Start it under a supervisor,
+with a function that asks `dbus:get_conn/1` for the connection each time, and
+`init/2` exports and requests the name again on the new one. Being supervised
+after `dbus` is not enough by itself, because `dbus` restarts its connection
+without its own supervisor noticing.
 
 # Unix file descriptor passing
 

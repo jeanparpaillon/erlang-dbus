@@ -14,6 +14,8 @@
 	  two (#69)
 	- Answer org.freedesktop.DBus.Peer, Ping and GetMachineId, on every
 	  path of a connection (#51)
+	- A dbus_proxy callback module may have handle_info/2, which gets the
+	  messages that are not from the connection (#95)
 	- Emit signals: dbus_signal:build/4,5 builds a broadcast signal, or
 	  one for a single connection with {destination, Name} (#49)
 	- Support UNIX FD passing
@@ -64,6 +66,9 @@
 	  {ok, 1}: match the atom
 	- The module dbus_pubsub is removed: a connection holds its own
 	  subscribers
+	- A dbus_proxy stops when its connection ends, where it stayed and
+	  heard nothing more: start it under a supervisor, or stop it before
+	  its connection (#95)
 	- An integer out of the range of its type is refused, with
 	  {error, {marshal, {invalid_parameters, Types}}}, where a byte, an
 	  int64 or a uint64 was sent truncated: -1 as a byte was 255 (#89)

@@ -511,9 +511,12 @@ proxy_answers_failed_for_what_is_no_reply(Config) ->
     ?assertMatch({error, {?DBUS_ERROR_FAILED, _}}, call(Config, <<"NotAReply">>)),
     ?assertEqual({ok, <<"pong">>}, call(Config, <<"Ping">>)).
 
+%% Not linked to the case: it stops with its connection, which
+%% `end_per_testcase/2' stops, and would take that process with it.
 start_object(Config) ->
     {Conn, _Bus} = ?config(callee, Config),
     {ok, Proxy} = dbus_proxy:start_link(dbus_export_object, ?PATH, Conn, []),
+    true = unlink(Proxy),
     Proxy.
 
 %%%

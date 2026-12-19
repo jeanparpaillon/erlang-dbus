@@ -59,7 +59,11 @@ The types that these modules export are public.
 ## The callbacks of `dbus_proxy`
 
 `init/2`, `handle_dbus_method_call/2`, `handle_dbus_method_return/2`,
-`handle_dbus_error/2`, `handle_dbus_signal/2` and `handle_call/3`.
+`handle_dbus_error/2`, `handle_dbus_signal/2` and `handle_call/3`. Optional:
+`handle_info/2`.
+
+The options of `dbus_proxy:start_link/4`: `{server_ref, Ref}`. Any other is
+internal.
 
 ## The messages a process receives
 

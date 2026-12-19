@@ -105,7 +105,12 @@ init(#{
         },
         #{
             id => dbus_bus,
-            start => {dbus_bus, start_link, [ConnRef, {local, ProxyRef}]}
+            %% Not `dbus_bus:start_link/2': this one leaves it to the supervisor
+            %% to stop it with its connection.
+            start =>
+                {dbus_proxy, start_link, [
+                    dbus_bus, [], ConnRef, [{server_ref, {local, ProxyRef}}, outlive_connection]
+                ]}
         }
     ],
     % Use a rest_for_one strategy so that if the connection process crashes,

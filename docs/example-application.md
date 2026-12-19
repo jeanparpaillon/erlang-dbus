@@ -174,8 +174,9 @@ so it belongs before 1.0.0.
 `dbus_bus` is a proxy too, under a supervisor that allows one restart in 5
 seconds. The VM does not order the exit of the connection and the exit of a
 proxy that stops because of it, so the supervisor could count two restarts and
-give up. It is `rest_for_one` and replaces `dbus_bus` anyway: the proxy it
-starts does not stop by itself.
+give up. No test could provoke that order, in 850 tries. But `dbus` is
+`rest_for_one` and replaces `dbus_bus` anyway, so the proxy it starts does not
+stop by itself.
 
 ### 4.2 `dbus_rpc` leaves things behind
 

@@ -116,7 +116,9 @@ The layers, bottom up. Each one only knows the one below it.
    also holds which process exported which object path.
 6. **Proxy** — `dbus_proxy` is a behaviour (a `gen_server` wrapping a callback
    module) that subscribes to a connection and receives its messages. A
-   callback module that exports a path in `init/2` serves that object.
+   callback module that exports a path in `init/2` serves that object. A proxy
+   stops when its connection ends, and its supervisor starts it again; only the
+   one `dbus` starts for the bus waits to be stopped.
    `dbus_bus` is the one implementation shipped: it sends `Hello` in `init/2`
    and exposes `RequestName`, `AddMatch` and `RemoveMatch` (`dbus_match` writes
    the rule string).

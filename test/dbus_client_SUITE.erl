@@ -34,8 +34,13 @@ The suite skips rather than fails without a `unix:` session bus.
 -export([
     session_bus_from_the_environment/1,
     system_bus_from_the_environment/1,
-    stopping_one_bus_leaves_the_other/1
+    stopping_one_bus_leaves_the_other/1,
+    one_lost_connection_is_one_restart/1,
+    supervised_service_comes_back/1
 ]).
+
+%% `supervisor': the one a service is under in `supervised_service_comes_back/1'.
+-export([init/1]).
 
 -define(CALL_TIMEOUT, 5000).
 
@@ -49,7 +54,9 @@ all() ->
     [
         session_bus_from_the_environment,
         system_bus_from_the_environment,
-        stopping_one_bus_leaves_the_other
+        stopping_one_bus_leaves_the_other,
+        one_lost_connection_is_one_restart,
+        supervised_service_comes_back
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -95,9 +102,107 @@ stopping_one_bus_leaves_the_other(_Config) ->
         ok = dbus:stop(Other)
     end.
 
+%% The supervisor of `dbus' allows one restart in 5 seconds. A bus proxy that
+%% stopped by itself with its connection could be counted as a second one, and the
+%% bus be lost for good, if the supervisor heard of it first. That order is the
+%% VM's, and no test provokes the bad one: what is looked at is that the proxy
+%% waits for its supervisor, and is stopped by it, whose reason is `shutdown'. The
+%% supervisor is suspended meanwhile, or it would always be the first.
+%%
+%% A hundred times, each on a supervisor of its own.
+one_lost_connection_is_one_restart(_Config) ->
+    Trap = process_flag(trap_exit, true),
+    lists:foreach(fun(_) -> lose_the_connection_once() end, lists:seq(1, 100)),
+    process_flag(trap_exit, Trap),
+    ok.
+
+lose_the_connection_once() ->
+    {ok, Sup} = dbus:start_link(session),
+    Conn = dbus:get_conn(session),
+    Bus = dbus:get_proxy(session),
+    Ref = monitor(process, Bus),
+    ok = sys:suspend(Sup),
+    [killed] = kill_and_wait(Conn, [Conn]),
+    ?assertEqual(Conn, dbus_proxy:get_conn(Bus)),
+    ok = sys:resume(Sup),
+    receive
+        {'DOWN', Ref, process, Bus, Reason} -> ?assertEqual(shutdown, Reason)
+    end,
+    %% The bus proxy has ended, so the supervisor is already at it: this waits
+    %% for what it does.
+    Conn1 = dbus:get_conn(session),
+    Bus1 = dbus:get_proxy(session),
+    ?assert(is_process_alive(Sup)),
+    ?assert(is_pid(Conn1) andalso Conn1 =/= Conn),
+    ?assert(is_pid(Bus1) andalso Bus1 =/= Bus),
+    ok = dbus:stop(session),
+    receive
+        {'EXIT', Sup, _} -> ok
+    end.
+
+%% A service is found again under its name, at its path, after its connection is
+%% lost, and nobody but its supervisor did anything. The caller is on a
+%% connection of its own, the session's under its address, and hears from the
+%% bus when the name has an owner again.
+supervised_service_comes_back(_Config) ->
+    Caller = iolist_to_binary(os:getenv(?SESSION_VAR)),
+    Name = bus_name(service),
+    Path = <<"/org/erlang/dbus/ClientTest">>,
+    Ping = dbus_method_call:build(<<"Ping">>, Path, [], [{destination, Name}]),
+    {ok, _} = dbus:start_link(Caller),
+    {ok, _} = dbus:start_link(session),
+    Conn = dbus:get_conn(Caller),
+    ok = dbus_connection:subscribe(Conn),
+    ok = dbus_bus:add_match(dbus:get_proxy(Caller), [
+        {type, signal}, {member, <<"NameOwnerChanged">>}, {arg, {0, Name}}
+    ]),
+    {ok, Sup} = supervisor:start_link(?MODULE, {session, Path, Name}),
+    try
+        ok = wait_for_an_owner(Conn, Name),
+        {ok, First} = dbus_rpc:call(Conn, Ping, ?CALL_TIMEOUT),
+        Lost = dbus:get_conn(session),
+        [killed] = kill_and_wait(Lost, [Lost]),
+        ok = wait_for_an_owner(Conn, Name),
+        {ok, Second} = dbus_rpc:call(Conn, Ping, ?CALL_TIMEOUT),
+        ?assertNotEqual(First, Second)
+    after
+        ok = gen_server:stop(Sup),
+        ok = dbus:stop(session),
+        ok = dbus:stop(Caller)
+    end.
+
+init({Bus, Path, Name}) ->
+    Service = #{
+        id => service,
+        start => {dbus_proxy_object, start_link, [Bus, Path, Name]}
+    },
+    {ok, {#{intensity => 5, period => 5}, [Service]}}.
+
 %%%
 %%% Helpers
 %%%
+
+%% The reasons `Pids' ended with, once `Pid' is killed.
+kill_and_wait(Pid, Pids) ->
+    Refs = [monitor(process, P) || P <- Pids],
+    exit(Pid, kill),
+    [
+        receive
+            {'DOWN', Ref, process, _, Reason} -> Reason
+        end
+     || Ref <- Refs
+    ].
+
+%% `NameOwnerChanged' has the name, its old owner and its new one, which is empty
+%% when the name is given up.
+wait_for_an_owner(Conn, Name) ->
+    receive
+        {dbus, Conn, signal, _Serial, Signal} ->
+            case dbus_message:get_args(Signal) of
+                [Name, _Old, <<":", _/binary>>] -> ok;
+                _ -> wait_for_an_owner(Conn, Name)
+            end
+    end.
 
 %% The supervisor is linked to the case's process, so a case that fails takes
 %% it down; one that passes stops it, and with it gives the name back.

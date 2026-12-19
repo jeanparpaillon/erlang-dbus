@@ -149,8 +149,11 @@ a path and handle the delivery itself.
 - **The process exits**: its exports go. Calls it had received and not
   answered are not answered, and the caller waits for its own timeout (§6).
 - **The connection exits**: the exports go with it. A process that serves an
-  object monitors the connection, or is supervised after it, and exports
-  again on the new one.
+  object monitors the connection, and exports again on the new one. A
+  `dbus_proxy` does the first part: it stops with its connection, and its
+  supervisor starts it again, on the connection `dbus:get_conn/1` gives then.
+  Being supervised after `dbus` is not enough: it restarts its connection
+  itself, and its own supervisor sees nothing.
 - **A descriptor in a call nobody serves** is closed by the connection, as
   for every message nobody takes delivery of.
 

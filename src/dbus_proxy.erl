@@ -29,6 +29,37 @@ The calls to that path then come to `c:handle_dbus_method_call/2`, and to
 nobody else. Every one of them is to be answered, the ones the object does not
 take included: the connection answers only `org.freedesktop.DBus.Peer` and the
 paths nobody exported.
+
+## When the connection ends
+
+The proxy stops with it. What `c:init/2` made is gone with the connection: the
+exports, the names and the match rules. So the way back is to start again, and
+`c:init/2` makes them on the next connection.
+
+The reason is `{connection_down, Reason}`, `Reason` being the connection's, or
+`{shutdown, {connection_down, Reason}}` if the connection was stopped in order,
+with `normal`, `shutdown` or `{shutdown, _}`.
+
+A supervisor does the rest, if it looks the connection up at each start:
+
+```erlang
+start_link() ->
+    dbus_proxy:start_link(?MODULE, [], dbus:get_conn(session), []).
+```
+
+A child specification that holds the pid of a connection starts again on one
+that is gone. `m:dbus` restarts its connection itself, so being started after it
+under a `rest_for_one` supervisor is not what brings the proxy back: that
+supervisor sees no child end but the proxy.
+
+Let that supervisor allow a few restarts in a row. A start that comes before
+the new connection is there fails, and counts.
+
+## Other messages
+
+The proxy is a process of its own, and may be sent more than D-Bus messages: the
+`'DOWN'` of a process the callback module monitors, a timer, the data of a port.
+They go to `c:handle_info/2`, if the callback module has it.
 """.
 -include("dbus.hrl").
 -include_lib("kernel/include/logger.hrl").
@@ -64,6 +95,17 @@ answered `{reply, dbus_error:unknown_method(Call), State}`.
     {reply, term(), State}
     | {noreply, State}
     | {stop, term(), State}.
+-doc """
+A message that is not from the connection of the proxy.
+
+Optional: without it, such a message is dropped. The end of the connection does
+not come here: the proxy stops.
+""".
+-callback handle_info(term(), State) ->
+    {noreply, State}
+    | {stop, term(), State}.
+
+-optional_callbacks([handle_info/2]).
 
 -export([
     start_link/4,
@@ -84,10 +126,13 @@ answered `{reply, dbus_error:unknown_method(Call), State}`.
     code_change/3
 ]).
 
--type server_option() :: {server_ref, gen_server:server_ref()}.
+%% `outlive_connection' is internal, for the one proxy `dbus' starts: see
+%% `monitor_conn/2'.
+-type server_option() :: {server_ref, gen_server:server_ref()} | outlive_connection.
 
 -record(state, {
     conn :: dbus_connection:connection(),
+    conn_monitor :: reference() | undefined,
     cb_mod = undefined :: module() | undefined,
     cb_state = undefined :: term() | undefined
 }).
@@ -96,12 +141,19 @@ answered `{reply, dbus_error:unknown_method(Call), State}`.
 -export_type([proxy/0]).
 
 -doc """
-Start proxy
+Start a proxy on a connection, with a callback module.
+
+`CbMod:init(Conn, CbArgs)` is called in the new process, once it has subscribed
+to the connection. `{server_ref, {local, Name}}` registers it.
+
+The proxy is linked to the caller, and stops when the connection ends: a caller
+that is not a supervisor and stops a connection stops its proxies first, or
+ends with them.
 """.
 -spec start_link(module(), term(), dbus_connection:connection(), [server_option()]) ->
     gen_server:start_ret().
 start_link(CbMod, CbArgs, Conn, Opts) ->
-    Args = [CbMod, CbArgs, Conn],
+    Args = [CbMod, CbArgs, Conn, proplists:get_bool(outlive_connection, Opts)],
     case proplists:get_value(server_ref, Opts) of
         undefined ->
             gen_server:start_link(?MODULE, Args, []);
@@ -136,12 +188,17 @@ stop(Proxy) ->
 %%%
 %%% gen_server callbacks
 %%%
-init([CbMod, CbArgs, ConnRef]) ->
+init([CbMod, CbArgs, ConnRef, Outlive]) ->
     Conn = resolve(ConnRef),
+    %% Before anything is asked of it: a connection that ends from here on is
+    %% heard of.
+    Monitor = monitor_conn(Conn, Outlive),
     ok = dbus_connection:subscribe(Conn),
     case CbMod:init(Conn, CbArgs) of
         {ok, CbState} ->
-            {ok, #state{conn = Conn, cb_mod = CbMod, cb_state = CbState}};
+            {ok, #state{
+                conn = Conn, conn_monitor = Monitor, cb_mod = CbMod, cb_state = CbState
+            }};
         {error, Reason} ->
             {stop, {callback_init, Reason}}
     end.
@@ -167,8 +224,21 @@ handle_cast(_Msg, State) ->
 
 handle_info({dbus, Conn, Type, _Serial, Message}, #state{conn = Conn} = State) ->
     handle_callback(Type, Message, State);
-handle_info(_Info, State) ->
-    {noreply, State}.
+handle_info({'DOWN', Monitor, process, _Pid, Reason}, #state{conn_monitor = Monitor} = State) ->
+    {stop, connection_down(Reason), State};
+handle_info(Info, #state{cb_mod = CbMod, cb_state = CbState} = State) ->
+    %% The module is loaded: `init/2' was called.
+    case erlang:function_exported(CbMod, handle_info, 2) of
+        true ->
+            case CbMod:handle_info(Info, CbState) of
+                {noreply, CbState1} ->
+                    {noreply, State#state{cb_state = CbState1}};
+                {stop, Reason, CbState1} ->
+                    {stop, Reason, State#state{cb_state = CbState1}}
+            end;
+        false ->
+            {noreply, State}
+    end.
 
 terminate(_Reason, _State) ->
     ok.
@@ -189,6 +259,24 @@ resolve(Name) when is_atom(Name) ->
         undefined -> exit({noproc, Name});
         Pid -> Pid
     end.
+
+%% The proxy `dbus' starts for the bus does not stop by itself. It is under the
+%% same supervisor as its connection, after it and `rest_for_one', so it is
+%% stopped and started again anyway. And the VM does not order the exit of the
+%% connection and that of a process that stops because of it: a supervisor that
+%% saw the second one first would count two restarts for one, which is more than
+%% it allows.
+monitor_conn(_Conn, true) -> undefined;
+monitor_conn(Conn, false) -> monitor(process, Conn).
+
+%% A connection stopped in order is no crash, and its proxies are not to be
+%% reported as one.
+connection_down(Reason) when Reason =:= normal; Reason =:= shutdown ->
+    {shutdown, {connection_down, Reason}};
+connection_down({shutdown, _} = Reason) ->
+    {shutdown, {connection_down, Reason}};
+connection_down(Reason) ->
+    {connection_down, Reason}.
 
 % Handle message from the transport
 handle_callback(signal, Signal, State) ->
@@ -245,3 +333,119 @@ with_conn(Proxy, Fun) ->
         _ ->
             exit({noproc, Proxy})
     end.
+
+%%%
+%%% Tests
+%%%
+-ifdef(TEST).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%%% The connection is a process that answers `ok' to every call and ends when it
+%%% is told: what a proxy does when its connection ends does not depend on what
+%%% the connection is. `dbus_client_SUITE' has the same with a real one.
+
+%% Only ever reached by a test that fails. Shorter than the 5 seconds EUnit gives
+%% one, so that it says where.
+-define(TIMEOUT, 4000).
+
+stops_with_its_connection_test_() ->
+    [
+        {lists:flatten(io_lib:format("~p", [Reason])), fun() ->
+            ?assertEqual(Expected, reason_after(Reason))
+        end}
+     || {Reason, Expected} <- [
+            {killed, {connection_down, killed}},
+            {{reader_exit, closed}, {connection_down, {reader_exit, closed}}},
+            {normal, {shutdown, {connection_down, normal}}},
+            {shutdown, {shutdown, {connection_down, shutdown}}},
+            {{shutdown, bye}, {shutdown, {connection_down, {shutdown, bye}}}}
+        ]
+    ].
+
+reason_after(Reason) ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(Conn, Proxy) ->
+        Conn ! {exit, Reason},
+        exit_reason(Proxy)
+    end).
+
+%% The bus proxy of `dbus' waits for its supervisor. The connection is seen to be
+%% gone first, and the proxy answers a call after that.
+outlives_its_connection_when_told_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [outlive_connection], fun(Conn, Proxy) ->
+        Ref = monitor(process, Conn),
+        Conn ! {exit, killed},
+        receive
+            {'DOWN', Ref, process, Conn, killed} -> ok
+        after ?TIMEOUT -> error(timeout)
+        end,
+        ?assertEqual(Conn, get_conn(Proxy))
+    end).
+
+%% What is the connection's is not shown to `handle_info/2': the signal is sent
+%% first, and comes out of its own callback.
+handle_info_gets_the_other_messages_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(Conn, Proxy) ->
+        Signal = dbus_signal:build(<<"/a">>, <<"a.b">>, <<"C">>, {[], []}),
+        Proxy ! {dbus, Conn, signal, 1, Signal},
+        Proxy ! hello,
+        Pid = call(Proxy, spawn_monitored),
+        ?assertEqual({signal, Signal}, forwarded(Proxy)),
+        ?assertEqual({info, hello}, forwarded(Proxy)),
+        ?assertMatch({info, {'DOWN', _, process, Pid, done}}, forwarded(Proxy))
+    end).
+
+handle_info_may_stop_the_proxy_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(_Conn, Proxy) ->
+        Proxy ! {stop, enough},
+        ?assertEqual(enough, exit_reason(Proxy))
+    end).
+
+%% The call comes after the messages, so its answer says they did no harm.
+a_module_without_handle_info_is_not_disturbed_test() ->
+    ?assertNot(lists:member({handle_info, 2}, dbus_export_object:module_info(exports))),
+    with_proxy(dbus_export_object, <<"/a">>, [], fun(_Conn, Proxy) ->
+        Proxy ! hello,
+        Proxy ! {'DOWN', make_ref(), process, self(), done},
+        ?assertEqual(ok, call(Proxy, anything))
+    end).
+
+forwarded(Proxy) ->
+    receive
+        {Proxy, Message} -> Message
+    after ?TIMEOUT -> error(timeout)
+    end.
+
+exit_reason(Proxy) ->
+    receive
+        {'EXIT', Proxy, Reason} -> Reason
+    after ?TIMEOUT -> error(timeout)
+    end.
+
+%% The proxy is linked to the test, which watches it end.
+with_proxy(CbMod, CbArgs, Opts, Fun) ->
+    Trap = process_flag(trap_exit, true),
+    Conn = spawn(fun fake_conn/0),
+    {ok, Proxy} = start_link(CbMod, CbArgs, Conn, Opts),
+    try
+        Fun(Conn, Proxy)
+    after
+        unlink(Proxy),
+        exit(Proxy, kill),
+        exit(Conn, kill),
+        process_flag(trap_exit, Trap)
+    end.
+
+fake_conn() ->
+    receive
+        {'$gen_call', From, _Request} ->
+            gen_server:reply(From, ok),
+            fake_conn();
+        {exit, Reason} ->
+            exit(Reason);
+        _ ->
+            fake_conn()
+    after ?TIMEOUT -> ok
+    end.
+
+-endif.
