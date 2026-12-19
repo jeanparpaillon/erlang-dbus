@@ -84,7 +84,7 @@ From `docs/serving-objects.md`, §2 and §6.
   reference implementation's `dbus-protocol.h`; do not cite a section for
   them.
 - **ex_dbus is not touched by this workstream.** Its own is workstream 8
-  (`server-api` skill), which moves its pin on erlang-dbus.
+  (its `docs/api-design.md`), which moves its pin on erlang-dbus.
 
 ## Order and checks
 

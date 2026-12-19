@@ -26,8 +26,8 @@ signals.
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process", and
    `src/dbus_rpc.erl`.
-4. The `server-api` skill, while it exists, for `DBus.Interface` and the test
-   harness.
+4. In ex_dbus, `lib/dbus/interface.ex` for the contract, and
+   `test/support/bus_case.ex` for the test harness.
 
 **The code wins over the design** once a task is merged: read `lib/` before
 relying on a section of a doc, and correct the doc where they differ.
