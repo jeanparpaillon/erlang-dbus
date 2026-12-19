@@ -11,8 +11,7 @@ plan and the same rules.
 
 ## Read first
 
-1. The task: `gh issue view <n> -R jeanparpaillon/<repository>`, or
-   `docs/issues/12_<n>.md` and `13_<n>.md` before it is filed; then the `draft-issue`
+1. The task: `gh issue view <n> -R jeanparpaillon/<repository>`; then the `draft-issue`
    skill, §5, to assign it and to close it.
 2. The design:
 

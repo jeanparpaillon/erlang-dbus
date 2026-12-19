@@ -1,7 +1,7 @@
 # A coding agent writes for the version of dbus or ex_dbus that a project depends on
 
 **Repositories:** erlang-dbus, ex_dbus
-**Feature:** none filed yet
+**Feature:** [erlang-dbus#112](https://github.com/jeanparpaillon/erlang-dbus/issues/112)
 **State:** agreed on 2026-12-19
 
 ## 1. Goal
