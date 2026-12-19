@@ -29,14 +29,16 @@ specification; the code comments cite its section names.
 
 Requires OTP 27+ (the code uses `-moduledoc`/`-doc`), `rebar3`, and a C compiler
 for the `dbus_fd` NIF. CI runs OTP 27, 28 and 29, EUnit and Common Test
-included; PropEr, coverage and Dialyzer run on 29 only.
+included, and compiles `src/` with warnings as errors on each; PropEr, coverage,
+Dialyzer and the formatting run on 29 only.
 
 ```sh
 make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc plugin)
-make checks       # fmt + lint + dialyze
+make checks       # fmt + warnings + lint + dialyze
 make tests        # eunit + props + ct
 make example      # the suite of examples/checksum, on a bus of its own
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
+make warnings     # rebar3 as check compile: a warning is an error there
 make lint         # rebar3 lint (elvis)
 make dialyze
 make props PROPS_ITER=200   # PropEr, default 1000 iterations
@@ -204,7 +206,9 @@ Do not assume these exist; each has an open GitHub issue.
   `dbus_message:get_args/1` reads that list from any message.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
   marshaller writes both.
-- Code is formatted with `erlfmt` and compiled with `warning_as_error`.
+- Code is formatted with `erlfmt`, and `src/` compiles without a warning. Only the
+  `check` profile makes one an error: in the default `erl_opts`, it would reach
+  whoever depends on this application.
 - `elvis.config`: every disabled rule is deliberate and commented. Fix a new
   violation in the code, not by relaxing the config.
 - Documentation uses `-moduledoc` and `-doc` attributes, not EDoc comments.

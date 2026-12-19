@@ -38,8 +38,13 @@ jobs:
           otp-version: ${{ matrix.otp }}
           rebar3-version: ${{ matrix.rebar3 }}
 
-      - name: Compile
-        run: rebar3 compile
+      # On every release: each one adds warnings of its own.
+      - name: Compile, with warnings as errors
+        run: rebar3 as check compile
+
+      - name: Check the formatting
+        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
+        run: rebar3 fmt --check
 
       - name: Lint code
         run: rebar3 lint

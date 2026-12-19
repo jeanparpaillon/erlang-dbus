@@ -8,10 +8,14 @@ build:
 deps:
 	rebar3 get-deps
 
-checks: fmt lint dialyze
+checks: fmt warnings lint dialyze
 
 fmt:
 	rebar3 fmt --check
+
+# The only build where a warning is an error: see `erl_opts' in `rebar.config'.
+warnings:
+	rebar3 as check compile
 
 lint:
 	rebar3 lint
@@ -49,4 +53,4 @@ clean:
 
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
-.PHONY: fmt lint dialyze checks eunit ct example
+.PHONY: fmt warnings lint dialyze checks eunit ct example
