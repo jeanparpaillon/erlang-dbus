@@ -148,19 +148,19 @@ From `docs/api-design.md` ("Decisions"), `docs/method-calls.md` (§7, §8),
 ## Order and checks
 
 7.7 (erlang-dbus) and 8.1 first, in any order, then 8.2 to 8.7 one after the
-other. 8.2 needs 7.7 pushed on erlang-dbus `next`, and takes it with
+other. 8.2 needs 7.7 pushed on erlang-dbus `master`, and takes it with
 `mix deps.update dbus`. From 8.1 to 8.6, ex_dbus `next` serves no object.
 
 7.8 (erlang-dbus) and 8.8 in any order, then 8.9 and 8.10. 8.9 needs 7.8 pushed
-on erlang-dbus `next`, and takes it the same way.
+on erlang-dbus `master`, and takes it the same way.
 
-8.11, then 8.12, 8.13 and 8.14. 8.13 needs 7.9 pushed on erlang-dbus `next`, and
+8.11, then 8.12, 8.13 and 8.14. 8.13 needs 7.9 pushed on erlang-dbus `master`, and
 takes it the same way; 8.11 and 8.12 do not wait for it.
 
-8.15, then 8.16, 8.17 and 8.18. 8.16 needs 6.19 pushed on erlang-dbus `next`, and
+8.15, then 8.16, 8.17 and 8.18. 8.16 needs 6.19 pushed on erlang-dbus `master`, and
 takes it the same way; 8.15 does not wait for it.
 
-8.19 to 8.22 one after the other. 8.19 needs 7.10 pushed on erlang-dbus `next`, and
+8.19 to 8.22 one after the other. 8.19 needs 7.10 pushed on erlang-dbus `master`, and
 takes it the same way.
 
 Before a task is done, in ex_dbus:

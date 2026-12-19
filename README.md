@@ -7,7 +7,7 @@ language-independant, object-oriented RPC system.
 The erlang platform needs an erlang native implementation.
 
 [![CI](https://github.com/jeanparpaillon/erlang-dbus/actions/workflows/ci.yml/badge.svg)](https://github.com/jeanparpaillon/erlang-dbus/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/jeanparpaillon/erlang-dbus/branch/next/graph/badge.svg?token=mLKxwRF4GV)](https://codecov.io/gh/jeanparpaillon/erlang-dbus)
+[![codecov](https://codecov.io/gh/jeanparpaillon/erlang-dbus/branch/master/graph/badge.svg?token=mLKxwRF4GV)](https://codecov.io/gh/jeanparpaillon/erlang-dbus)
 [![Hex.pm](https://img.shields.io/hexpm/v/dbus.svg)](https://hex.pm/packages/dbus)
 
 # Example
@@ -23,7 +23,7 @@ BusProxy = dbus:get_proxy(Bus),
 `{ok, exists}` for a name another connection holds. `release_name/2` gives the
 name back, where it would otherwise stay with the connection until that ends.
 
-[`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/next/examples/checksum)
+[`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/master/examples/checksum)
 is a whole application, with its supervisor and its tests.
 
 # Receiving signals

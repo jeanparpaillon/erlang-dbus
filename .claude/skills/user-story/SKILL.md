@@ -60,7 +60,7 @@ docs, then check in the code whatever the breakdown will rely on.
 
 | Source | Tells |
 |---|---|
-| `../erlang-dbus/CLAUDE.md` | the layers, the delivery model, and "Not implemented on `next`" with its issues |
+| `../erlang-dbus/CLAUDE.md` | the layers, the delivery model, and "Not implemented" with its issues |
 | `../erlang-dbus/docs/*.md` | design rationale; `arch.md`'s module list is out of date, its Transport section is not |
 | `../ex_dbus/docs/api-design.md` | the server-side design: its decisions, its features (F1.1…), its prior art |
 | `../erlang-dbus/docs/plans/*.md`, `docs/issues/*.md` | designed work and drafts not yet filed |
@@ -79,9 +79,9 @@ done
 Give each step one status, with its evidence (a doc section, an issue, a
 file):
 
-- **Built**: works in the code today, on `next`. Confirm it there; a doc or a
-  closed issue alone is not proof, and neither is the code of `main` in
-  ex_dbus or `master` in erlang-dbus.
+- **Built**: works in the code today, on `master` of erlang-dbus or `next` of
+  ex_dbus. Confirm it there; a doc or a closed issue alone is not proof, and
+  neither is the code of `main` in ex_dbus.
 - **In progress**: open issues cover it. They are linked, never filed again.
 - **Planned**: designed in a doc, with no issue yet. The feature cites the
   design and does not redo it.
@@ -242,7 +242,7 @@ its tasks are closed.
   private, in the text or behind a link.
 - A story that already has a design doc (`api-design.md` is one) cites it and
   does not copy it.
-- Links are full GitHub URLs, on branch `next`
+- Links are full GitHub URLs, on branch `master` for erlang-dbus and `next` for ex_dbus
   (`https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md`):
   relative ones do not resolve in an issue.
 - Dependencies, milestone and labels are GitHub fields (§7), not repeated in

@@ -148,5 +148,5 @@ Copy the directory, remove the application you do not need, remove `_checkouts`,
 say in `rebar.config` where `dbus` comes from:
 
 ```erlang
-{deps, [{dbus, {git, "https://github.com/jeanparpaillon/erlang-dbus.git", {branch, "next"}}}]}.
+{deps, [{dbus, {git, "https://github.com/jeanparpaillon/erlang-dbus.git", {branch, "master"}}}]}.
 ```

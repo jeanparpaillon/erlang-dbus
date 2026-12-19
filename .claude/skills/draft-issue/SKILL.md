@@ -56,7 +56,7 @@ The commands of §4 read the draft line by line, so the format is fixed:
 # 6.6 — <title, phrased as the outcome>
 
 **Workstream:** 6 — Testing
-**Context:** [docs/arch.md](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/arch.md) §Transport
+**Context:** [docs/arch.md](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/arch.md) §Transport
 **Requires:** [6.5]
 **State:** draft
 **Labels:** <label>
@@ -81,8 +81,8 @@ The problem, why it matters, what is deliberately out of scope.
 - The header lines must start with exactly `**Workstream:** `, `**Context:** `,
   `**Requires:** ` and `**State:** `, each on its own line.
 - `**Context:**` is copied into the issue as written, and a relative link does
-  not resolve there: cite a doc by its GitHub URL, on branch `next` in both
-  repositories
+  not resolve there: cite a doc by its GitHub URL, on branch `master` for
+  erlang-dbus and `next` for ex_dbus
   (`https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md`).
   The D-Bus specification is cited by section name, as the code comments do
   (`docs/specifications.html` §Header Fields).
@@ -236,7 +236,7 @@ it too.
 
 - **In erlang-dbus:** `Closes #NN` on a line of its own at the end of the
   message, before the `Co-Authored-By:` line. GitHub closes the issue once the
-  commit reaches the default branch, `next`.
+  commit reaches the default branch, `master`.
 - **In ex_dbus:** the work is on `next`, which reaches `main` through a pull
   request that the user opens: never push to `main`, and do not open that
   pull request. A closing keyword acts only from the default branch, `main`,

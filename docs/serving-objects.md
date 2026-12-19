@@ -3,7 +3,7 @@
 **Feature:** [#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50),
 part of the story [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** erlang-dbus only
-**State:** implemented on `next`, by the tasks
+**State:** implemented, by the tasks
 [#61](https://github.com/jeanparpaillon/erlang-dbus/issues/61) to
 [#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66), and §2.6 by
 [#69](https://github.com/jeanparpaillon/erlang-dbus/issues/69), for

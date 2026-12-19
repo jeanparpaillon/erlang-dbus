@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A native Erlang implementation of the D-Bus protocol, published on Hex as `dbus`.
 `ex_dbus` (separate repository) is the Elixir layer on top of it.
 
-`next` is the default branch and is a near-complete rewrite heading for 1.0.0.
-`master` is the old 0.8 code base; most of its modules (`gen_dbus`,
+`master` is the default branch, where the work is: a near-complete rewrite heading
+for 1.0.0. The old code base is the tag `v0.8.0`; most of its modules (`gen_dbus`,
 `dbus_introspect`, `dbus_peer_connection`, `dbus_service*`, `dbus_bus_connection`,
 …) no longer exist here. Several files still describe that old tree:
 
@@ -192,7 +192,7 @@ closes only the ones nobody took delivery of. `dbus_fd` is a small NIF
 (`c_src/dbus_fd.c`) because OTP has no `close(2)` for a raw descriptor. The
 README section "Unix file descriptor passing" is the user-facing contract.
 
-## Not implemented on `next`
+## Not implemented
 
 Do not assume these exist; each has an open GitHub issue.
 

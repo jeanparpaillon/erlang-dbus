@@ -224,7 +224,7 @@ Workstream **10, Releasing**, in erlang-dbus. Each passes `make checks`,
 | 10.5 | `1.0.0-rc.1` is on Hex, and a new project builds on it (§3.7) | 10.2, 10.4 |
 
 10.1 and 10.2 are independent. 10.4 is proved by two rehearsals: one on
-`next`, which reaches the end of `prepare`, and one on a branch with a failing test,
+`master`, which reaches the end of `prepare`, and one on a branch with a failing test,
 where `prepare` does not run. The settings of §3.5 are made by the maintainer before
 10.5. 10.5 holds the README and the example; its tag is pushed by the maintainer, and
 `installed` is its proof.

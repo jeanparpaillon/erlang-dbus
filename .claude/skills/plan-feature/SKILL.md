@@ -35,13 +35,13 @@ erlang-dbus  ←  ex_dbus
 ```
 
 - **erlang-dbus**: the D-Bus protocol in Erlang, Hex package and OTP
-  application `dbus`, built with rebar3. Default branch `next`, a rewrite
+  application `dbus`, built with rebar3. Default branch `master`, a rewrite
   heading for 1.0.0. Its guide is its `CLAUDE.md`. It knows nothing of ex_dbus
   or of Elixir.
 - **ex_dbus**: the Elixir layer, modules `DBus.*`, built with mix. Work is on
   branch `next`; `main` is the old code, and `next` reaches it through a pull
   request that the user opens. It depends
-  on erlang-dbus by `github:` and `branch: "next"`, so its `mix.lock` pins a
+  on erlang-dbus by `github:` and `branch: "master"`, so its `mix.lock` pins a
   commit. It is a fork: `mix.exs` still names the upstream as source and
   maintainer, and publishing it is undecided.
 - Both are public.
@@ -101,7 +101,7 @@ From erlang-dbus's `CLAUDE.md`; most designs that fail, fail here.
 
 ### What is not there
 
-erlang-dbus's `CLAUDE.md` lists what `next` does not implement, each with its
+erlang-dbus's `CLAUDE.md` lists what it does not implement, each with its
 issue. Read that list rather than a copy here, and check `src/`: when a
 document and the code disagree, the code is right, and the difference is
 reported to the user.
@@ -160,7 +160,7 @@ Answer each, in the plan, with a decision or an open question:
 5. **Wire.** Signatures and types on each side of the boundary, variants,
    file descriptors (`README.md`, "Unix file descriptor passing").
 6. **The chain.** Does ex_dbus need something erlang-dbus lacks? Then the
-   erlang-dbus task comes first, is pushed on `next`, and ex_dbus takes it
+   erlang-dbus task comes first, is pushed on `master`, and ex_dbus takes it
    with `mix deps.update dbus` in the task that needs it.
 7. **Failure.** No bus, a refused name, a name lost, a peer that never
    replies, an error reply, a call flagged `NO_REPLY_EXPECTED`, a connection
@@ -185,8 +185,8 @@ new section in the existing doc of the area.
 
 - The *why* and *how*: modules, functions, callbacks, processes, tests.
 - A link to the other repository, or to a line of code, is a GitHub URL on
-  branch `next`
-  (`https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/arch.md`),
+  branch `master` for erlang-dbus and `next` for ex_dbus
+  (`https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/arch.md`),
   never a relative link out of the repository.
 - **Ends with a task list**: dotted numbers in the feature's workstream
   (`draft-issue` §2, "Workstreams and numbers"), one line each, an outcome,
@@ -220,7 +220,7 @@ its tasks by number once known.
 
 ## 4. Order
 
-The chain (erlang-dbus on `next` first, then the `mix.lock` bump in ex_dbus),
+The chain (erlang-dbus on `master` first, then the `mix.lock` bump in ex_dbus),
 and what can run in parallel.
 
 ## 5. Open questions
