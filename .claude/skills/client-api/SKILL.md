@@ -1,6 +1,6 @@
 ---
 name: client-api
-description: Use when working on a workstream 11 task (ex_dbus client API) in ex_dbus - calling a remote object through its contract with DBus.RemoteObject (new/4, call/4, get/3, set/4, get_all/2, bus/1), the functions that use DBus.Interface generates for the methods and properties of a contract (say_hello/2, greeting/1, set_greeting/2) and the rule that names them, the reasons of a failed call (DBus.Error, :timeout, connection_down, bad_reply, undeclared, invalid_destination, unix_fd), DBus.RPC.call_message/2,3, the contract of the bus DBus.Interfaces.Bus - and for the tasks of features ex_dbus#8 and ex_dbus#9.
+description: Use when working on a workstream 11 task (ex_dbus client API) in ex_dbus - calling a remote object through its contract with DBus.RemoteObject (new/4, call/4, get/3, set/4, get_all/2, bus/1), the functions that use DBus.Interface generates for the methods and properties of a contract (say_hello/2, greeting/1, set_greeting/2) and the rule that names them, the reasons of a failed call (DBus.Error, :timeout, connection_down, bad_reply, unknown_method, unknown_property, invalid_destination, unix_fd), DBus.RPC.call_message/2,3, the contract of the bus DBus.Interfaces.Bus - and for the tasks of features ex_dbus#8 and ex_dbus#9.
 ---
 
 # Workstream 11: ex_dbus: client API
