@@ -19,7 +19,6 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
    | Repository | Doc | Tasks |
    |---|---|---|
    | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3; 7.9 (§2.8), for ex_dbus#4 |
-   | both | `docs/plans/properties.md` | the order, for ex_dbus#4 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 

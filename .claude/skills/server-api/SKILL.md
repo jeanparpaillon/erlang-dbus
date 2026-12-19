@@ -26,7 +26,6 @@ and errors.
    | ex_dbus | `docs/properties.md` | 8.11 to 8.14, for ex_dbus#4 |
    | ex_dbus | `docs/api-design.md` | the whole story, and its decisions |
    | erlang-dbus | `docs/serving-objects.md` | 7.7, which 8.2 needs; 7.8 (§2.7), which 8.9 needs; 7.9 (§2.8), which 8.13 needs |
-   | both | erlang-dbus `docs/plans/properties.md` | the order, for ex_dbus#4 |
 
 3. erlang-dbus's `CLAUDE.md`, "How a message reaches a process" and "File
    descriptors".
@@ -156,7 +155,6 @@ closed by hand once it is pushed (`draft-issue`, §5).
 
 - `docs/method-calls.md`, `docs/introspection.md`, `docs/properties.md` and
   `docs/api-design.md` stay in ex_dbus, as the design, corrected with the code.
-- `docs/plans/properties.md` is removed from erlang-dbus with ex_dbus#4.
 - The row of workstream 8 stays in the `draft-issue` skill: its numbers are
   used.
 - This skill is removed once ex_dbus#2 to ex_dbus#7 are closed.
