@@ -45,6 +45,7 @@ The suite skips rather than fails without a `unix:` session bus.
     wildcard_sender_matches_by_path/1,
     removed_rule_stops_delivery/1,
     rules_are_counted/1,
+    signals_are_not_logged/1,
     name_owner_changes_in_a_namespace/1,
     bus_refuses_an_invalid_rule/1,
     removing_an_unknown_rule_is_an_error/1,
@@ -55,6 +56,9 @@ The suite skips rather than fails without a `unix:` session bus.
     released_name_goes_to_the_one_that_waits/1,
     unique_name_is_the_owner_the_bus_gives/1
 ]).
+
+%% The callback of a logger handler.
+-export([log/2]).
 
 -define(RECV_TIMEOUT, 5000).
 
@@ -75,6 +79,7 @@ all() ->
         wildcard_sender_matches_by_path,
         removed_rule_stops_delivery,
         rules_are_counted,
+        signals_are_not_logged,
         name_owner_changes_in_a_namespace,
         bus_refuses_an_invalid_rule,
         removing_an_unknown_rule_is_an_error,
@@ -204,6 +209,34 @@ rules_are_counted(Config) ->
         {error, {<<"org.freedesktop.DBus.Error.MatchRuleNotFound">>, _}},
         dbus_bus:remove_match(RBus, Rule)
     ).
+
+%% The bus proxy gets every signal of its connection, and an application did not
+%% ask for what it receives to be in its log. At every level, since which ones are
+%% kept is the application's to set.
+signals_are_not_logged(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, _EBus} = ?config(emitter, Config),
+    #{level := Level} = logger:get_primary_config(),
+    ok = logger:set_primary_config(level, all),
+    ok = logger:add_handler(?MODULE, ?MODULE, #{config => self()}),
+    try
+        ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+        emit(EConn, <<"in no log">>),
+        ?assertEqual(<<"in no log">>, next_signal(RConn)),
+        %% The connection, then the proxy, are done with the signal once they
+        %% answer. A process runs the handlers itself, before it goes on.
+        _ = dbus_connection:children(RConn, ?PATH),
+        _ = dbus_bus:unique_name(RBus),
+        logger:debug("~ts", [<<"the last event">>]),
+        Events = logged_until(<<"the last event">>),
+        ?assertEqual([], [E || E <- Events, string:find(E, "in no log") =/= nomatch])
+    after
+        ok = logger:remove_handler(?MODULE),
+        ok = logger:set_primary_config(level, Level)
+    end.
+
+log(Event, #{config := Pid}) ->
+    Pid ! {logged, unicode:characters_to_binary(io_lib:format("~tp", [Event]))}.
 
 %% Signals the bus itself emits, selected by `arg0namespace': the name the
 %% emitter takes inside the namespace is reported, the one outside is not.
@@ -362,6 +395,18 @@ emit(Conn, Path, Arg) ->
     Signal = dbus_signal:build(Path, ?IFACE, ?MEMBER, {[string], [Arg]}),
     {ok, _Serial} = dbus_connection:send(Conn, Signal),
     ok.
+
+%% The events of the log up to the one that has `Text', without it.
+logged_until(Text) ->
+    receive
+        {logged, Event} ->
+            case string:find(Event, Text) of
+                nomatch -> [Event | logged_until(Text)];
+                _ -> []
+            end
+    after ?RECV_TIMEOUT ->
+        ct:fail({not_logged, Text})
+    end.
 
 %% The argument of the next test signal to arrive.
 next_signal(Conn) ->

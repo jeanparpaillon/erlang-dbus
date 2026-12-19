@@ -30,8 +30,6 @@ dbus_bus is the first class application : proxies bus interfaces
 -define(INTERFACE, <<"org.freedesktop.DBus">>).
 -define(SERVICE_DBUS, <<"org.freedesktop.DBus">>).
 -define(MEMBER_HELLO, <<"Hello">>).
--define(MEMBER_NAME_ACQUIRED, <<"NameAcquired">>).
--define(MEMBER_NAME_LOST, <<"NameLost">>).
 -define(MEMBER_REQUEST_NAME, <<"RequestName">>).
 -define(MEMBER_RELEASE_NAME, <<"ReleaseName">>).
 -define(MEMBER_ADD_MATCH, <<"AddMatch">>).
@@ -237,24 +235,17 @@ handle_dbus_method_return(_Message, State) ->
 handle_dbus_error(_Message, State) ->
     {noreply, State}.
 
-handle_dbus_signal(Message, State) ->
-    Interface = dbus_message:find_field(?FIELD_INTERFACE, Message),
-    Member = dbus_message:find_field(?FIELD_MEMBER, Message),
-    do_handle_signal(Interface, Member, Message, State).
+%% Not logged: a subscriber gets what the rules of all the others match, and what
+%% an application receives is not for this module to write down. Nor are
+%% `NameAcquired' and `NameLost' kept: whoever requested a name subscribes to the
+%% connection to follow it.
+handle_dbus_signal(_Message, State) ->
+    {noreply, State}.
 
 handle_call(unique_name, _From, State) ->
     {reply, State#state.unique_name, State};
 handle_call(_Call, _From, State) ->
     {reply, ok, State}.
-
-%% Not kept: whoever requested a name subscribes to the connection to follow it.
-do_handle_signal(?INTERFACE, Member, _Message, State) when
-    Member =:= ?MEMBER_NAME_ACQUIRED; Member =:= ?MEMBER_NAME_LOST
-->
-    {noreply, State};
-do_handle_signal(_Interface, _Member, Message, State) ->
-    ?LOG_INFO("Received message ~p", [Message]),
-    {noreply, State}.
 
 %% A call to the bus driver itself: the one object, on the one interface, that
 %% every method of this module addresses.

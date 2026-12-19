@@ -76,6 +76,8 @@
 	  (#100)
 	- A dbus_rpc call waited for its whole timeout, and for ever with
 	  infinity, when the connection ended or was given by its name (#100)
+	- The signals that a connection receives were written in the log, with
+	  their arguments (#119)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- A subscriber no longer receives method calls: export the path
