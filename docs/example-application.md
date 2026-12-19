@@ -3,7 +3,8 @@
 **Feature:** [#81](https://github.com/jeanparpaillon/erlang-dbus/issues/81),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** agreed; tasks 9.1 to 9.7 are drafts
+**State:** agreed; tasks 9.1 to 9.7 are
+[#94](https://github.com/jeanparpaillon/erlang-dbus/issues/94) to [#100](https://github.com/jeanparpaillon/erlang-dbus/issues/100)
 
 This is the design of the project in `examples/checksum`, of the list of what
 is public API in 1.0.0, and of the changes to the library that writing the

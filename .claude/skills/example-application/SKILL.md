@@ -11,9 +11,8 @@ freezes it. It touches erlang-dbus only.
 
 ## Read first
 
-1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, or
-   `docs/issues/9_<n>.md` before it is filed; then the `draft-issue` skill, §5,
-   to assign it and to close it.
+1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then the
+   `draft-issue` skill, §5, to assign it and to close it.
 2. The design:
 
    | Repository | Doc | Tasks |
