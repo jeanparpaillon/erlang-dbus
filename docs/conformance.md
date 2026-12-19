@@ -3,7 +3,8 @@
 **Feature:** [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** agreed; tasks 6.23 to 6.26, 6.6 and 6.7 are to be filed
+**State:** agreed; tasks 6.6, 6.7 and 6.23 to 6.26 are
+[#120](https://github.com/jeanparpaillon/erlang-dbus/issues/120) to [#125](https://github.com/jeanparpaillon/erlang-dbus/issues/125)
 
 This is the design of the checklist of what is covered, and of the gaps to close
 before it can be written. [wire-format.md](wire-format.md) is the design of how valid
@@ -219,10 +220,10 @@ reserved path and interface, which §3.4 accepts. It is not in the repository.
 
 ## 7. Effect on the former drafts
 
-- 6.6 and 6.8 are one task, [6.6](issues/6_6.md): both were about what the generators draw.
+- 6.6 and 6.8 are one task, [6.6](https://github.com/jeanparpaillon/erlang-dbus/issues/121): both were about what the generators draw.
   There is no 6.8.
-- [6.7](issues/6_7.md) is written again for the sending side. Its paths were done in 6.19, and
-  its limits on what is received are in [6.24](issues/6_24.md).
+- [6.7](https://github.com/jeanparpaillon/erlang-dbus/issues/122) is written again for the sending side. Its paths were done in 6.19, and
+  its limits on what is received are in [6.24](https://github.com/jeanparpaillon/erlang-dbus/issues/123).
 
 ## 8. Decided on review, 2026-12-19
 
@@ -238,11 +239,11 @@ In workstream 6.
 
 | Task | Outcome | Requires |
 |---|---|---|
-| [6.23](issues/6_23.md) | A NaN or an infinity is received and sent, and the connection goes on (§3.1) | – |
-| [6.6](issues/6_6.md) | The tests are made of valid messages, and reach those without a body, and those in big-endian (§6) | – |
-| [6.7](issues/6_7.md) | What must not be sent is refused by `send/2`, and the connection goes on (§3.2, §3.3) | 6.6 |
-| [6.24](issues/6_24.md) | What must not be accepted closes the connection, after the valid messages before it are delivered (§3.4) | 6.7 |
-| [6.25](issues/6_25.md) | An address of an unknown transport leaves the next one to try, and authentication follows the diagram of the specification (§3.5) | – |
-| [6.26](issues/6_26.md) | The page is on HexDocs, with a line for each section, and CI checks it (§3.6) | 6.23, 6.7, 6.24, 6.25 |
+| [6.23](https://github.com/jeanparpaillon/erlang-dbus/issues/120) | A NaN or an infinity is received and sent, and the connection goes on (§3.1) | – |
+| [6.6](https://github.com/jeanparpaillon/erlang-dbus/issues/121) | The tests are made of valid messages, and reach those without a body, and those in big-endian (§6) | – |
+| [6.7](https://github.com/jeanparpaillon/erlang-dbus/issues/122) | What must not be sent is refused by `send/2`, and the connection goes on (§3.2, §3.3) | 6.6 |
+| [6.24](https://github.com/jeanparpaillon/erlang-dbus/issues/123) | What must not be accepted closes the connection, after the valid messages before it are delivered (§3.4) | 6.7 |
+| [6.25](https://github.com/jeanparpaillon/erlang-dbus/issues/124) | An address of an unknown transport leaves the next one to try, and authentication follows the diagram of the specification (§3.5) | – |
+| [6.26](https://github.com/jeanparpaillon/erlang-dbus/issues/125) | The page is on HexDocs, with a line for each section, and CI checks it (§3.6) | 6.23, 6.7, 6.24, 6.25 |
 
 6.23 comes first: any process of the bus can stop a connection until it is done. 6.25 is apart.
