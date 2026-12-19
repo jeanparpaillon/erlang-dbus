@@ -27,6 +27,7 @@ Helpers for accessing low-level message structures.
     get_type/1,
     get_body/1,
     get_args/1,
+    get_typed_args/1,
     find_field/2,
     find_field/3,
     reply_fields/1,
@@ -86,6 +87,35 @@ get_args(#dbus_message{body = undefined}) ->
     [];
 get_args(#dbus_message{body = Args}) ->
     Args.
+
+-doc """
+The arguments of a message, as `get_args/1` gives them, with the type of each
+variant.
+
+A variant says its type on the wire, and decodes to its bare value: an `int32` 5
+and a `uint32` 5 are both `5`, a string and an object path are both a binary, and
+the signature of the message says `v`. Here each variant, at any depth, is the
+`#dbus_variant{type, value}` a builder takes.
+
+| Message | `get_args/1` | `get_typed_args/1` |
+|---|---|---|
+| decoded, `v` holding an `int32` | `[5]` | `[#dbus_variant{type = int32, value = 5}]` |
+| decoded, `a{sv}` | `[#{<<"k">> => 5}]` | `[#{<<"k">> => #dbus_variant{type = int32, value = 5}}]` |
+| decoded, `su` | `[<<"a">>, 5]` | the same |
+| built, with a builder | the list given to the builder | that list |
+
+Given back to a builder with the same signature, the list makes the same
+arguments. That of `get_args/1` may not: the type of a bare value is chosen
+again.
+
+A body that has a variant is decoded a second time for this, at each call.
+""".
+-spec get_typed_args(dbus_message()) -> [term()].
+get_typed_args(#dbus_message{body_bin = undefined} = Message) ->
+    %% Built, or with no variant in its signature: nothing to add.
+    get_args(Message);
+get_typed_args(#dbus_message{header = #dbus_header{endian = Endian}, body_bin = Bin} = Message) ->
+    dbus_marshaller:unmarshal_typed_args(find_field(?FIELD_SIGNATURE, Message), Bin, Endian).
 
 -doc """
 Find a specific field of a message, or of a message header.
@@ -218,6 +248,75 @@ args_of_a_built_message_test_() ->
         ?_assertEqual([], get_args(args_call([], []))),
         ?_assertEqual([], get_args(#dbus_message{body_sig = []})),
         ?_assertEqual([], get_args(#dbus_message{}))
+    ].
+
+%%% `get_typed_args/1': the same, with `get_args/1' looked at beside it, since the
+%%% point is what its answer does not say.
+
+-define(INT32(Value), #dbus_variant{type = int32, value = Value}).
+
+typed_args_of_a_variant_test() ->
+    Call = received([variant], [?INT32(5)]),
+    ?assertEqual([5], get_args(Call)),
+    ?assertEqual([?INT32(5)], get_typed_args(Call)).
+
+typed_args_of_a_dict_of_variants_test() ->
+    Call = received([{dict, string, variant}], [#{<<"k">> => ?INT32(5)}]),
+    ?assertEqual([#{<<"k">> => 5}], get_args(Call)),
+    ?assertEqual([#{<<"k">> => ?INT32(5)}], get_typed_args(Call)).
+
+typed_args_with_no_variant_test() ->
+    Call = received([string, uint32], [<<"a">>, 5]),
+    ?assertEqual([<<"a">>, 5], get_args(Call)),
+    ?assertEqual([<<"a">>, 5], get_typed_args(Call)),
+    %% Nothing is kept for who does not need it.
+    ?assertEqual(undefined, Call#dbus_message.body_bin).
+
+typed_args_of_a_built_message_test_() ->
+    [
+        ?_assertEqual([?INT32(5)], get_typed_args(args_call([variant], [?INT32(5)]))),
+        ?_assertEqual([5], get_typed_args(args_call([variant], [5]))),
+        ?_assertEqual([], get_typed_args(args_call([], []))),
+        ?_assertEqual([], get_typed_args(#dbus_message{}))
+    ].
+
+typed_args_of_no_argument_test() ->
+    ?assertEqual([], get_typed_args(received([], []))).
+
+%% The `Set' of `org.freedesktop.DBus.Properties', and what it is refused on: the
+%% two calls are the same one to `get_args/1'.
+typed_args_tell_the_types_of_one_value_test() ->
+    Typed = fun(Type, Value) ->
+        Call = received([string, string, variant], [
+            <<"a.b">>, <<"P">>, #dbus_variant{type = Type, value = Value}
+        ]),
+        ?assertEqual([<<"a.b">>, <<"P">>, Value], get_args(Call)),
+        [<<"a.b">>, <<"P">>, Variant] = get_typed_args(Call),
+        Variant
+    end,
+    ?assertEqual(?INT32(5), Typed(int32, 5)),
+    ?assertEqual(#dbus_variant{type = uint32, value = 5}, Typed(uint32, 5)),
+    ?assertEqual(#dbus_variant{type = string, value = <<"/a">>}, Typed(string, <<"/a">>)),
+    ?assertEqual(#dbus_variant{type = object_path, value = <<"/a">>}, Typed(object_path, <<"/a">>)).
+
+%% One per container that can hold a variant, the variant itself first.
+typed_args_at_any_depth_test_() ->
+    [
+        {Title, fun() ->
+            Call = received([Type], [Value]),
+            ?assertEqual([Bare], get_args(Call)),
+            ?assertEqual([Value], get_typed_args(Call))
+        end}
+     || {Title, Type, Value, Bare} <- [
+            {"variant", variant, #dbus_variant{type = variant, value = ?INT32(5)}, 5},
+            {"array", {array, variant}, [?INT32(5), ?INT32(6)], [5, 6]},
+            {"struct", {struct, [string, variant]}, {<<"a">>, ?INT32(5)}, {<<"a">>, 5}},
+            {"dict", {dict, byte, {array, variant}}, #{1 => [?INT32(5)]}, #{1 => [5]}},
+            {"container in a variant", variant,
+                #dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => ?INT32(5)}}, #{
+                    <<"k">> => 5
+                }}
+        ]
     ].
 
 fd_message() ->

@@ -134,6 +134,11 @@
     header = #dbus_header{} :: dbus_header(),
     body_sig = undefined :: undefined | dbus_signature(),
     body = undefined :: undefined | term(),
+    %% The bytes `body' was decoded from, in the byte order of the header, when
+    %% its signature has a variant. Set by the marshaller and by nobody else:
+    %% the type of a variant is in these bytes and not in `body', and
+    %% `dbus_message:get_typed_args/1' reads it there.
+    body_bin = undefined :: undefined | binary(),
     %% The file descriptors that accompany the message. A `unix_fd' value in
     %% the body is an index into this list, not a descriptor;
     %% `dbus_message:fd/2' resolves one. The `UNIX_FDS' header field is

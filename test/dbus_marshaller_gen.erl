@@ -15,9 +15,9 @@ themselves are one-liners on top of them. Four things live here:
 - `corrupted/1`, which damages valid bytes, since the robustness properties get
   nowhere feeding a decoder random ones.
 
-Beside them are three oracles transcribed from the specification rather than
-derived from `dbus_marshaller`: `fixed_width/1`, `alignment/1` and
-`spec_figure/0`. The duplication is the point -- a law checked against the
+Beside them are four oracles transcribed from the specification rather than
+derived from `dbus_marshaller`: `fixed_width/1`, `alignment/1`, `spec_figure/0`
+and, on top of the first two, `encoded/3`, which writes both byte orders. The duplication is the point -- a law checked against the
 implementation's own opinion of where a boundary is holds however wrong that
 opinion is.
 
@@ -37,6 +37,7 @@ defect: a property that fails on a valid value has found something to fix.
     value/1,
     values/1,
     sig_and_values/0,
+    variant_sig_and_values/0,
     typed_value/0,
     dict_typed_value/0,
     fixed_width_typed_value/0,
@@ -49,6 +50,8 @@ defect: a property that fails on a valid value has found something to fix.
     empty_message/0,
     message/0,
     messages/0,
+    encoded/3,
+    encoded_signal/3,
     body_size/2,
     fixed_width/1,
     integer_range/1,
@@ -294,6 +297,31 @@ values(Sig) ->
 -doc "A signature and a matching value list.".
 sig_and_values() ->
     ?LET(Sig, signature(), ?LET(Vs, values(Sig), {Sig, Vs})).
+
+-doc """
+A signature that has a variant, and a matching value list.
+
+`variant' is one leaf type in fourteen, so most of `sig_and_values/0' has none.
+""".
+variant_sig_and_values() ->
+    ?LET(
+        {Before, Type, After},
+        {type(2), variant_holder(), type(2)},
+        ?LET(
+            Sig,
+            union([[Type], [Before, Type], [Type, After], [Before, Type, After]]),
+            ?LET(Vs, values(Sig), {Sig, Vs})
+        )
+    ).
+
+variant_holder() ->
+    union([
+        variant,
+        {array, variant},
+        ?LET(Ts, sub_types(2), {struct, Ts ++ [variant]}),
+        ?LET(K, basic_type(), {dict, K, variant}),
+        {array, {dict, string, {struct, [byte, variant]}}}
+    ]).
 
 -doc "A type, a value of it, and a starting position to encode it at.".
 typed_value() ->
@@ -634,13 +662,14 @@ property compare the decoder against itself.
 
 Two constraints come from the encoder rather than from the protocol:
 `marshal_message/1' errors on serial 0; and the decoded message differs from the
-encoded one in four fixed ways -- `size' is filled in, the `SIGNATURE' field
+encoded one in five fixed ways -- `size' is filled in, the `SIGNATURE' field
 `marshal_message/1' synthesises from the body signature is there, first, header
 field values lose their `#dbus_variant{}' wrapper, and the body is a single
 value or a tuple of them rather than the value list that was encoded, with
 `body_sig' left `undefined' -- the signature that went in is only readable back
 off the `SIGNATURE' header field. Those last two mean `marshal_message/1' cannot
-consume the output of `unmarshal_data/1'.
+consume the output of `unmarshal_data/1'. The fifth is `body_bin', the bytes of
+the body, which is there when the signature has a variant.
 
 The generator must *not* set `SIGNATURE' itself: `marshal_message/1' prepends
 its own unconditionally, so a caller-supplied one is emitted twice.
@@ -669,7 +698,8 @@ message() ->
                         size = body_size(Sig, Vs),
                         fields = DecodedFields
                     },
-                    body = decoded_body(Sig, Vs)
+                    body = decoded_body(Sig, Vs),
+                    body_bin = kept_body(Sig, Vs)
                 },
                 {#dbus_message{header = Header, body_sig = Sig, body = Vs}, Decoded}
             end
@@ -714,6 +744,18 @@ decoded_body(Sig, Vs) ->
         [One] -> One;
         Many -> list_to_tuple(Many)
     end.
+
+kept_body(Sig, Vs) ->
+    case lists:any(fun has_variant/1, Sig) of
+        true -> encoded($l, Sig, Vs);
+        false -> undefined
+    end.
+
+has_variant(variant) -> true;
+has_variant({array, Type}) -> has_variant(Type);
+has_variant({struct, Types}) -> lists:any(fun has_variant/1, Types);
+has_variant({dict, _KeyType, ValueType}) -> has_variant(ValueType);
+has_variant(_Basic) -> false.
 
 -doc "A short stream of messages, paired with what they must decode to.".
 messages() ->
@@ -769,6 +811,78 @@ extra_field(member, _, _, Member, _) ->
     {?FIELD_MEMBER, #dbus_variant{type = string, value = Member}};
 extra_field(reply_serial, _, _, _, Serial) ->
     {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = Serial}}.
+
+%%%
+%%% An encoder in both byte orders
+%%%
+
+-doc """
+The bytes of a list of canonical values, in the byte order given.
+
+`dbus_marshaller' only writes `$l', and what it reads in `$B' has to come from
+somewhere. Written from the specification's "Marshalling basic types" and
+"Marshalling containers" on top of `alignment/1' and `fixed_width/1', so that it
+is an oracle of the little-endian bytes too. Of the marshaller it takes the text
+of a signature, which has no byte order.
+""".
+encoded(Endian, Sig, Vs) ->
+    encode_list(Endian, Sig, Vs, <<>>).
+
+-doc "A whole signal with these arguments and no field but `SIGNATURE'.".
+encoded_signal(Endian, Sig, Vs) ->
+    Body = encoded(Endian, Sig, Vs),
+    SigField = {?FIELD_SIGNATURE, #dbus_variant{type = signature, value = sig_bin(Sig)}},
+    Header = encoded(
+        Endian,
+        [byte, byte, byte, byte, uint32, uint32, {array, {struct, [byte, variant]}}],
+        [Endian, ?TYPE_SIGNAL, 0, ?DBUS_VERSION_MAJOR, byte_size(Body), 1, [SigField]]
+    ),
+    %% "The length of the header must be a multiple of 8", as a struct starts.
+    <<(padded({struct, []}, Header))/binary, Body/binary>>.
+
+%% `Acc' is everything written so far, so that its size is the position.
+encode_list(Endian, Types, Vs, Acc) ->
+    lists:foldl(
+        fun({Type, V}, Acc1) -> encode(Endian, Type, V, Acc1) end, Acc, lists:zip(Types, Vs)
+    ).
+
+encode(Endian, boolean, true, Acc) ->
+    encode(Endian, uint32, 1, Acc);
+encode(Endian, boolean, false, Acc) ->
+    encode(Endian, uint32, 0, Acc);
+encode(Endian, Type, V, Acc) when Type =:= string; Type =:= object_path ->
+    <<(encode(Endian, uint32, byte_size(V), Acc))/binary, V/binary, 0>>;
+encode(_Endian, signature, V, Acc) ->
+    <<Acc/binary, (byte_size(V)):8, V/binary, 0>>;
+encode(Endian, variant, #dbus_variant{type = Type, value = V}, Acc) ->
+    encode(Endian, Type, V, encode(Endian, signature, sig_bin(Type), Acc));
+encode(Endian, {struct, Types}, V, Acc) ->
+    encode_list(Endian, Types, tuple_to_list(V), padded({struct, Types}, Acc));
+encode(Endian, {dict, KeyType, ValueType}, V, Acc) ->
+    encode(Endian, {array, {struct, [KeyType, ValueType]}}, maps:to_list(V), Acc);
+encode(Endian, {array, byte}, V, Acc) when is_binary(V) ->
+    encode(Endian, {array, byte}, binary_to_list(V), Acc);
+encode(Endian, {array, Type}, Vs, Acc) ->
+    %% The length does not count the padding before the first element, which is
+    %% there in an empty array too.
+    Before = padded(uint32, Acc),
+    First = padded(Type, <<Before/binary, 0:32>>),
+    All = encode_list(Endian, [Type || _ <- Vs], Vs, First),
+    LengthAt = byte_size(Before),
+    <<_:LengthAt/binary, _:32, Rest/binary>> = All,
+    <<(encode(Endian, uint32, byte_size(All) - byte_size(First), Before))/binary, Rest/binary>>;
+encode(Endian, double, V, Acc) ->
+    <<(padded(double, Acc))/binary, (ordered(Endian, <<V:64/float-big>>))/binary>>;
+encode(Endian, Integer, V, Acc) ->
+    Bits = fixed_width(Integer) * 8,
+    <<(padded(Integer, Acc))/binary, (ordered(Endian, <<V:Bits/big>>))/binary>>.
+
+padded(Type, Acc) ->
+    Size = byte_size(Acc),
+    <<Acc/binary, 0:((align(Type, Size) - Size) * 8)>>.
+
+ordered($B, Bin) -> Bin;
+ordered($l, Bin) -> list_to_binary(lists:reverse(binary_to_list(Bin))).
 
 %%%
 %%% Spec figures

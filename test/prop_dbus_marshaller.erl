@@ -23,7 +23,10 @@ The laws, in the order they are stated below:
 9. a value marshalled as a bare variant survives the round trip even though its
    type does not;
 10. the big-endian decode path agrees with the little-endian one;
-11. an integer type accepts exactly the range the specification gives it.
+11. an integer type accepts exactly the range the specification gives it;
+12. the arguments of a message read with the type of their variants, then given
+   back to a builder with the same signature, make the same bytes, whichever
+   byte order the message came in.
 
 3 to 6 are the reason this is not just a round-trip suite: a padding rule that
 is wrong symmetrically on both sides satisfies law 2 and fails them. Laws 4 and
@@ -61,7 +64,8 @@ and every 8 lowered, is caught.
     prop_legacy_dict_input/0,
     prop_bare_variant_value_roundtrip/0,
     prop_endian_agreement/0,
-    prop_integer_range/0
+    prop_integer_range/0,
+    prop_typed_args_rebuild/0
 ]).
 
 %% The ten types the specification gives a fixed width, in the order of its
@@ -501,4 +505,30 @@ prop_integer_range() ->
                 end,
             Accepted =:= (Value >= Min andalso Value =< Max)
         end
+    ).
+
+%%%
+%%% 12. The types of the variants
+%%%
+
+%% The bytes hold the signature of every variant, so that one whose type was lost
+%% or guessed shows in them. What they are compared with is written by
+%% `encoded/3', as the message is: the marshaller has no part in either.
+prop_typed_args_rebuild() ->
+    ?FORALL(
+        {{Sig, Vs}, Endian},
+        {dbus_marshaller_gen:variant_sig_and_values(), union([$l, $B])},
+        aggregate(
+            with_title("byte order"),
+            [[Endian]],
+            begin
+                Wire = dbus_marshaller_gen:encoded_signal(Endian, Sig, Vs),
+                {ok, [Received], <<>>} = dbus_marshaller:unmarshal_data(Wire),
+                Typed = dbus_message:get_typed_args(Received),
+                Built = dbus_method_call:build(<<"M">>, <<"/">>, {Sig, Typed}, []),
+                Bin = dbus_marshaller:marshal_message(dbus_message:set_serial(1, Built)),
+                Body = dbus_marshaller_gen:encoded($l, Sig, Vs),
+                binary:part(Bin, byte_size(Bin), -byte_size(Body)) =:= Body
+            end
+        )
     ).

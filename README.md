@@ -140,7 +140,8 @@ Who answers what:
   refusals, `dbus_error:build/3` any other error, and
   `dbus_method_return:build/3` a result, whose body is the list of its
   arguments. `dbus_message:get_args/1` reads the arguments of the call, as a
-  list too.
+  list too. A variant is its bare value there: `dbus_message:get_typed_args/1`
+  gives it with its type, as a `#dbus_variant{}`.
 - **A call flagged `NO_REPLY_EXPECTED`** gets no reply of either kind.
   `dbus_connection:reply/3` sends nothing for one, so a handler builds its
   answer without looking at the flag.

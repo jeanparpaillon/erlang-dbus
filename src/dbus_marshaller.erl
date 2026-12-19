@@ -48,7 +48,8 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     marshal_message/1,
     unmarshal_data/1,
     unmarshal_data/2,
-    unmarshal_signature/1
+    unmarshal_signature/1,
+    unmarshal_typed_args/3
 ]).
 
 -define(HEADER_SIGNATURE, [
@@ -208,6 +209,19 @@ unmarshal_data(Data, Fds) ->
         error:Err ->
             {error, Err}
     end.
+
+-doc """
+Decode the arguments of a body a second time, with the type of each variant.
+
+`BodyBin` is `#dbus_message.body_bin`: bytes `unmarshal_data/1,2` decoded
+already, so that they are known to fit `Signature`. `dbus_message:get_typed_args/1`
+is the function to call.
+""".
+-spec unmarshal_typed_args(Signature :: binary(), BodyBin :: binary(), endianness()) -> [term()].
+unmarshal_typed_args(Signature, BodyBin, Endian) ->
+    {ok, Types} = unmarshal_signature(Signature),
+    {ok, Args, <<>>, _Pos} = unmarshal_tuple(Types, BodyBin, Endian, typed),
+    tuple_to_list(Args).
 
 %%%
 %%% Priv
@@ -646,9 +660,23 @@ unmarshal_message_body(#dbus_message{header = Header} = Msg, MsgType, BodyBin, E
             end;
         Signature ->
             case unmarshal_body(MsgType, Signature, BodyBin, Endian) of
-                {ok, Body} -> {ok, Msg#dbus_message{body = Body}, Rest, Fds};
-                {error, Err} -> error(Err)
+                {ok, Body} ->
+                    BodyBin1 = typed_bytes(Body, Signature, BodyBin),
+                    {ok, Msg#dbus_message{body = Body, body_bin = BodyBin1}, Rest, Fds};
+                {error, Err} ->
+                    error(Err)
             end
+    end.
+
+%% The bytes to keep for `unmarshal_typed_args/3'. `v' is the type code of a
+%% variant and nothing else, so a signature without one has nothing in its body
+%% that the decoded one does not say. Nor has a body that is not decoded.
+typed_bytes(undefined, _Signature, _BodyBin) ->
+    undefined;
+typed_bytes(_Body, Signature, BodyBin) ->
+    case binary:match(Signature, <<"v">>) of
+        nomatch -> undefined;
+        _Found -> BodyBin
     end.
 
 %% The descriptors a message claims, taken off the front of the queue. The
@@ -767,33 +795,39 @@ unmarshal_single_type(Bin) when is_binary(Bin) ->
         {error, Err} -> error(Err)
     end.
 
-unmarshal(_, <<>>, _, _) ->
+%% What a variant decodes to is the last argument of `unmarshal/5': its bare
+%% value, or the `#dbus_variant{}' that says its type too. Only the containers
+%% pass it on, since nothing else holds a variant.
+unmarshal(Type, Data, Pos, Endian) ->
+    unmarshal(Type, Data, Pos, Endian, bare).
+
+unmarshal(_, <<>>, _, _, _Variants) ->
     more;
-unmarshal(byte, Data, Pos, _) ->
+unmarshal(byte, Data, Pos, _, _Variants) ->
     <<Value:8, Data1/binary>> = Data,
     {ok, Value, Data1, Pos + 1};
-unmarshal(boolean, Data, Pos, Endian) ->
+unmarshal(boolean, Data, Pos, Endian, _Variants) ->
     case unmarshal(uint32, Data, Pos, Endian) of
         more -> more;
         {ok, 1, Data1, Pos1} -> {ok, true, Data1, Pos1};
         {ok, 0, Data1, Pos1} -> {ok, false, Data1, Pos1};
         {ok, _, _, _} -> error({unmarshaling, boolean, Data})
     end;
-unmarshal(uint16, Data, Pos, Endian) ->
+unmarshal(uint16, Data, Pos, Endian, _Variants) ->
     unmarshal_uint(2, Data, Pos, Endian);
-unmarshal(uint32, Data, Pos, Endian) ->
+unmarshal(uint32, Data, Pos, Endian, _Variants) ->
     unmarshal_uint(4, Data, Pos, Endian);
-unmarshal(uint64, Data, Pos, Endian) ->
+unmarshal(uint64, Data, Pos, Endian, _Variants) ->
     unmarshal_uint(8, Data, Pos, Endian);
-unmarshal(int16, Data, Pos, Endian) ->
+unmarshal(int16, Data, Pos, Endian, _Variants) ->
     unmarshal_int(2, Data, Pos, Endian);
-unmarshal(int32, Data, Pos, Endian) ->
+unmarshal(int32, Data, Pos, Endian, _Variants) ->
     unmarshal_int(4, Data, Pos, Endian);
-unmarshal(int64, Data, Pos, Endian) ->
+unmarshal(int64, Data, Pos, Endian, _Variants) ->
     unmarshal_int(8, Data, Pos, Endian);
-unmarshal(double, Data, _, _) when byte_size(Data) < 8 ->
+unmarshal(double, Data, _, _, _Variants) when byte_size(Data) < 8 ->
     more;
-unmarshal(double, Data, Pos, Endian) ->
+unmarshal(double, Data, Pos, Endian, _Variants) ->
     Pad = pad(8, Pos),
     {Value, Data1} =
         case Endian of
@@ -806,49 +840,49 @@ unmarshal(double, Data, Pos, Endian) ->
         end,
     Pos1 = Pos + Pad div 8 + 8,
     {ok, Value, Data1, Pos1};
-unmarshal(unix_fd, Data, Pos, Endian) ->
+unmarshal(unix_fd, Data, Pos, Endian, _Variants) ->
     unmarshal_uint(4, Data, Pos, Endian);
-unmarshal(signature, Data, Pos, Endian) ->
+unmarshal(signature, Data, Pos, Endian, _Variants) ->
     unmarshal_string(byte, Data, Pos, Endian);
-unmarshal(string, Data, Pos, Endian) ->
+unmarshal(string, Data, Pos, Endian, _Variants) ->
     unmarshal_string(uint32, Data, Pos, Endian);
-unmarshal(object_path, Data, Pos, Endian) ->
+unmarshal(object_path, Data, Pos, Endian, _Variants) ->
     unmarshal_string(uint32, Data, Pos, Endian);
-unmarshal({array, SubType}, Data, Pos, Endian) ->
+unmarshal({array, SubType}, Data, Pos, Endian, Variants) ->
     case unmarshal(uint32, Data, Pos, Endian) of
         more ->
             more;
         {ok, Length, Rest, NewPos} ->
-            unmarshal_array(SubType, Length, Rest, NewPos, Endian)
+            unmarshal_array(SubType, Length, Rest, NewPos, Endian, Variants)
     end;
 %% Aligned to 8, which says where a struct starts and not how long it is: one
 %% byte is a whole `(y)'.
-unmarshal({struct, SubTypes}, Data, Pos, Endian) ->
+unmarshal({struct, SubTypes}, Data, Pos, Endian, Variants) ->
     Pad = pad(8, Pos),
     case Data of
         _ when byte_size(Data) < Pad div 8 ->
             more;
         <<0:Pad, Data1/binary>> ->
-            case unmarshal_struct(SubTypes, Data1, Pos + Pad div 8, Endian) of
+            case unmarshal_struct(SubTypes, Data1, Pos + Pad div 8, Endian, Variants) of
                 more ->
                     more;
                 {ok, Res, Data2, Pos2} ->
                     {ok, list_to_tuple(Res), Data2, Pos2}
             end
     end;
-unmarshal({dict, KeyType, ValueType}, Data, Pos, Endian) ->
+unmarshal({dict, KeyType, ValueType}, Data, Pos, Endian, Variants) ->
     case unmarshal(uint32, Data, Pos, Endian) of
         more ->
             more;
         {ok, Length, Data1, Pos1} ->
-            case unmarshal_dict(KeyType, ValueType, Length, Data1, Pos1, Endian) of
+            case unmarshal_dict(KeyType, ValueType, Length, Data1, Pos1, Endian, Variants) of
                 more ->
                     more;
                 {ok, Res, Data2, Pos2} ->
                     {ok, Res, Data2, Pos2}
             end
     end;
-unmarshal(variant, Data, Pos, Endian) ->
+unmarshal(variant, Data, Pos, Endian, Variants) ->
     case unmarshal(signature, Data, Pos, Endian) of
         more ->
             more;
@@ -859,14 +893,17 @@ unmarshal(variant, Data, Pos, Endian) ->
                 more ->
                     more;
                 {ok, Type} ->
-                    case unmarshal(Type, Data1, Pos1, Endian) of
+                    case unmarshal(Type, Data1, Pos1, Endian, Variants) of
                         more ->
                             more;
                         {ok, Value, Data2, Pos2} ->
-                            {ok, Value, Data2, Pos2}
+                            {ok, variant(Variants, Type, Value), Data2, Pos2}
                     end
             end
     end.
+
+variant(bare, _Type, Value) -> Value;
+variant(typed, Type, Value) -> #dbus_variant{type = Type, value = Value}.
 
 unmarshal_uint(Len, Data, _, _) when is_integer(Len) andalso byte_size(Data) < Len ->
     more;
@@ -1044,18 +1081,20 @@ type_code(_C) -> error.
 basic_type_code($v) -> error;
 basic_type_code(C) -> type_code(C).
 
-unmarshal_struct(SubTypes, Data, Pos, Endian) ->
-    unmarshal_struct(SubTypes, Data, [], Pos, Endian).
+unmarshal_struct(SubTypes, Data, Pos, Endian, Variants) ->
+    unmarshal_struct(SubTypes, Data, [], Pos, Endian, Variants).
 
-unmarshal_struct([], Data, Acc, Pos, _) ->
+unmarshal_struct([], Data, Acc, Pos, _, _) ->
     {ok, lists:reverse(Acc), Data, Pos};
-unmarshal_struct([SubType | S], Data, Acc, Pos, Endian) ->
-    case unmarshal(SubType, Data, Pos, Endian) of
-        more -> more;
-        {ok, Value, Data1, Pos1} -> unmarshal_struct(S, Data1, [Value | Acc], Pos1, Endian)
+unmarshal_struct([SubType | S], Data, Acc, Pos, Endian, Variants) ->
+    case unmarshal(SubType, Data, Pos, Endian, Variants) of
+        more ->
+            more;
+        {ok, Value, Data1, Pos1} ->
+            unmarshal_struct(S, Data1, [Value | Acc], Pos1, Endian, Variants)
     end.
 
-unmarshal_dict(KeyType, ValueType, Length, Data, Pos, Endian) ->
+unmarshal_dict(KeyType, ValueType, Length, Data, Pos, Endian, Variants) ->
     SubType = {struct, [KeyType, ValueType]},
     Pad = pad(padding(SubType), Pos),
     case byte_size(Data) < Pad / 8 of
@@ -1064,26 +1103,26 @@ unmarshal_dict(KeyType, ValueType, Length, Data, Pos, Endian) ->
         false ->
             <<0:Pad, Rest/binary>> = Data,
             NewPos = Pos + Pad div 8,
-            unmarshal_dict(KeyType, ValueType, Length, Rest, #{}, NewPos, Endian)
+            unmarshal_dict(KeyType, ValueType, Length, Rest, #{}, NewPos, Endian, Variants)
     end.
 
-unmarshal_dict(_KeyType, _ValueType, 0, Data, Acc, Pos, _) ->
+unmarshal_dict(_KeyType, _ValueType, 0, Data, Acc, Pos, _, _) ->
     {ok, Acc, Data, Pos};
-unmarshal_dict(KeyType, ValueType, Length, Data, Acc, Pos, Endian) when
+unmarshal_dict(KeyType, ValueType, Length, Data, Acc, Pos, Endian, Variants) when
     is_integer(Length), Length > 0
 ->
     SubType = {struct, [KeyType, ValueType]},
-    case unmarshal(SubType, Data, Pos, Endian) of
+    case unmarshal(SubType, Data, Pos, Endian, Variants) of
         more ->
             more;
         {ok, {Key, Value}, Data1, Pos1} ->
             Size = Pos1 - Pos,
             unmarshal_dict(
-                KeyType, ValueType, Length - Size, Data1, Acc#{Key => Value}, Pos1, Endian
+                KeyType, ValueType, Length - Size, Data1, Acc#{Key => Value}, Pos1, Endian, Variants
             )
     end.
 
-unmarshal_array(SubType, Length, Data, Pos, Endian) ->
+unmarshal_array(SubType, Length, Data, Pos, Endian, Variants) ->
     Pad = pad(padding(SubType), Pos),
     case byte_size(Data) < Pad / 8 of
         true ->
@@ -1091,31 +1130,36 @@ unmarshal_array(SubType, Length, Data, Pos, Endian) ->
         false ->
             <<0:Pad, Rest/binary>> = Data,
             NewPos = Pos + Pad div 8,
-            unmarshal_array(SubType, Length, Rest, [], NewPos, Endian)
+            unmarshal_array(SubType, Length, Rest, [], NewPos, Endian, Variants)
     end.
 
-unmarshal_array(_SubType, 0, Data, Acc, Pos, _) ->
+unmarshal_array(_SubType, 0, Data, Acc, Pos, _, _) ->
     {ok, lists:reverse(Acc), Data, Pos};
-unmarshal_array(SubType, Length, Data, Acc, Pos, Endian) when is_integer(Length), Length > 0 ->
-    case unmarshal(SubType, Data, Pos, Endian) of
+unmarshal_array(SubType, Length, Data, Acc, Pos, Endian, Variants) when
+    is_integer(Length), Length > 0
+->
+    case unmarshal(SubType, Data, Pos, Endian, Variants) of
         more ->
             more;
         {ok, Value, Data1, Pos1} ->
             Size = Pos1 - Pos,
-            unmarshal_array(SubType, Length - Size, Data1, [Value | Acc], Pos1, Endian)
+            unmarshal_array(SubType, Length - Size, Data1, [Value | Acc], Pos1, Endian, Variants)
     end.
 
-unmarshal_tuple(Types, Data, Endian) when is_list(Types), is_binary(Data) ->
-    unmarshal_tuple(Types, Data, [], 0, Endian).
+unmarshal_tuple(Types, Data, Endian) ->
+    unmarshal_tuple(Types, Data, Endian, bare).
 
-unmarshal_tuple([], Rest, Acc, Pos, _) ->
+unmarshal_tuple(Types, Data, Endian, Variants) when is_list(Types), is_binary(Data) ->
+    unmarshal_tuple(Types, Data, [], 0, Endian, Variants).
+
+unmarshal_tuple([], Rest, Acc, Pos, _, _) ->
     {ok, list_to_tuple(lists:reverse(Acc)), Rest, Pos};
-unmarshal_tuple([Type | T], Data, Acc, Pos, Endian) ->
-    case unmarshal(Type, Data, Pos, Endian) of
+unmarshal_tuple([Type | T], Data, Acc, Pos, Endian, Variants) ->
+    case unmarshal(Type, Data, Pos, Endian, Variants) of
         more ->
             more;
         {ok, Value, Rest, Pos1} ->
-            unmarshal_tuple(T, Rest, [Value | Acc], Pos1, Endian)
+            unmarshal_tuple(T, Rest, [Value | Acc], Pos1, Endian, Variants)
     end.
 
 unmarshal_string(LenType, Data, Pos, Endian) ->

@@ -12,6 +12,8 @@
 	- dbus_message:get_args/1: the arguments of a message as a list,
 	  where its body does not tell two strings from one structure of
 	  two (#69)
+	- dbus_message:get_typed_args/1: the same list, with each variant as
+	  the #dbus_variant{} that says its type (#101)
 	- Answer org.freedesktop.DBus.Peer, Ping and GetMachineId, on every
 	  path of a connection (#51)
 	- A dbus_proxy callback module may have handle_info/2, which gets the

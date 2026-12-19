@@ -7,7 +7,9 @@ part of the story [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1
 [#61](https://github.com/jeanparpaillon/erlang-dbus/issues/61) to
 [#66](https://github.com/jeanparpaillon/erlang-dbus/issues/66), and §2.6 by
 [#69](https://github.com/jeanparpaillon/erlang-dbus/issues/69), for
-[ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2)
+[ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2), and §2.8 by
+[#101](https://github.com/jeanparpaillon/erlang-dbus/issues/101), for
+[ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
 serves its object path, and of who answers when nobody does. The README
@@ -233,8 +235,7 @@ two processes export, one of which exits.
 
 ### 2.8 The type of a variant that was received (task 7.9)
 
-**State:** agreed, not yet implemented, for
-[ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4).
+For [ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4).
 
 A variant says its type on the wire, and decodes to its bare value. So the
 process that receives `Set(ssv)` of `org.freedesktop.DBus.Properties` cannot
@@ -262,16 +263,18 @@ at any depth, as the `#dbus_variant{type, value}` that a builder takes:
 - **Nothing changes for who does not ask.** `get_body/1`, `get_args/1` and
   `dbus_rpc:call/2,3` still give bare values
   ([wire format](wire-format.md), §4).
-- The marshaller keeps the bytes of the body in the message, in a new field of
-  `#dbus_message{}`, when its signature has a `v`, and `undefined` otherwise. They
-  are decoded a second time on request. The strings of a body are already parts of
-  these bytes, so no copy is made.
+- The marshaller keeps the bytes of the body in the message, in the field
+  `body_bin` of `#dbus_message{}`, when its signature has a `v`, and `undefined`
+  otherwise. They are decoded a second time on request. The strings of a body are
+  already parts of these bytes, so no copy is made.
 - Not taken: the types of the variants at the top level only, which is enough for
   `Set` and not for a client that reads `GetAll`
   ([ex_dbus#8](https://github.com/jeanparpaillon/ex_dbus/issues/8)).
 
-EUnit covers the table, and a property in `prop_dbus_marshaller` the law above, in
-both byte orders.
+EUnit covers the table, and `prop_typed_args_rebuild` in `prop_dbus_marshaller`
+the law above, in both byte orders. This library writes little-endian only, so the
+messages of that property are written by `dbus_marshaller_gen:encoded_signal/3`,
+from the specification.
 
 ## 3. Checked against the model
 
