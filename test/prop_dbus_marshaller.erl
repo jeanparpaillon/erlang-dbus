@@ -196,9 +196,7 @@ invalid_signature() ->
     ]).
 
 %% An array element is one single complete type, at every depth the caps allow.
-%% `aav' is the instance of this that BUG-6 in
-%% `docs/marshaller-property-triage.md' was about: the array element type used
-%% to be the whole of the rest of the signature, so `aav' decoded to
+%% It used to be the whole of the rest of the signature, so that `aav' decoded to
 %% `{array, [{array, variant}]}' -- an element type that is a list. Anything
 %% deeper than the cap is `invalid_signature/0' above.
 prop_array_nesting_depth() ->

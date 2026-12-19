@@ -21,10 +21,9 @@ derived from `dbus_marshaller`: `fixed_width/1`, `alignment/1` and
 implementation's own opinion of where a boundary is holds however wrong that
 opinion is.
 
-Several generators are deliberately narrower than the D-Bus specification. Every
-such narrowing carries a `BUG-n' marker naming its entry in
-`docs/marshaller-property-triage.md'; without them the properties fail on
-existing defects that this suite is not chartered to fix.
+A generator that draws less than the D-Bus specification allows does it for the
+size of what it builds, and says so where it does. None is narrowed around a
+defect: a property that fails on a valid value has found something to fix.
 """.
 
 -include_lib("proper/include/proper.hrl").

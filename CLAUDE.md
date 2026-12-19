@@ -18,8 +18,6 @@ A native Erlang implementation of the D-Bus protocol, published on Hex as `dbus`
 - `docs/arch.md` also names modules that were designed but never split out
   (`dbus_transport_socket`, `dbus_address_launchd`, `dbus_address_autolaunch`);
   the socket core lives in `dbus_transport` itself.
-- Test modules cite `docs/marshaller-property-triage.md` (the `BUG-n` markers),
-  which is not in the tree.
 
 When a document and `src/` disagree, `src/` is right. The design *rationale* in
 `docs/arch.md` (Transport section), `docs/addresses.md` and
@@ -55,10 +53,11 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
 session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`,
-`dbus_signal_SUITE` and `dbus_client_SUITE`. They **skip rather than fail**
-when those are missing, so a green run is not proof they ran; CI wraps it as
-`dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE` also skips
-without `dbus-send`, and one of `dbus_signal_SUITE` without `dbus-monitor`.
+`dbus_signal_SUITE`, `dbus_wire_SUITE` and `dbus_client_SUITE`. They **skip
+rather than fail** when those are missing, so a green run is not proof they ran;
+CI wraps it as `dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE`
+also skips without `dbus-send`, one of `dbus_signal_SUITE` without
+`dbus-monitor`, and the `received` group of `dbus_wire_SUITE` without `busctl`.
 
 ## Tests
 
@@ -77,7 +76,9 @@ Three kinds, in three places:
   `dbus:start_link/1,2`; the others start `dbus_connection` themselves. All of
   them skip without a `unix:` session bus, the `tcp` group of
   `dbus_unix_fd_SUITE` excepted. `dbus_export_object` is the `dbus_proxy`
-  callback module `dbus_export_SUITE` serves an object with.
+  callback module `dbus_export_SUITE` serves an object with. `dbus_wire_SUITE`
+  has sd-bus, through `busctl`, write what this library reads; the messages
+  written by GLib are EUnit tests of `dbus_marshaller`, kept as bytes.
 - **Non-delivery is never asserted by waiting.** A case sends what must not
   arrive before something that must, and looks at what arrives first.
 

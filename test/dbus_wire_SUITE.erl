@@ -1,0 +1,285 @@
+-module(dbus_wire_SUITE).
+-moduledoc """
+The values that were once lost on the wire, across a real `dbus-daemon`.
+
+The encoder and the decoder of this library have properties that hold them to
+each other and to the specification. Both can still be wrong together, so
+neither judges the other here:
+
+- **received**: `busctl`, which is sd-bus, writes the signal and a connection of
+  this library reads it. A message taken for one that is not complete shows no
+  error, it is only that nothing arrives any more. So each case then has `busctl`
+  emit a plain signal, and waits for that one too.
+- **sent**: one connection of this library writes to another. What is tested is
+  the bus between them: it checks every message, and closes the connection of
+  whoever sends one that is not valid. So each case ends with a call from the
+  sender, which the bus answers.
+
+The suite skips rather than fails without a `unix:` session bus, and the group
+`received` skips without `busctl`.
+""".
+
+-include_lib("common_test/include/ct.hrl").
+-include_lib("stdlib/include/assert.hrl").
+-include_lib("dbus/include/dbus.hrl").
+
+-export([
+    suite/0,
+    all/0,
+    groups/0,
+    init_per_suite/1,
+    end_per_suite/1,
+    init_per_group/2,
+    end_per_group/2,
+    init_per_testcase/2,
+    end_per_testcase/2
+]).
+
+-export([
+    short_struct_is_received/1,
+    array_of_dicts_is_received/1,
+    nested_mix_is_received/1,
+    shapes_are_sent/1,
+    integer_ends_are_sent/1
+]).
+
+-define(RECV_TIMEOUT, 5000).
+
+-define(PATH, <<"/org/erlang/dbus/WireTest">>).
+-define(IFACE, <<"org.erlang.dbus.WireTest">>).
+-define(MEMBER, <<"Value">>).
+-define(AFTER, <<"After">>).
+
+suite() ->
+    [{timetrap, {seconds, 60}}].
+
+all() ->
+    [{group, received}, {group, sent}].
+
+groups() ->
+    [
+        {received, [], [
+            short_struct_is_received,
+            array_of_dicts_is_received,
+            nested_mix_is_received
+        ]},
+        {sent, [], [
+            shapes_are_sent,
+            integer_ends_are_sent
+        ]}
+    ].
+
+init_per_suite(Config) ->
+    case session_bus_address() of
+        {ok, Address} -> [{address, Address} | Config];
+        error -> {skip, "no unix: address in DBUS_SESSION_BUS_ADDRESS"}
+    end.
+
+end_per_suite(_Config) ->
+    ok.
+
+init_per_group(received, Config) ->
+    case os:find_executable("busctl") of
+        false -> {skip, "no busctl on PATH"};
+        Busctl -> [{busctl, Busctl} | Config]
+    end;
+init_per_group(sent, Config) ->
+    Config.
+
+end_per_group(_Group, _Config) ->
+    ok.
+
+%% A fresh pair of connections per case: one that a case has broken is not the
+%% next one's.
+init_per_testcase(_Case, Config) ->
+    {Conn, Bus} = Receiver = connect(?config(address, Config)),
+    ok = dbus_connection:subscribe(Conn),
+    ok = dbus_bus:add_match(Bus, [{type, signal}, {interface, ?IFACE}]),
+    [{receiver, Receiver}, {sender, connect(?config(address, Config))} | Config].
+
+end_per_testcase(_Case, Config) ->
+    disconnect(?config(sender, Config)),
+    disconnect(?config(receiver, Config)).
+
+%%%
+%%% Received
+%%%
+
+%% One byte, aligned to 8 and not 8 bytes long.
+short_struct_is_received(Config) ->
+    receives(Config, short_struct()).
+
+array_of_dicts_is_received(Config) ->
+    receives(Config, array_of_dicts()).
+
+nested_mix_is_received(Config) ->
+    receives(Config, nested_mix()).
+
+receives(Config, #{busctl := Args, decoded := Decoded}) ->
+    {Conn, _Bus} = ?config(receiver, Config),
+    busctl_emit(Config, ?MEMBER, Args),
+    ?assertEqual(Decoded, recv_body(Conn, ?MEMBER)),
+    busctl_emit(Config, ?AFTER, []),
+    ?assertEqual(undefined, recv_body(Conn, ?AFTER)).
+
+%% `--' ends the options: an argument may be a negative number.
+busctl_emit(Config, Member, Args) ->
+    Port = open_port(
+        {spawn_executable, ?config(busctl, Config)},
+        [
+            {args, [
+                "--address=" ++ os:getenv("DBUS_SESSION_BUS_ADDRESS"),
+                "--",
+                "emit",
+                ?PATH,
+                ?IFACE,
+                Member
+                | Args
+            ]},
+            binary,
+            exit_status,
+            stderr_to_stdout
+        ]
+    ),
+    busctl_exit(Port, <<>>).
+
+busctl_exit(Port, Output) ->
+    receive
+        {Port, {data, Data}} -> busctl_exit(Port, <<Output/binary, Data/binary>>);
+        {Port, {exit_status, 0}} -> ok;
+        {Port, {exit_status, Status}} -> ct:fail({busctl, Status, Output})
+    after ?RECV_TIMEOUT ->
+        ct:fail({busctl, no_exit, Output})
+    end.
+
+%%%
+%%% Sent
+%%%
+
+shapes_are_sent(Config) ->
+    lists:foreach(
+        fun(#{types := Types, args := Args, decoded := Decoded}) ->
+            sends(Config, Types, Args, Decoded)
+        end,
+        [short_struct(), array_of_dicts(), nested_mix()]
+    ),
+    still_connected(Config).
+
+%% The ranges of "Summary of types", and not the ones the encoder has.
+integer_ends_are_sent(Config) ->
+    lists:foreach(
+        fun({Type, Min, Max}) -> sends(Config, [Type, Type], [Min, Max], {Min, Max}) end,
+        [
+            {byte, 0, 255},
+            {int16, -32768, 32767},
+            {uint16, 0, 65535},
+            {int32, -2147483648, 2147483647},
+            {uint32, 0, 4294967295},
+            {int64, -9223372036854775808, 9223372036854775807},
+            {uint64, 0, 18446744073709551615}
+        ]
+    ),
+    still_connected(Config).
+
+sends(Config, Types, Args, Decoded) ->
+    {Sender, _SBus} = ?config(sender, Config),
+    {Receiver, _RBus} = ?config(receiver, Config),
+    {ok, _Serial} = dbus_connection:send(
+        Sender, dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {Types, Args})
+    ),
+    ?assertEqual(Decoded, recv_body(Receiver, ?MEMBER)).
+
+%% Any call would do: this one is made to the bus, which answers it.
+still_connected(Config) ->
+    {_Conn, Bus} = ?config(sender, Config),
+    ?assertEqual(ok, dbus_bus:add_match(Bus, [{type, signal}, {interface, ?IFACE}])).
+
+%%%
+%%% Shapes
+%%%
+
+%% The same value four times: for `dbus_signal:build/4' as `types' and `args', for
+%% the command line of `busctl', and as a subscriber reads it.
+
+short_struct() ->
+    #{
+        types => [{struct, [byte]}],
+        args => [{7}],
+        busctl => ["(y)", "7"],
+        decoded => {7}
+    }.
+
+array_of_dicts() ->
+    #{
+        types => [{array, {dict, string, variant}}],
+        args => [
+            [
+                #{<<"name">> => #dbus_variant{type = string, value = <<"one">>}},
+                #{},
+                #{<<"size">> => #dbus_variant{type = uint64, value = 2}}
+            ]
+        ],
+        busctl => ["aa{sv}", "3", "1", "name", "s", "one", "0", "1", "size", "t", "2"],
+        decoded => [#{<<"name">> => <<"one">>}, #{}, #{<<"size">> => 2}]
+    }.
+
+nested_mix() ->
+    List = #dbus_variant{type = {array, string}, value = [<<"a">>, <<"b">>]},
+    Count = #dbus_variant{type = int32, value = -3},
+    #{
+        types => [{dict, string, {struct, [byte, {dict, string, variant}]}}, int64],
+        args => [#{<<"k">> => {7, #{<<"list">> => List, <<"count">> => Count}}}, -1],
+        busctl =>
+            ["a{s(ya{sv})}x", "1", "k", "7", "2"] ++
+            ["list", "as", "2", "a", "b", "count", "i", "-3", "-1"],
+        decoded => {
+            #{<<"k">> => {7, #{<<"list">> => [<<"a">>, <<"b">>], <<"count">> => -3}}}, -1
+        }
+    }.
+
+%%%
+%%% Connections
+%%%
+
+%% The body of the next `Member' to arrive. `Conn' is bound in the pattern: every
+%% connection of a case delivers into this mailbox.
+recv_body(Conn, Member) ->
+    receive
+        {dbus, Conn, signal, _Serial, Msg} ->
+            case dbus_message:find_field(?FIELD_MEMBER, Msg) of
+                Member -> dbus_message:get_body(Msg);
+                _ -> recv_body(Conn, Member)
+            end
+    after ?RECV_TIMEOUT ->
+        ct:fail({no_signal, Member})
+    end.
+
+connect(Address) ->
+    {ok, Conn} = dbus_connection:start_link([Address]),
+    {ok, Bus} = dbus_proxy:start_link(dbus_bus, [], Conn, []),
+    {Conn, Bus}.
+
+disconnect({Conn, Bus}) ->
+    dbus_proxy:stop(Bus),
+    dbus_connection:stop(Conn).
+
+%%%
+%%% Buses
+%%%
+
+session_bus_address() ->
+    case os:getenv("DBUS_SESSION_BUS_ADDRESS") of
+        false -> error;
+        Value -> address_of_scheme(<<"unix">>, iolist_to_binary(Value))
+    end.
+
+address_of_scheme(Scheme, Binary) ->
+    case dbus_address:parse(Binary) of
+        {ok, Addresses} ->
+            case [A || #dbus_address{scheme = S} = A <- Addresses, S =:= Scheme] of
+                [Address | _] -> {ok, Address};
+                [] -> error
+            end;
+        {error, _} ->
+            error
+    end.
