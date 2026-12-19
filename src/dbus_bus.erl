@@ -11,6 +11,8 @@ dbus_bus is the first class application : proxies bus interfaces
     start_link/2,
     request_name/2,
     request_name/3,
+    release_name/2,
+    unique_name/1,
     add_match/2,
     remove_match/2
 ]).
@@ -29,7 +31,9 @@ dbus_bus is the first class application : proxies bus interfaces
 -define(SERVICE_DBUS, <<"org.freedesktop.DBus">>).
 -define(MEMBER_HELLO, <<"Hello">>).
 -define(MEMBER_NAME_ACQUIRED, <<"NameAcquired">>).
+-define(MEMBER_NAME_LOST, <<"NameLost">>).
 -define(MEMBER_REQUEST_NAME, <<"RequestName">>).
+-define(MEMBER_RELEASE_NAME, <<"ReleaseName">>).
 -define(MEMBER_ADD_MATCH, <<"AddMatch">>).
 -define(MEMBER_REMOVE_MATCH, <<"RemoveMatch">>).
 
@@ -44,6 +48,11 @@ dbus_bus is the first class application : proxies bus interfaces
 -define(DBUS_REQUEST_NAME_REPLY_EXISTS, 3).
 -define(DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER, 4).
 
+%% Those of `ReleaseName', in the same way.
+-define(DBUS_RELEASE_NAME_REPLY_RELEASED, 1).
+-define(DBUS_RELEASE_NAME_REPLY_NON_EXISTENT, 2).
+-define(DBUS_RELEASE_NAME_REPLY_NOT_OWNER, 3).
+
 -type request_name_opt() ::
     allow_replacement
     | replace_existing
@@ -55,12 +64,16 @@ dbus_bus is the first class application : proxies bus interfaces
     | exists
     | already_owner.
 
--export_type([request_name_opt/0, request_name_ret/0]).
+-type release_name_ret() ::
+    released
+    | non_existent
+    | not_owner.
+
+-export_type([request_name_opt/0, request_name_ret/0, release_name_ret/0]).
 
 -record(state, {
     conn :: dbus_connection:connection(),
-    unique_name :: binary() | undefined,
-    acquired = [] :: [binary()]
+    unique_name :: binary()
 }).
 
 -spec start_link(dbus_connection:connection() | atom(), gen_server:server_ref()) ->
@@ -82,7 +95,8 @@ request_name(Proxy, Name) ->
 Ask the bus for a well-known name.
 
 The name is asked for the **connection** of the proxy, and goes with it: the
-bus takes it back when the connection closes.
+bus takes it back when the connection closes. `release_name/2` gives it back
+before that.
 
 `{ok, Reply}` says the bus took the request, not that the name is owned.
 `Reply` is which of its four answers the bus gave:
@@ -91,7 +105,7 @@ bus takes it back when the connection closes.
 - `already_owner`: it owned it before the call, and still does.
 - `in_queue`: another connection owns the name and this one waits for it. The
   name is **not** owned. It may come later, announced by the `NameAcquired`
-  signal, or never.
+  signal, or never. `release_name/2` stops waiting.
 - `exists`: another connection owns the name, and this one does not wait:
   `do_not_queue` was given. The name is **not** owned.
 
@@ -122,6 +136,45 @@ request_name(Proxy, Name, Opts) ->
     Flags = process_request_name_opts(Opts, 0),
     Request = bus_call(?MEMBER_REQUEST_NAME, {[string, uint32], [Name, Flags]}),
     request_name_reply(dbus_proxy:rpc_call(Proxy, Request)).
+
+-doc """
+Give a well-known name back, or stop waiting for it.
+
+The next connection that waits for the name gets it. If there is none, nobody
+owns the name, and who calls it gets
+`org.freedesktop.DBus.Error.ServiceUnknown`.
+
+The name is that of the **connection**: it is taken from every process that
+serves under it, whichever one requested it.
+
+`{ok, Reply}` is which of its three answers the bus gave:
+
+- `released`: the connection owned the name, or waited for it, and no longer
+  does. Only an owner gets the `NameLost` signal.
+- `not_owner`: the connection neither owned the name nor waited for it. Another
+  one owns it.
+- `non_existent`: nobody owns the name.
+
+A name the bus refuses is the bus's error, as for `request_name/3`. So is the
+unique name of a connection, which cannot be given back.
+""".
+-spec release_name(dbus_proxy:proxy(), binary()) ->
+    {ok, release_name_ret()}
+    | {error, term()}.
+release_name(Proxy, Name) ->
+    Request = bus_call(?MEMBER_RELEASE_NAME, {[string], [Name]}),
+    release_name_reply(dbus_proxy:rpc_call(Proxy, Request)).
+
+-doc """
+The unique name of the connection, such as `<<":1.42">>`.
+
+The bus gives it when the connection is made, and to no other until the bus ends.
+A process that serves without a well-known name is reached by it. The next
+connection has another one.
+""".
+-spec unique_name(dbus_proxy:proxy()) -> binary().
+unique_name(Proxy) ->
+    dbus_proxy:call(Proxy, unique_name).
 
 -doc """
 Ask the bus to route the messages a rule matches to this connection.
@@ -189,18 +242,16 @@ handle_dbus_signal(Message, State) ->
     Member = dbus_message:find_field(?FIELD_MEMBER, Message),
     do_handle_signal(Interface, Member, Message, State).
 
+handle_call(unique_name, _From, State) ->
+    {reply, State#state.unique_name, State};
 handle_call(_Call, _From, State) ->
     {reply, ok, State}.
 
-do_handle_signal(?INTERFACE, ?MEMBER_NAME_ACQUIRED, Message, State) ->
-    case dbus_message:get_body(Message) of
-        <<":", _Rest/binary>> ->
-            % Unique name, already stored as `unique_name`
-            {noreply, State};
-        Name ->
-            State1 = State#state{acquired = [Name | State#state.acquired]},
-            {noreply, State1}
-    end;
+%% Not kept: whoever requested a name subscribes to the connection to follow it.
+do_handle_signal(?INTERFACE, Member, _Message, State) when
+    Member =:= ?MEMBER_NAME_ACQUIRED; Member =:= ?MEMBER_NAME_LOST
+->
+    {noreply, State};
 do_handle_signal(_Interface, _Member, Message, State) ->
     ?LOG_INFO("Received message ~p", [Message]),
     {noreply, State}.
@@ -243,6 +294,17 @@ request_name_reply({ok, ?DBUS_REQUEST_NAME_REPLY_ALREADY_OWNER}) ->
 request_name_reply({ok, Body}) ->
     {error, {unexpected_reply, Body}};
 request_name_reply({error, Reason}) ->
+    {error, Reason}.
+
+release_name_reply({ok, ?DBUS_RELEASE_NAME_REPLY_RELEASED}) ->
+    {ok, released};
+release_name_reply({ok, ?DBUS_RELEASE_NAME_REPLY_NON_EXISTENT}) ->
+    {ok, non_existent};
+release_name_reply({ok, ?DBUS_RELEASE_NAME_REPLY_NOT_OWNER}) ->
+    {ok, not_owner};
+release_name_reply({ok, Body}) ->
+    {error, {unexpected_reply, Body}};
+release_name_reply({error, Reason}) ->
     {error, Reason}.
 
 process_request_name_opts([], Flag) ->
@@ -289,6 +351,16 @@ request_name_error_test_() ->
     [
         ?_assertEqual({error, Refused}, request_name_reply({error, Refused})),
         ?_assertEqual({error, timeout}, request_name_reply({error, timeout}))
+    ].
+
+release_name_reply_test_() ->
+    [
+        ?_assertEqual({ok, released}, release_name_reply({ok, 1})),
+        ?_assertEqual({ok, non_existent}, release_name_reply({ok, 2})),
+        ?_assertEqual({ok, not_owner}, release_name_reply({ok, 3})),
+        ?_assertEqual({error, {unexpected_reply, 4}}, release_name_reply({ok, 4})),
+        ?_assertEqual({error, {unexpected_reply, undefined}}, release_name_reply({ok, undefined})),
+        ?_assertEqual({error, timeout}, release_name_reply({error, timeout}))
     ].
 
 -endif.

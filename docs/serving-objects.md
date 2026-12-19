@@ -9,7 +9,9 @@ part of the story [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1
 [#69](https://github.com/jeanparpaillon/erlang-dbus/issues/69), for
 [ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2), and §2.8 by
 [#101](https://github.com/jeanparpaillon/erlang-dbus/issues/101), for
-[ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4)
+[ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4), and §2.9 by
+[#106](https://github.com/jeanparpaillon/erlang-dbus/issues/106), for
+[ex_dbus#6](https://github.com/jeanparpaillon/ex_dbus/issues/6)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
 serves its object path, and of who answers when nobody does. The README
@@ -276,6 +278,30 @@ EUnit covers the table, and `prop_typed_args_rebuild` in `prop_dbus_marshaller`
 the law above, in both byte orders. This library writes little-endian only, so the
 messages of that property are written by `dbus_marshaller_gen:encoded_signal/3`,
 from the specification.
+
+### 2.9 The names of a connection (task 7.10)
+
+For [ex_dbus#6](https://github.com/jeanparpaillon/ex_dbus/issues/6).
+
+```erlang
+-spec release_name(dbus_proxy:proxy(), binary()) ->
+    {ok, released | non_existent | not_owner} | {error, term()}.
+-spec unique_name(dbus_proxy:proxy()) -> binary().
+```
+
+- **`dbus_bus:release_name/2`** is for a serving process that stops while its
+  connection stays. Its exports end with it (§2.5) and the name does not, so a
+  caller finds a name with nothing behind it, and no other program can have it.
+- It also takes the connection out of the queue of a name it waits for.
+- **`dbus_bus:unique_name/1`** is for a process that serves without a well-known
+  name. It is what `Hello` returned.
+- **`dbus_bus` follows no name.** `NameAcquired` and `NameLost` are addressed to the
+  connection and need no match rule: `dbus_connection:subscribe/1` is enough to
+  receive them, before the name is requested. The bus delivers a signal of another
+  program that looks the same, and only its `SENDER` tells them apart: the bus writes
+  that field, and it is `org.freedesktop.DBus` for its own signals alone.
+
+Three cases of `dbus_bus_SUITE` cover them.
 
 ## 3. Checked against the model
 

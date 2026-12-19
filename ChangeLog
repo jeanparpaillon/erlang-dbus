@@ -23,6 +23,8 @@
 	- Emit signals: dbus_signal:build/4,5 builds a broadcast signal, or
 	  one for a single connection with {destination, Name} (#49)
 	- Support UNIX FD passing
+	- dbus_bus:release_name/2 gives a name back, or stops waiting for it;
+	  dbus_bus:unique_name/1 is the unique name of the connection (#106)
 	- Match rules: dbus_bus:add_match/2 and remove_match/2 (#46)
 	- Enable multiple auth mechanisms negotiation
 	- Connection now loop over possible addresses

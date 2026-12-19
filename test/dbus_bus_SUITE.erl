@@ -50,7 +50,10 @@ The suite skips rather than fails without a `unix:` session bus.
     removing_an_unknown_rule_is_an_error/1,
     unwritable_rule_is_not_sent/1,
     request_name_tells_the_replies_apart/1,
-    bus_refuses_an_invalid_name/1
+    bus_refuses_an_invalid_name/1,
+    release_name_tells_the_replies_apart/1,
+    released_name_goes_to_the_one_that_waits/1,
+    unique_name_is_the_owner_the_bus_gives/1
 ]).
 
 -define(RECV_TIMEOUT, 5000).
@@ -77,7 +80,10 @@ all() ->
         removing_an_unknown_rule_is_an_error,
         unwritable_rule_is_not_sent,
         request_name_tells_the_replies_apart,
-        bus_refuses_an_invalid_name
+        bus_refuses_an_invalid_name,
+        release_name_tells_the_replies_apart,
+        released_name_goes_to_the_one_that_waits,
+        unique_name_is_the_owner_the_bus_gives
     ].
 
 init_per_suite(Config) ->
@@ -273,6 +279,50 @@ bus_refuses_an_invalid_name(Config) ->
         dbus_bus:request_name(EBus, <<"not a name">>)
     ).
 
+%% `released' is also the answer to a connection that only waited.
+release_name_tells_the_replies_apart(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    {_EConn, EBus} = ?config(emitter, Config),
+    Name = test_name(<<"release_name">>),
+    ?assertEqual({ok, non_existent}, dbus_bus:release_name(EBus, Name)),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Name),
+    ?assertEqual({ok, not_owner}, dbus_bus:release_name(RBus, Name)),
+    {ok, in_queue} = dbus_bus:request_name(RBus, Name),
+    ?assertEqual({ok, released}, dbus_bus:release_name(RBus, Name)),
+    ?assertEqual({ok, not_owner}, dbus_bus:release_name(RBus, Name)),
+    ?assertEqual({ok, released}, dbus_bus:release_name(EBus, Name)),
+    ?assertEqual({ok, non_existent}, dbus_bus:release_name(EBus, Name)),
+    ?assertMatch(
+        {error, {<<"org.freedesktop.DBus.Error.InvalidArgs">>, _}},
+        dbus_bus:release_name(EBus, dbus_bus:unique_name(EBus))
+    ).
+
+released_name_goes_to_the_one_that_waits(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, EBus} = ?config(emitter, Config),
+    Name = test_name(<<"handed_over">>),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Name),
+    {ok, in_queue} = dbus_bus:request_name(RBus, Name),
+    {ok, released} = dbus_bus:release_name(EBus, Name),
+    ?assertEqual(Name, dbus_message:get_body(recv_signal(EConn, <<"NameLost">>))),
+    ?assertEqual(Name, next_acquired(RConn)),
+    ?assertEqual({ok, already_owner}, dbus_bus:request_name(RBus, Name)).
+
+unique_name_is_the_owner_the_bus_gives(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    {_EConn, EBus} = ?config(emitter, Config),
+    Name = test_name(<<"unique_name">>),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Name),
+    GetOwner = dbus_method_call:build(<<"GetNameOwner">>, ?BUS_PATH, {[string], [Name]}, [
+        {interface, ?BUS_NAME},
+        {destination, ?BUS_NAME}
+    ]),
+    ?assertEqual({ok, dbus_bus:unique_name(EBus)}, dbus_proxy:rpc_call(RBus, GetOwner)),
+    ?assertNotEqual(dbus_bus:unique_name(EBus), dbus_bus:unique_name(RBus)).
+
+test_name(Suffix) ->
+    <<"org.erlang.dbus.test.p", (list_to_binary(os:getpid()))/binary, ".", Suffix/binary>>.
+
 %%%
 %%% Connections
 %%%
@@ -316,6 +366,13 @@ emit(Conn, Path, Arg) ->
 %% The argument of the next test signal to arrive.
 next_signal(Conn) ->
     dbus_message:get_body(recv_signal(Conn, ?MEMBER)).
+
+%% The first `NameAcquired' of a connection is for its unique name.
+next_acquired(Conn) ->
+    case dbus_message:get_body(recv_signal(Conn, <<"NameAcquired">>)) of
+        <<":", _/binary>> -> next_acquired(Conn);
+        Name -> Name
+    end.
 
 %% Both connections deliver into this mailbox, so `Conn' is bound in the
 %% pattern. `NameAcquired' is addressed to its connection and arrives whatever

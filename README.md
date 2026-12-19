@@ -20,7 +20,8 @@ BusProxy = dbus:get_proxy(Bus),
 ```
 
 `{ok, _}` is not ownership: `request_name/2,3` answers `{ok, in_queue}` or
-`{ok, exists}` for a name another connection holds.
+`{ok, exists}` for a name another connection holds. `release_name/2` gives the
+name back, where it would otherwise stay with the connection until that ends.
 
 [`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/next/examples/checksum)
 is a whole application, with its supervisor and its tests.

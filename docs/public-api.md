@@ -40,7 +40,7 @@ under which `dbus` registers the processes it starts. Ask `dbus:get_conn/1` and
 | Module | For | Public | Internal |
 |---|---|---|---|
 | `dbus` | Connecting to a bus | `start_link/1`, `start_link/2`, `stop/1`, `get_conn/1`, `get_proxy/1` | |
-| `dbus_bus` | Names and match rules | `start_link/2`, `request_name/2`, `request_name/3`, `add_match/2`, `remove_match/2` | |
+| `dbus_bus` | Names and match rules | `start_link/2`, `request_name/2`, `request_name/3`, `release_name/2`, `unique_name/1`, `add_match/2`, `remove_match/2` | |
 | `dbus_connection` | Sending, receiving and serving | `start_link/1`, `start_link/2`, `stop/1`, `get_guid/1`, `subscribe/1`, `export/2`, `export/3`, `unexport/2`, `children/2`, `send/2`, `reply/3` | `abandon/2` |
 | `dbus_proxy` | A process on a connection, with a callback module | `start_link/4`, `stop/1`, `call/2`, `call/3`, `rpc_call/2`, `rpc_call/3`, `get_conn/1` | |
 | `dbus_rpc` | Calling a method and waiting for its reply | `call/2`, `call/3`, `call_message/2`, `call_message/3` | |

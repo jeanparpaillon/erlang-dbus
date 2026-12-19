@@ -126,7 +126,7 @@ The layers, bottom up. Each one only knows the one below it.
    stops when its connection ends, and its supervisor starts it again; only the
    one `dbus` starts for the bus waits to be stopped.
    `dbus_bus` is the one implementation shipped: it sends `Hello` in `init/2`
-   and exposes `RequestName`, `AddMatch` and `RemoveMatch` (`dbus_match` writes
+   and exposes `RequestName`, `ReleaseName`, `AddMatch` and `RemoveMatch` (`dbus_match` writes
    the rule string).
 7. **Entry point** — `dbus:start_link/1,2` is a `rest_for_one` supervisor
    starting a `dbus_connection` then a `dbus_bus`, both registered under names

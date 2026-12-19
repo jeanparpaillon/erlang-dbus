@@ -223,7 +223,7 @@ checked is `exceptions/0`, in `checksum_SUITE` (§7).
 | Module | Used by the example | Not used, and why |
 |---|---|---|
 | `dbus` | `start_link/1`, `get_conn/1`, `get_proxy/1` | `start_link/2`: no option is needed. `stop/1`: the supervisor stops it |
-| `dbus_bus` | `request_name/3`, `add_match/2`, `remove_match/2` | `request_name/2`: `/3` with no option. `start_link/2`: done by `dbus` |
+| `dbus_bus` | `request_name/3`, `add_match/2`, `remove_match/2` | `request_name/2`: `/3` with no option. `release_name/2`: the name goes with the connection. `unique_name/1`: the service has a name. `start_link/2`: done by `dbus` |
 | `dbus_connection` | `export/2,3`, `send/2`, `reply/3`, the type `connection/0` | `subscribe/1`: done by `dbus_proxy`. `start_link/1,2`, `stop/1`, `get_guid/1`: for a connection without `dbus`. `unexport/2`: exports end with their process. `children/2`: for introspection |
 | `dbus_proxy` | `start_link/4`, `call/2`, `rpc_call/2,3`, the callbacks | `call/3`, `get_conn/1`, `stop/1` |
 | `dbus_rpc` | `call/2` | `call/3`: used through `rpc_call/3`. `call_message/2,3`: no method here returns a descriptor |

@@ -18,7 +18,7 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
    | Repository | Doc | Tasks |
    |---|---|---|
-   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3; 7.9 (§2.8), for ex_dbus#4 |
+   | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3; 7.9 (§2.8), for ex_dbus#4; 7.10 (§2.9), for ex_dbus#6 |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -89,7 +89,8 @@ From `docs/serving-objects.md`, §2 and §6.
 ## Order and checks
 
 The tasks of #50 are 7.1 to 7.6, 7.7 is what ex_dbus#2 needs here, 7.8 what
-ex_dbus#3 needs, 7.9 what ex_dbus#4 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
+ex_dbus#3 needs, 7.9 what ex_dbus#4 needs, 7.10 what
+ex_dbus#6 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
 (`draft-issue`, "Workstreams and numbers").
 
 Before a task is done:
