@@ -69,7 +69,8 @@ From `docs/client.md` (§3, §8).
   of `args/1` has lost it.
 - **A bare value in a variant has a type chosen from the value**: a string is
   `s`, and an integer the first type that fits. Another one, bytes included, is
-  stated with `dbus_variant`.
+  stated with `dbus_variant`. So is that of a list or a map, which is refused
+  without it: a caller gets `{:marshal, _}`, and the client of a handler `Failed`.
 - **An `h` that the walk of `DBus.Descriptors` misses is sent as an index**, and
   may stand for another file. A shape that the marshaller learns to take is
   added there.
