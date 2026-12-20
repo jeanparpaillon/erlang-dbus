@@ -159,6 +159,8 @@
 	  {ok, 1}: match the atom
 	- The module dbus_pubsub is removed: a connection holds its own
 	  subscribers
+	- The type dbus_message:method_opt/0 is removed: it is
+	  dbus_method_call:method_opt/0
 	- A dbus_proxy stops when its connection ends, where it stayed and
 	  heard nothing more: start it under a supervisor, or stop it before
 	  its connection (#95)

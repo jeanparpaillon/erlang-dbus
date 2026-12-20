@@ -37,15 +37,6 @@ test without a bus. `parse_signature/1` reads a signature written as D-Bus write
 -include_lib("eunit/include/eunit.hrl").
 -endif.
 
--doc "The same as `t:dbus_method_call:method_opt/0`, which is the one to use.".
--type method_opt() ::
-    {interface, binary()}
-    | {destination, binary()}
-    | no_reply_expected
-    | no_auto_start.
-
--export_type([method_opt/0]).
-
 -export([
     get_serial/1,
     set_serial/2,
