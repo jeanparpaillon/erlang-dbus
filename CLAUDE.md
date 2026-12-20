@@ -105,6 +105,8 @@ Three kinds, in three places:
   `tools/coverage.escript` fails with the name of one that is not. One that no test
   can reach has a line in its `exceptions/0`, with the reason. Remove what has no
   reason. `COVERAGE_FLOOR`, in the `Makefile`, is not a goal: it is under what is measured.
+- **No test compares two durations.** It proves an outcome, or counts reductions
+  (`docs/large-messages.md`).
 - **Non-delivery is never asserted by waiting.** A case sends what must not
   arrive before something that must, and looks at what arrives first.
 
@@ -231,6 +233,8 @@ Do not assume these exist; each has an open GitHub issue.
   names the tests that prove it. A change of what is covered, or of the name of such a test,
   changes that page. What is found missing is written there, and filed.
 - Names, paths, interfaces and members are **binaries**, not atoms or strings.
+- A received `ay` is a binary, at any depth. An array of any other type is a list, and a
+  dict is a map.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
   A body given to a builder is always the list of its arguments, and
   `dbus_message:get_args/1` reads that list from any message.
