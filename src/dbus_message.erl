@@ -31,6 +31,7 @@ test without a bus. `parse_signature/1` reads a signature written as D-Bus write
     get_body/1,
     get_args/1,
     get_typed_args/1,
+    get_signature/1,
     find_field/2,
     find_field/3,
     reply_fields/1,
@@ -121,6 +122,29 @@ get_typed_args(#dbus_message{body_bin = undefined} = Message) ->
     get_args(Message);
 get_typed_args(#dbus_message{header = #dbus_header{endian = Endian}, body_bin = Bin} = Message) ->
     dbus_marshaller:unmarshal_typed_args(find_field(?FIELD_SIGNATURE, Message), Bin, Endian).
+
+-doc """
+The signature of the arguments of a message, as D-Bus writes it, whatever the type
+of the message. It is `<<>>` for a message without argument.
+
+`find_field/2` does not always give it. The `SIGNATURE` header field is written when
+the message is encoded, so a message that a builder made has none, and a received one
+without argument may have none either.
+
+| Message | `find_field(?FIELD_SIGNATURE, _)` | `get_signature/1` |
+|---|---|---|
+| received, signature `sa{sv}` | `<<"sa{sv}">>` | `<<"sa{sv}">>` |
+| received, no `SIGNATURE` field | `undefined` | `<<>>` |
+| built, with `[string, {dict, string, variant}]` | `undefined` | `<<"sa{sv}">>` |
+
+The types given to a builder are written as they are. A signature that the
+specification forbids is refused when the message is sent, and not here.
+""".
+-spec get_signature(dbus_message()) -> binary().
+get_signature(#dbus_message{body_sig = undefined} = Message) ->
+    find_field(?FIELD_SIGNATURE, Message, <<>>);
+get_signature(#dbus_message{body_sig = Types}) ->
+    iolist_to_binary(dbus_marshaller:signature_bytes(Types)).
 
 -doc """
 Find a specific field of a message, or of a message header.
@@ -383,6 +407,35 @@ typed_args_at_any_depth_test_() ->
                 }}
         ]
     ].
+
+%%% `get_signature/1'.
+
+signature_of_a_message_test_() ->
+    [
+        {Signature, fun() ->
+            {ok, Types} = parse_signature(Signature),
+            Built = args_call(Types, Args),
+            ?assertEqual(Signature, get_signature(Built)),
+            ?assertEqual(Signature, get_signature(on_the_wire(Built)))
+        end}
+     || {Signature, Args} <- [
+            {<<>>, []},
+            {<<"s">>, [<<"a">>]},
+            {<<"(ss)">>, [{<<"a">>, <<"b">>}]},
+            {<<"sa{sv}ay">>, [<<"a">>, #{}, <<>>]}
+        ]
+    ].
+
+signature_of_no_field_test() ->
+    Call = on_the_wire((args_call([], []))#dbus_message{body = undefined}),
+    ?assertEqual(undefined, find_field(?FIELD_SIGNATURE, Call)),
+    ?assertEqual(<<>>, get_signature(Call)).
+
+%% One that is not sent is read all the same, by who says why.
+signature_that_is_forbidden_test() ->
+    Call = args_call([{struct, []}], [{}]),
+    ?assertMatch({error, {marshal, _}}, as_received(Call, 1)),
+    ?assertEqual(<<"()">>, get_signature(Call)).
 
 %%% `as_received/2'. That it is what a bus delivers is for `dbus_signal_SUITE' to say.
 

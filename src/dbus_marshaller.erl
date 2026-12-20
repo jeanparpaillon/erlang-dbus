@@ -49,7 +49,8 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     unmarshal_data/1,
     unmarshal_data/2,
     unmarshal_signature/1,
-    unmarshal_typed_args/3
+    unmarshal_typed_args/3,
+    signature_bytes/1
 ]).
 
 -define(HEADER_SIGNATURE, [
@@ -579,6 +580,10 @@ marshal_struct_signature([SubType | R], Res) ->
 %% The encoding proper. `marshal_signature/1' is the checked entry point;
 %% everything below it, and every recursive call, goes through here so that the
 %% length and depth of a signature are checked once, at the top.
+%%
+%% Exported for `dbus_message:get_signature/1', which reads a message that may never
+%% be sent: what is wrong with its signature is for `marshal_signature/1' to say.
+-spec signature_bytes(dbus_type() | dbus_signature()) -> iolist().
 signature_bytes(byte) ->
     "y";
 signature_bytes(boolean) ->

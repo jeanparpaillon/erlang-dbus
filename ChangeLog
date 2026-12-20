@@ -21,6 +21,8 @@
 	  to test without a bus the code that handles one (#104)
 	- dbus_message:parse_signature/1: the types of a signature written as
 	  D-Bus writes it, such as sa{sv} (#104)
+	- dbus_message:get_signature/1: the signature of the arguments of any
+	  message, where a built one has no SIGNATURE field yet
 	- Answer org.freedesktop.DBus.Peer, Ping and GetMachineId, on every
 	  path of a connection (#51)
 	- A dbus_proxy callback module may have handle_info/2, which gets the

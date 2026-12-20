@@ -141,7 +141,7 @@ known(Interface) -> Interface =:= ?INTERFACE.
 
 %% The value of an `h' is an index into the descriptors of the message.
 checksum(<<"Submit">>, Call, State) ->
-    case dbus_message:find_field(?FIELD_SIGNATURE, Call) of
+    case dbus_message:get_signature(Call) of
         <<"h">> ->
             [Index] = dbus_message:get_args(Call),
             submit(dbus_message:fd(Index, Call), Call, State);
