@@ -1313,6 +1313,33 @@ pad(Type, Pos) when
 %%%
 -ifdef(TEST).
 
+%%% The messages below are valid, but for what the test is about.
+
+path_field(Path) ->
+    {?FIELD_PATH, #dbus_variant{type = object_path, value = Path}}.
+
+string_field(Code, Value) ->
+    {Code, #dbus_variant{type = string, value = Value}}.
+
+%% What "Header Fields" requires of a method call and of a signal.
+call_header() ->
+    #dbus_header{
+        type = ?TYPE_METHOD_CALL,
+        serial = 1,
+        fields = [path_field(<<"/a">>), string_field(?FIELD_MEMBER, <<"C">>)]
+    }.
+
+signal_header() ->
+    #dbus_header{
+        type = ?TYPE_SIGNAL,
+        serial = 1,
+        fields = [
+            path_field(<<"/a">>),
+            string_field(?FIELD_INTERFACE, <<"a.b">>),
+            string_field(?FIELD_MEMBER, <<"C">>)
+        ]
+    }.
+
 %%% What "must not be sent": the bus disconnects the sender of any of these. The
 %%% properties hold the rest of the language.
 
@@ -1338,8 +1365,8 @@ valid_string_is_written_test_() ->
 
 %% Wherever the value is: in a variant, as a key, in a header field.
 invalid_string_inside_of_a_message_is_refused_test_() ->
-    Header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1, fields = []},
-    Path = {?FIELD_PATH, #dbus_variant{type = object_path, value = <<"nope">>}},
+    #dbus_header{fields = [_Path | Fields]} = Header = signal_header(),
+    BadPath = Header#dbus_header{fields = [path_field(<<"nope">>) | Fields]},
     [
         ?_assertError(
             {invalid_parameters, [variant]},
@@ -1357,7 +1384,7 @@ invalid_string_inside_of_a_message_is_refused_test_() ->
         ),
         ?_assertError(
             {marshaling, object_path, <<"nope">>},
-            marshal_message(#dbus_message{header = Header#dbus_header{fields = [Path]}})
+            marshal_message(#dbus_message{header = BadPath})
         )
     ].
 
@@ -1407,7 +1434,7 @@ h_decodes_as_uint32_test_() ->
 %% A message whose body is a single `h' pointing at the first descriptor.
 fd_message(Fds) ->
     #dbus_message{
-        header = #dbus_header{type = ?TYPE_METHOD_CALL, serial = 1},
+        header = call_header(),
         body_sig = [unix_fd],
         body = [0],
         fds = Fds
@@ -1419,10 +1446,7 @@ unix_fds_field_is_synthesised_test() ->
     ?assertEqual(2, dbus_message:find_field(?FIELD_UNIX_FDS, Header)).
 
 unix_fds_field_on_a_bodyless_message_test() ->
-    Msg = #dbus_message{
-        header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1},
-        fds = [7]
-    },
+    Msg = #dbus_message{header = signal_header(), fds = [7]},
     ?assertMatch(
         {ok, [#dbus_message{body = undefined, fds = [7]}], <<>>, []},
         unmarshal_data(marshal_message(Msg), [7])
@@ -1451,12 +1475,9 @@ too_many_fds_to_marshal_test() ->
     ?assertError({too_many_fds, 17}, marshal_message(Msg)).
 
 too_many_fds_on_the_wire_test() ->
-    Header = #dbus_header{
-        type = ?TYPE_METHOD_CALL,
-        serial = 1,
-        fields = [{?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = ?MAX_UNIX_FDS + 1}}]
-    },
-    Bin = marshal_message(#dbus_message{header = Header}),
+    #dbus_header{fields = Fields} = Header = call_header(),
+    Count = {?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = ?MAX_UNIX_FDS + 1}},
+    Bin = marshal_message(#dbus_message{header = Header#dbus_header{fields = [Count | Fields]}}),
     ?assertEqual({error, {too_many_fds, 17}}, unmarshal_data(Bin, [])).
 
 %%% When a message is complete. Its length is in its first 16 bytes ("Message
@@ -1466,13 +1487,19 @@ too_many_fds_on_the_wire_test() ->
 %%% The messages are laid out here from the specification, and not by the
 %%% encoder: it cannot write a body that does not fit its signature.
 
-%% A signal with a `SIGNATURE' header field, then `Fields' already encoded.
+%% A signal with the fields it requires and `SIGNATURE', then `Fields' already
+%% encoded.
 wire_message(SigBin, Body, Fields) ->
-    SigField = <<?FIELD_SIGNATURE, 1, "g", 0, (byte_size(SigBin)), SigBin/binary, 0>>,
+    Required = <<
+        (pad8(<<?FIELD_PATH, 1, "o", 0, 2:32/little, "/a", 0>>))/binary,
+        (pad8(<<?FIELD_INTERFACE, 1, "s", 0, 3:32/little, "a.b", 0>>))/binary,
+        (pad8(<<?FIELD_MEMBER, 1, "s", 0, 1:32/little, "C", 0>>))/binary,
+        (<<?FIELD_SIGNATURE, 1, "g", 0, (byte_size(SigBin)), SigBin/binary, 0>>)/binary
+    >>,
     AllFields =
         case Fields of
-            <<>> -> SigField;
-            _ -> <<(pad8(SigField))/binary, Fields/binary>>
+            <<>> -> Required;
+            _ -> <<(pad8(Required))/binary, Fields/binary>>
         end,
     Header = <<
         $l,
@@ -1531,7 +1558,7 @@ body_off_its_signature_test_() ->
 %% The length of a string in the header fields reaches past them, into bytes
 %% that are the body's.
 header_field_longer_than_the_header_test() ->
-    Field = <<?FIELD_MEMBER, 1, "s", 0, 100:32/little, "abc", 0>>,
+    Field = <<?FIELD_DESTINATION, 1, "s", 0, 100:32/little, "abc", 0>>,
     Body = binary:copy(<<"x">>, 200),
     ?assertEqual(
         {error, bad_header},
@@ -1540,8 +1567,11 @@ header_field_longer_than_the_header_test() ->
 
 %% The padding that ends the header is "nul-initialized".
 header_padding_is_zero_test() ->
-    <<Fixed:23/binary, 0:8, Body/binary>> = wire_message(<<"y">>, <<1>>, <<>>),
-    ?assertEqual({error, bad_header}, unmarshal_data(<<Fixed/binary, 1:8, Body/binary>>)).
+    %% One byte of it, then the one byte of the body.
+    Bin = wire_message(<<"y">>, <<1>>, <<>>),
+    Before = byte_size(Bin) - 2,
+    <<Header:Before/binary, 0:8, Body/binary>> = Bin,
+    ?assertEqual({error, bad_header}, unmarshal_data(<<Header/binary, 1:8, Body/binary>>)).
 
 bad_fixed_header_test_() ->
     <<_, Type, Flags, Version, Rest/binary>> = wire_message(<<"y">>, <<1>>, <<>>),

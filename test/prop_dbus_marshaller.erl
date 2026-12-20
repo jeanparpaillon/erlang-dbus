@@ -225,9 +225,10 @@ signature_fuzz() ->
     union([binary(), corrupted_signature()]).
 
 corrupted_signature() ->
+    %% There is nothing to damage in the empty one.
     ?LET(
         Sig,
-        dbus_marshaller_gen:signature(),
+        non_empty(dbus_marshaller_gen:signature()),
         ?LET(
             Bin,
             exactly(dbus_marshaller:marshal_signature(Sig)),
@@ -467,7 +468,7 @@ prop_bare_variant_value_roundtrip() ->
 
 prop_endian_agreement() ->
     ?FORALL(
-        {Type, Value, _Pos},
+        {Type, Value},
         dbus_marshaller_gen:fixed_width_typed_value(),
         begin
             %% At position 0 no type is padded, so the encoding is exactly the

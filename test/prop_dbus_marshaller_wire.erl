@@ -16,7 +16,10 @@ a byte stream off a socket behaves:
    connection answers `more' by waiting for the next `recv', so a `more' that no
    further byte can settle freezes it, without an error to show for it;
 5. a marshalled header is a multiple of 8 bytes long, so the body begins on an
-   8-byte boundary.
+   8-byte boundary;
+6. a message in big-endian, header included, decodes to what the same one in
+   little-endian does. `dbus_marshaller' only writes the latter: the bytes are
+   those of `dbus_marshaller_gen:encoded_message/2'.
 
 Law 5 is the one thing here that law 1 does not already imply: `marshal_header/1'
 and `unmarshal_header/1' agree with each other about the padding that ends the
@@ -31,7 +34,8 @@ header, and a round trip is satisfied by any amount of it they agree on.
     prop_incremental_decode/0,
     prop_never_crashes/0,
     prop_complete_is_never_more/0,
-    prop_header_is_multiple_of_8/0
+    prop_header_is_multiple_of_8/0,
+    prop_big_endian_message/0
 ]).
 
 %%%
@@ -95,11 +99,14 @@ prop_never_crashes() ->
         fuzz(),
         ?TIMEOUT(
             5000,
-            case catch dbus_marshaller:unmarshal_data(Bin) of
+            %% And not `catch', which gives a thrown `more' as an answer.
+            try dbus_marshaller:unmarshal_data(Bin) of
                 more -> true;
                 {ok, Msgs, Rest} -> is_list(Msgs) andalso is_binary(Rest);
                 {error, _} -> true;
                 _Other -> false
+            catch
+                _:_ -> false
             end
         )
     ).
@@ -166,5 +173,20 @@ prop_header_is_multiple_of_8() ->
         begin
             Bin = dbus_marshaller:marshal_message(Msg),
             (byte_size(Bin) - dbus_marshaller_gen:body_size(Sig, Vs)) rem 8 =:= 0
+        end
+    ).
+
+%%%
+%%% 6. The other byte order
+%%%
+
+prop_big_endian_message() ->
+    ?FORALL(
+        {Msg, _Decoded},
+        dbus_marshaller_gen:message(),
+        begin
+            Bin = dbus_marshaller_gen:encoded_message($B, Msg),
+            dbus_marshaller:unmarshal_data(Bin) =:=
+                {ok, [dbus_marshaller_gen:decoded($B, Msg)], <<>>}
         end
     ).

@@ -967,9 +967,21 @@ framing_test_() ->
 %% A signal, because framing is what these tests are about and a signal is
 %% what reaches a subscriber whatever it says. A method call is routed by its
 %% path, and has tests of its own further down.
+%%
+%% The sender's numbers are only counted: what a test sends through
+%% `handle_info/2' are those of `with_fds/2'. The connection closes the descriptors
+%% of a message that nobody gets, and a number made up may be one of the VM's.
 fd_message(Fds) ->
     #dbus_message{
-        header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1},
+        header = #dbus_header{
+            type = ?TYPE_SIGNAL,
+            serial = 1,
+            fields = [
+                {?FIELD_PATH, #dbus_variant{type = object_path, value = <<"/a">>}},
+                {?FIELD_INTERFACE, #dbus_variant{type = string, value = <<"a.b">>}},
+                {?FIELD_MEMBER, #dbus_variant{type = string, value = <<"C">>}}
+            ]
+        },
         body_sig = [unix_fd],
         body = [0],
         fds = Fds
@@ -988,64 +1000,73 @@ data(Data, Fds) ->
     {data, Data, Fds, self()}.
 
 descriptors_reach_the_owner() ->
-    Bin = dbus_marshaller:marshal_message(fd_message([3, 4])),
-    {noreply, State} = handle_info(data(Bin, [7, 8]), negotiated_state()),
-    ?assertMatch([#dbus_message{fds = [7, 8]}], delivered()),
-    ?assertEqual({<<>>, []}, {State#state.acc, State#state.fds}).
+    with_fds(2, fun(Fds) ->
+        {noreply, State} = handle_info(data(signal_bytes(), Fds), negotiated_state()),
+        ?assertMatch([#dbus_message{fds = Fds}], delivered()),
+        ?assertEqual({<<>>, []}, {State#state.acc, State#state.fds}),
+        close_open(Fds)
+    end).
 
 %% The descriptors are attached to the segment they arrived on, which is not
 %% the segment the message ends on.
 bytes_split_across_two_recvs() ->
     Bin = dbus_marshaller:marshal_message(fd_message([3])),
     <<Head:16/binary, Tail/binary>> = Bin,
-    {noreply, State1} = handle_info(data(Head, [7]), negotiated_state()),
-    ?assertEqual([], delivered()),
-    ?assertEqual({Head, [7]}, {State1#state.acc, State1#state.fds}),
-    {noreply, State2} = handle_info(data(Tail, []), State1),
-    ?assertMatch([#dbus_message{fds = [7]}], delivered()),
-    ?assertEqual({<<>>, []}, {State2#state.acc, State2#state.fds}).
+    with_fds(1, fun(Fds) ->
+        {noreply, State1} = handle_info(data(Head, Fds), negotiated_state()),
+        ?assertEqual([], delivered()),
+        ?assertEqual({Head, Fds}, {State1#state.acc, State1#state.fds}),
+        {noreply, State2} = handle_info(data(Tail, []), State1),
+        ?assertMatch([#dbus_message{fds = Fds}], delivered()),
+        ?assertEqual({<<>>, []}, {State2#state.acc, State2#state.fds}),
+        close_open(Fds)
+    end).
 
 %% All the bytes and not all the descriptors: `unmarshal_data/2' answers
 %% `more' and the message waits, rather than being framed with a short list.
 descriptors_still_in_flight() ->
-    Bin = dbus_marshaller:marshal_message(fd_message([3, 4])),
-    {noreply, State1} = handle_info(data(Bin, [7]), negotiated_state()),
-    ?assertEqual([], delivered()),
-    ?assertEqual({Bin, [7]}, {State1#state.acc, State1#state.fds}),
-    {noreply, State2} = handle_info(data(<<>>, [8]), State1),
-    ?assertMatch([#dbus_message{fds = [7, 8]}], delivered()),
-    ?assertEqual({<<>>, []}, {State2#state.acc, State2#state.fds}).
+    Bin = signal_bytes(),
+    with_fds(2, fun([First, Second] = Fds) ->
+        {noreply, State1} = handle_info(data(Bin, [First]), negotiated_state()),
+        ?assertEqual([], delivered()),
+        ?assertEqual({Bin, [First]}, {State1#state.acc, State1#state.fds}),
+        {noreply, State2} = handle_info(data(<<>>, [Second]), State1),
+        ?assertMatch([#dbus_message{fds = Fds}], delivered()),
+        ?assertEqual({<<>>, []}, {State2#state.acc, State2#state.fds}),
+        close_open(Fds)
+    end).
 
 %% Two messages in one `sendmsg': the descriptors belong to the one that
 %% declares them, whatever order the peer packed them in.
 two_messages_one_recv() ->
     First = dbus_marshaller:marshal_message(fd_message([])),
-    Second = dbus_marshaller:marshal_message(fd_message([3, 4])),
-    Recv = data(<<First/binary, Second/binary>>, [7, 8]),
-    {noreply, State} = handle_info(Recv, negotiated_state()),
-    ?assertMatch(
-        [#dbus_message{fds = []}, #dbus_message{fds = [7, 8]}],
-        delivered()
-    ),
-    ?assertEqual({<<>>, []}, {State#state.acc, State#state.fds}).
+    Second = signal_bytes(),
+    with_fds(2, fun(Fds) ->
+        Recv = data(<<First/binary, Second/binary>>, Fds),
+        {noreply, State} = handle_info(Recv, negotiated_state()),
+        ?assertMatch([#dbus_message{fds = []}, #dbus_message{fds = Fds}], delivered()),
+        ?assertEqual({<<>>, []}, {State#state.acc, State#state.fds}),
+        close_open(Fds)
+    end).
 
 %% A leftover descriptor is a peer's, not a bug here: it belongs to a message
 %% whose bytes have not all arrived.
 unclaimed_descriptors_stay_queued() ->
     Bin = dbus_marshaller:marshal_message(fd_message([3])),
-    {noreply, State} = handle_info(data(Bin, [7, 8]), negotiated_state()),
-    ?assertMatch([#dbus_message{fds = [7]}], delivered()),
-    ?assertEqual([8], State#state.fds).
+    with_fds(2, fun([First, Second] = Fds) ->
+        {noreply, State} = handle_info(data(Bin, Fds), negotiated_state()),
+        ?assertMatch([#dbus_message{fds = [First]}], delivered()),
+        ?assertEqual([Second], State#state.fds),
+        close_open(Fds)
+    end).
 
 %% A struct of one byte ends the body. It was taken for one cut short, and the
 %% connection waited for bytes that nobody was to send, with every later
 %% message behind it.
 short_struct_is_not_awaited() ->
     Signal = fun(Types, Values) ->
-        dbus_marshaller:marshal_message(#dbus_message{
-            header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1},
-            body_sig = Types,
-            body = Values
+        dbus_marshaller:marshal_message((fd_message([]))#dbus_message{
+            body_sig = Types, body = Values
         })
     end,
     {noreply, State1} = handle_info(
@@ -1056,27 +1077,15 @@ short_struct_is_not_awaited() ->
     ?assertMatch([#dbus_message{body = <<"after">>}], delivered()),
     ?assertEqual(<<>>, State2#state.acc).
 
-%% The other way to wait for nothing: two bytes of body for a `UINT32'.
+%% The other way to wait for nothing: two bytes of body for a `UINT32'. They are
+%% those of a `UINT16', whose signature is as long.
 short_body_stops_the_connection() ->
-    Bin = <<
-        $l,
-        ?TYPE_SIGNAL,
-        0,
-        1,
-        2:32/little,
-        1:32/little,
-        7:32/little,
-        8,
-        1,
-        "g",
-        0,
-        1,
-        "u",
-        0,
-        0,
-        1,
-        2
-    >>,
+    Valid = dbus_marshaller:marshal_message((fd_message([]))#dbus_message{
+        body_sig = [uint16], body = [513]
+    }),
+    SigField = fun(Code) -> <<?FIELD_SIGNATURE, 1, "g", 0, 1, Code, 0>> end,
+    Bin = binary:replace(Valid, SigField($q), SigField($u)),
+    ?assertNotEqual(Valid, Bin),
     ?assertMatch(
         {stop, {unmarshal_error, body_parse_error}, _},
         handle_info(data(Bin, []), negotiated_state())
@@ -1305,10 +1314,13 @@ terminate_closes_the_queue(Fds) ->
 %% fail on the record.
 sending_descriptors_unnegotiated_test() ->
     State = #state{agree_unix_fd = false, serial = 1},
-    ?assertEqual(
-        {reply, {error, unix_fd_not_negotiated}, State},
-        handle_call({send, signal, fd_message([3])}, {self(), tag}, State)
-    ).
+    with_fds(1, fun(Fds) ->
+        ?assertEqual(
+            {reply, {error, unix_fd_not_negotiated}, State},
+            handle_call({send, signal, fd_message(Fds)}, {self(), tag}, State)
+        ),
+        close_open(Fds)
+    end).
 
 -define(OBJECT, <<"/org/example/Object">>).
 
@@ -1320,8 +1332,7 @@ sending_descriptors_unnegotiated_test() ->
 %% `try', which names the signature.
 sending_a_body_off_its_signature_test() ->
     State = #state{serial = 1},
-    Message = #dbus_message{
-        header = #dbus_header{type = ?TYPE_METHOD_CALL},
+    Message = (call(?OBJECT, []))#dbus_message{
         body_sig = [uint32],
         body = [<<"not a number">>]
     },
@@ -1334,8 +1345,7 @@ sending_a_body_off_its_signature_test() ->
 %% its low bits make.
 sending_an_integer_out_of_range_test() ->
     State = #state{serial = 1},
-    Message = #dbus_message{
-        header = #dbus_header{type = ?TYPE_METHOD_CALL},
+    Message = (call(?OBJECT, []))#dbus_message{
         body_sig = [byte],
         body = [-1]
     },
@@ -1826,6 +1836,10 @@ with_fds(N, Fun) ->
 dup(Fd) ->
     {ok, Copy} = dbus_fd:dup(Fd),
     Copy.
+
+%% Closes the descriptors that the connection was to leave open.
+close_open(Fds) ->
+    [?assertEqual(ok, dbus_fd:close(Fd)) || Fd <- Fds].
 
 %% Nothing here opens a descriptor between the close under test and this
 %% check, so the number cannot have been handed out again in between.

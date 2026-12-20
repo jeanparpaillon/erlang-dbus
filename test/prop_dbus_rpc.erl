@@ -26,10 +26,9 @@ The connection is a stub, not a `dbus_connection': `dbus_rpc' reaches it through
 `dbus_connection:send/2' and `abandon/2', one `gen_server:call' each, and the reply it waits
 for arrives as the `{dbus, Conn, Type, Serial, Message}' message
 `dbus_connection' would have sent it. Nothing here marshals, so the generated
-messages need only be well-formed records -- which is why law 1 can reuse
-`dbus_marshaller_gen:message/0' with its header type overwritten, and why the
-method calls of the other laws are built by `dbus_method_call:build/4' rather
-than by hand: the flag under test is the one that constructor sets.
+messages are only records: those of law 1 are `dbus_marshaller_gen:message/1''s,
+and the method calls of the other laws are built by `dbus_method_call:build/4'
+rather than by hand, since the flag under test is the one that constructor sets.
 """.
 
 -include_lib("proper/include/proper.hrl").
@@ -119,27 +118,19 @@ prop_no_reply_times_out() ->
 %%% Generators
 %%%
 
-%% The three types a caller may hold that are not answerable. The type is read
-%% off the header by `dbus_message:get_type/1', so overwriting that field is the
-%% whole of what makes a generated message one of them.
+%% The three types a caller may hold that are not answerable.
 non_method_call() ->
     ?LET(
-        {{Message, _Decoded}, Type},
-        {
-            dbus_marshaller_gen:message(),
-            union([?TYPE_SIGNAL, ?TYPE_METHOD_RETURN, ?TYPE_ERROR])
-        },
-        set_type(Type, Message)
+        {Message, _Decoded},
+        dbus_marshaller_gen:message([?TYPE_SIGNAL, ?TYPE_METHOD_RETURN, ?TYPE_ERROR]),
+        Message
     ).
-
-set_type(Type, #dbus_message{header = Header} = Message) ->
-    Message#dbus_message{header = Header#dbus_header{type = Type}}.
 
 method_call(Options) ->
     ?LET(
         {Member, Path, InArgs},
         {
-            dbus_marshaller_gen:value(string),
+            dbus_marshaller_gen:member_name(),
             dbus_marshaller_gen:value(object_path),
             dbus_marshaller_gen:sig_and_values()
         },
@@ -162,7 +153,7 @@ reply_outcome() ->
     union([
         {send_error, union([closed, enotconn])},
         {return, reply_body()},
-        {error_reply, error_name(), error_body()}
+        {error_reply, dbus_marshaller_gen:error_name(), error_body()}
     ]).
 
 %% A script for the stub connection, and the answer `call/2' must give under it.
@@ -188,13 +179,6 @@ reply_body() ->
             [One] -> One;
             Many -> list_to_tuple(Many)
         end
-    ).
-
-error_name() ->
-    ?LET(
-        Suffix,
-        dbus_marshaller_gen:value(string),
-        <<"org.freedesktop.DBus.Error.", Suffix/binary>>
     ).
 
 %% An `ERROR' whose body is not a string is malformed and is generated on

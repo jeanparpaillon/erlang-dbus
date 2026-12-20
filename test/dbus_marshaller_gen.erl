@@ -17,9 +17,13 @@ themselves are one-liners on top of them. Four things live here:
 
 Beside them are four oracles transcribed from the specification rather than
 derived from `dbus_marshaller`: `fixed_width/1`, `alignment/1`, `spec_figure/0`
-and, on top of the first two, `encoded/3`, which writes both byte orders. The duplication is the point -- a law checked against the
-implementation's own opinion of where a boundary is holds however wrong that
-opinion is.
+and, on top of the first two, `encoded/3`, which writes both byte orders. The
+duplication is the point -- a law checked against the implementation's own
+opinion of where a boundary is holds however wrong that opinion is.
+
+The messages are valid ones, with the fields that the specification requires of
+their type, so that a property about what is accepted does not stand on what has
+to be refused.
 
 A generator that draws less than the D-Bus specification allows does it for the
 size of what it builds, and says so where it does. None is narrowed around a
@@ -28,6 +32,13 @@ defect: a property that fails on a valid value has found something to fix.
 
 -include_lib("proper/include/proper.hrl").
 -include_lib("dbus/include/dbus.hrl").
+
+%% "Use of variants must not cause a total message depth to be larger than 64,
+%% including other container types such as structures" -- Marshalling containers.
+-define(MAX_DEPTH, 64).
+
+%% "There is a maximum name length of 255" -- Valid Names.
+-define(MAX_NAME_LENGTH, 255).
 
 -export([
     any_type/0,
@@ -49,10 +60,16 @@ defect: a property that fails on a valid value has found something to fix.
     lax/2,
     canon/2,
     canon_list/2,
-    empty_message/0,
+    interface_name/0,
+    member_name/0,
+    error_name/0,
+    bus_name/0,
     message/0,
+    message/1,
     messages/0,
+    decoded/2,
     encoded/3,
+    encoded_message/2,
     encoded_signal/3,
     body_size/2,
     fixed_width/1,
@@ -159,7 +176,7 @@ any_type(Size) ->
     ).
 
 -doc """
-A complete signature.
+A complete signature, the empty one included.
 
 Bounded by the specification's 255-byte limit on the encoded form, which is also
 what makes a signature marshallable: its length is written as a single byte.
@@ -169,7 +186,7 @@ filter has to ask the encoder rather than measure its result.
 signature() ->
     ?SUCHTHAT(
         Sig,
-        ?LET(N, integer(1, 4), vector(N, type())),
+        ?LET(N, integer(0, 4), vector(N, type())),
         is_marshallable(Sig)
     ).
 
@@ -192,51 +209,77 @@ A canonical value of the given type.
 Canonical means: the shape `unmarshal/4' produces, modulo the shape changes
 `canon/2' describes. Binaries for the string-like types, floats for `double', or
 the atom of a value that Erlang has no float for, tuples for structs, maps for dicts, `#dbus_variant{}' for variants.
+
+Its containers are nested at most 64 deep, those that a variant holds included.
 """.
-value(byte) ->
-    in_range(byte);
-value(boolean) ->
-    boolean();
-value(int16) ->
-    in_range(int16);
-value(uint16) ->
-    in_range(uint16);
-value(int32) ->
-    in_range(int32);
-value(uint32) ->
-    in_range(uint32);
-value(int64) ->
-    in_range(int64);
-value(uint64) ->
-    in_range(uint64);
-value(double) ->
-    weighted_union([{5, float()}, {1, nan}, {1, infinity}, {1, neg_infinity}]);
-value(unix_fd) ->
-    %% An index into the message's descriptor array, encoded as a `uint32'. No
-    %% descriptor is involved, so the whole range is generated.
-    in_range(unix_fd);
-value(string) ->
-    text();
-value(object_path) ->
-    object_path();
-value(signature) ->
-    ?LET(Sig, signature(), sig_bin(Sig));
-value({array, byte}) ->
+value(Type) ->
+    value(Type, ?MAX_DEPTH).
+
+%% `Depth' is how many containers may still be nested, and is at least the
+%% `depth/1' of the type.
+value({array, byte}, _Depth) ->
     %% `marshal/3' has a dedicated binary clause for byte arrays; generating a
     %% binary is what reaches `marshal_byte_array/2'.
     binary();
-value({array, SubType}) ->
-    short_list(value(SubType));
-value({struct, SubTypes}) ->
-    ?LET(Vs, [value(T) || T <- SubTypes], list_to_tuple(Vs));
-value({dict, KeyType, ValueType}) ->
+value({array, SubType}, Depth) ->
+    short_list(value(SubType, Depth - 1));
+value({struct, SubTypes}, Depth) ->
+    ?LET(Vs, [value(T, Depth - 1) || T <- SubTypes], list_to_tuple(Vs));
+value({dict, KeyType, ValueType}, Depth) ->
     ?LET(
         KVs,
-        short_list({value(KeyType), value(ValueType)}),
+        short_list({value(KeyType, Depth - 2), value(ValueType, Depth - 2)}),
         maps:from_list(KVs)
     );
-value(variant) ->
-    ?LET(T, type(), ?LET(V, value(T), #dbus_variant{type = T, value = V})).
+value(variant, Depth) ->
+    ?LET(
+        T,
+        ?SUCHTHAT(T, type(), depth(T) < Depth),
+        ?LET(V, value(T, Depth - 1), #dbus_variant{type = T, value = V})
+    );
+value(Basic, _Depth) ->
+    basic_value(Basic).
+
+-doc """
+How deep the containers of a type are nested.
+
+A dict is two of them, an array and its entries. A variant is one, and what it
+holds comes on top: the type does not say it.
+""".
+depth({array, Type}) -> 1 + depth(Type);
+depth({struct, Types}) -> 1 + lists:max([depth(T) || T <- Types]);
+depth({dict, _KeyType, ValueType}) -> 2 + depth(ValueType);
+depth(variant) -> 1;
+depth(_Basic) -> 0.
+
+basic_value(byte) ->
+    in_range(byte);
+basic_value(boolean) ->
+    boolean();
+basic_value(int16) ->
+    in_range(int16);
+basic_value(uint16) ->
+    in_range(uint16);
+basic_value(int32) ->
+    in_range(int32);
+basic_value(uint32) ->
+    in_range(uint32);
+basic_value(int64) ->
+    in_range(int64);
+basic_value(uint64) ->
+    in_range(uint64);
+basic_value(double) ->
+    weighted_union([{5, float()}, {1, nan}, {1, infinity}, {1, neg_infinity}]);
+basic_value(unix_fd) ->
+    %% An index into the message's descriptor array, encoded as a `uint32'. No
+    %% descriptor is involved, so the whole range is generated.
+    in_range(unix_fd);
+basic_value(string) ->
+    text();
+basic_value(object_path) ->
+    object_path();
+basic_value(signature) ->
+    ?LET(Sig, signature(), sig_bin(Sig)).
 
 %% The ends are drawn on their own: one value in four billion is never drawn by
 %% chance, and the ends are where a bound is wrong.
@@ -341,17 +384,12 @@ dict_typed_value() ->
         )
     ).
 
--doc """
-A type of fixed width, a value of it, and a starting position.
-
-The alignment law can only be stated for these: for anything variable-width the
-emitted padding cannot be recovered from the position delta alone.
-""".
+-doc "A type of fixed width, and a value of it.".
 fixed_width_typed_value() ->
     ?LET(
         T,
         union([byte, boolean, int16, uint16, int32, uint32, int64, uint64, double, unix_fd]),
-        ?LET(V, value(T), {T, V, integer(0, 64)})
+        ?LET(V, value(T), {T, V})
     ).
 
 -doc """
@@ -446,8 +484,8 @@ probe_value(Type) when Type =:= string; Type =:= object_path ->
     %% in its first byte.
     ?SUCHTHAT(V, value(Type), byte_size(V) > 0 andalso byte_size(V) rem 256 =/= 0);
 probe_value(signature) ->
-    %% A signature is at least one type code long and its length is one byte.
-    value(signature);
+    %% Its length is one byte, which is zero for the empty one only.
+    non_empty(value(signature));
 probe_value(variant) ->
     value(variant);
 probe_value({array, byte}) ->
@@ -570,6 +608,62 @@ path_element() ->
     non_empty(list(union([integer($a, $z), integer($A, $Z), integer($0, $9), $_]))).
 
 -doc """
+An interface name: "2 or more elements separated by a period", none of which
+begins with a digit ("Valid Names").
+""".
+interface_name() ->
+    up_to_the_limit(dotted(name_element(name_start(), name_char()))).
+
+-doc "A member name: one element of an interface name, and so no period.".
+member_name() ->
+    up_to_the_limit(
+        ?LET(Element, name_element(name_start(), name_char()), list_to_binary(Element))
+    ).
+
+-doc "Error names have the same restrictions as interface names.".
+error_name() ->
+    interface_name().
+
+-doc """
+A bus name, well-known or unique. Both may have a hyphen, and the elements of a
+unique one may begin with a digit.
+""".
+bus_name() ->
+    WellKnown = dotted(name_element(union([name_start(), $-]), union([name_char(), $-]))),
+    Any = union([name_char(), $-]),
+    Unique = ?LET(Name, dotted(name_element(Any, Any)), <<":", Name/binary>>),
+    up_to_the_limit(union([WellKnown, Unique])).
+
+name_start() ->
+    union([integer($a, $z), integer($A, $Z), $_]).
+
+name_char() ->
+    union([name_start(), integer($0, $9)]).
+
+%% Short, so that four of them are well under the limit.
+name_element(Start, Char) ->
+    ?LET({First, Others}, {Start, resize(12, list(Char))}, [First | Others]).
+
+dotted(Element) ->
+    ?LET(
+        N,
+        integer(2, 4),
+        ?LET(Elements, vector(N, Element), iolist_to_binary(lists:join($., Elements)))
+    ).
+
+%% The longest name is drawn on its own, as the ends of the integers are.
+up_to_the_limit(Name) ->
+    weighted_union([
+        {9, Name},
+        {1,
+            ?LET(
+                Short,
+                Name,
+                <<Short/binary, (binary:copy(<<"a">>, ?MAX_NAME_LENGTH - byte_size(Short)))/binary>>
+            )}
+    ]).
+
+-doc """
 A path that breaks one rule of the specification's "Valid Object Paths", each
 made from a valid one.
 """.
@@ -634,6 +728,7 @@ A non-canonical but equivalent input for `marshal/3'.
 `marshal/3' accepts atoms and iolists where it produces binaries, lists where it
 produces tuples, and proplists where it produces maps. Those clauses are only
 reached by feeding them something a round-trip generator would never produce.
+What a container holds is given in another form too, at any depth.
 
 Two accepted inputs are deliberately absent, because they are not byte-for-byte
 equivalent and so belong to properties of their own: an atom in place of a
@@ -649,10 +744,27 @@ lax(object_path, V) when is_binary(V) ->
     union([V, binary_to_list(V)]);
 lax({array, byte}, V) when is_binary(V) ->
     union([V, binary_to_list(V)]);
-lax({struct, _}, V) when is_tuple(V) ->
-    union([V, tuple_to_list(V)]);
-lax({dict, _, _}, V) when is_map(V) ->
-    union([V, maps:to_list(V)]);
+lax({array, Type}, Vs) ->
+    [lax(Type, V) || V <- Vs];
+lax({struct, Types}, V) when is_tuple(V) ->
+    ?LET(
+        Vs,
+        lists:zipwith(fun lax/2, Types, tuple_to_list(V)),
+        union([exactly(Vs), exactly(list_to_tuple(Vs))])
+    );
+lax({dict, KeyType, ValueType}, V) when is_map(V) ->
+    %% The keys of a map keep their form: another one could change the order of the
+    %% entries, and the bytes with it.
+    ?LET(
+        KVs,
+        [{K, lax(KeyType, K), lax(ValueType, Val)} || {K, Val} <- maps:to_list(V)],
+        union([
+            exactly(#{K => Val || {K, _, Val} <- KVs}),
+            exactly([{K, Val} || {_, K, Val} <- KVs])
+        ])
+    );
+lax(variant, #dbus_variant{type = Type, value = V}) ->
+    ?LET(Lax, lax(Type, V), #dbus_variant{type = Type, value = Lax});
 lax(_Type, V) ->
     exactly(V).
 
@@ -714,76 +826,79 @@ to_binary(V) when is_list(V) -> list_to_binary(V).
 %%%
 
 -doc """
-A marshallable message, paired with the message decoding it must give back.
+A valid message, paired with the message decoding it must give back.
 
-The pair is generated rather than derived because the expected body can only be
-built from the values that went in; recomputing it by decoding would make the
-property compare the decoder against itself.
-
-Two constraints come from the encoder rather than from the protocol:
-`marshal_message/1' errors on serial 0; and the decoded message differs from the
-encoded one in five fixed ways -- `size' is filled in, the `SIGNATURE' field
-`marshal_message/1' synthesises from the body signature is there, first, header
-field values lose their `#dbus_variant{}' wrapper, and the body is a single
-value or a tuple of them rather than the value list that was encoded, with
-`body_sig' left `undefined' -- the signature that went in is only readable back
-off the `SIGNATURE' header field. Those last two mean `marshal_message/1' cannot
-consume the output of `unmarshal_data/1'. The fifth is `body_bin', the bytes of
-the body, which is there when the signature has a variant.
+It has the header fields that its type requires ("Header Fields"), and any of the
+others. One in four has no body, as most method calls have none, and no
+`SIGNATURE' field then.
 
 The generator must *not* set `SIGNATURE' itself: `marshal_message/1' prepends
 its own unconditionally, so a caller-supplied one is emitted twice.
 """.
 message() ->
+    %% A type that the specification does not define is for the tests of
+    %% `dbus_connection': there is no body to state a law on.
+    message([?TYPE_METHOD_CALL, ?TYPE_METHOD_RETURN, ?TYPE_ERROR, ?TYPE_SIGNAL]).
+
+-doc "The same, of one of these types.".
+message(Types) ->
     ?LET(
-        {Sig, Vs},
-        sig_and_values(),
+        Type,
+        union(Types),
         ?LET(
-            {Type, Flags, Serial, Extra},
-            {message_type(), integer(0, 255), integer(1, 4294967295), extra_fields()},
+            {Flags, Serial, Fields, {Sig, Vs}},
+            {integer(0, 255), serial(), fields(Type), body()},
             begin
-                Header = #dbus_header{
-                    type = Type,
-                    flags = Flags,
-                    serial = Serial,
-                    fields = Extra
-                },
-                DecodedFields =
-                    [
-                        {?FIELD_SIGNATURE, sig_bin(Sig)}
-                        | [{Code, canon(variant, Var)} || {Code, Var} <- Extra]
-                    ],
-                Decoded = #dbus_message{
-                    header = Header#dbus_header{
-                        size = body_size(Sig, Vs),
-                        fields = DecodedFields
+                Message = #dbus_message{
+                    header = #dbus_header{
+                        type = Type,
+                        flags = Flags,
+                        serial = Serial,
+                        fields = Fields
                     },
-                    body = decoded_body(Sig, Vs),
-                    body_bin = kept_body(Sig, Vs)
+                    body_sig = Sig,
+                    body = Vs
                 },
-                {#dbus_message{header = Header, body_sig = Sig, body = Vs}, Decoded}
+                {Message, decoded($l, Message)}
             end
         )
     ).
 
+body() ->
+    weighted_union([{1, {undefined, undefined}}, {3, sig_and_values()}]).
+
 -doc """
-No `SIGNATURE` field
-Empty body
+What a message of `message/0' is once it is read, from bytes in this byte order.
+
+It is built from the values that went in: recomputing it by decoding would make
+the property compare the decoder against itself.
+
+The decoded message differs from the encoded one in five fixed ways -- `size' is
+filled in, the `SIGNATURE' field `marshal_message/1' synthesises from the body
+signature is there, first, header field values lose their `#dbus_variant{}'
+wrapper, and the body is a single value or a tuple of them rather than the value
+list that was encoded, with `body_sig' left `undefined' -- the signature that went
+in is only readable back off the `SIGNATURE' header field. Those last two mean
+`marshal_message/1' cannot consume the output of `unmarshal_data/1'. The fifth is
+`body_bin', the bytes of the body, which is there when the signature has a
+variant.
 """.
-empty_message() ->
-    ?LET(
-        {Type, Flags, Serial},
-        {message_type(), integer(0, 255), integer(1, 4294967295)},
-        #dbus_message{
-            header = #dbus_header{
-                type = Type,
-                flags = Flags,
-                serial = Serial,
-                fields = []
-            },
-            body = undefined
-        }
-    ).
+decoded(Endian, #dbus_message{header = Header, body_sig = Sig, body = Vs}) ->
+    SigFields =
+        case Sig of
+            undefined -> [];
+            _ -> [{?FIELD_SIGNATURE, sig_bin(Sig)}]
+        end,
+    Fields = [{Code, canon(variant, V)} || {Code, V} <- Header#dbus_header.fields],
+    #dbus_message{
+        header = Header#dbus_header{
+            endian = Endian,
+            size = body_size(Sig, Vs),
+            fields = SigFields ++ Fields
+        },
+        body = decoded_body(Sig, Vs),
+        body_bin = kept_body(Endian, Sig, Vs)
+    }.
 
 -doc """
 The number of bytes `marshal_message/1' writes for a body, i.e. the `size' the
@@ -792,12 +907,16 @@ decoded header carries.
 `marshal_list/2' encodes from position 0, so the position it ends at is the
 length of what it emitted.
 """.
+body_size(undefined, undefined) ->
+    0;
 body_size(Sig, Vs) ->
     {_Io, Pos} = dbus_marshaller:marshal_list(Sig, Vs),
     Pos.
 
 %% `unmarshal_body/4' returns the values without the signature that was decoded
 %% with them, and unwraps a one-value body out of its tuple.
+decoded_body(undefined, undefined) ->
+    undefined;
 decoded_body(Sig, Vs) ->
     case canon_list(Sig, Vs) of
         [] -> undefined;
@@ -805,9 +924,11 @@ decoded_body(Sig, Vs) ->
         Many -> list_to_tuple(Many)
     end.
 
-kept_body(Sig, Vs) ->
+kept_body(_Endian, undefined, undefined) ->
+    undefined;
+kept_body(Endian, Sig, Vs) ->
     case lists:any(fun has_variant/1, Sig) of
-        true -> encoded($l, Sig, Vs);
+        true -> encoded(Endian, Sig, Vs);
         false -> undefined
     end.
 
@@ -821,27 +942,28 @@ has_variant(_Basic) -> false.
 messages() ->
     ?LET(N, integer(1, 4), vector(N, message())).
 
-message_type() ->
-    %% ?TYPE_INVALID is excluded: `unmarshal_body/4' discards the body for it,
-    %% so no round-trip law holds.
-    union([?TYPE_METHOD_CALL, ?TYPE_METHOD_RETURN, ?TYPE_ERROR, ?TYPE_SIGNAL]).
-
-extra_fields() ->
-    ?LET({Unknown, Known}, {unknown_fields(), known_fields()}, Unknown ++ Known).
-
-known_fields() ->
+%% The fields that the type requires, some of the others, and unknown ones.
+fields(Type) ->
+    Required = required_fields(Type),
+    Others = lists:seq(?FIELD_PATH, ?FIELD_SENDER) -- Required,
     ?LET(
-        {Path, Iface, Member, Serial},
-        {object_path(), text(), text(), integer(0, 4294967295)},
+        Drawn,
+        [{Code, boolean()} || Code <- Others],
         ?LET(
-            Which,
-            list(union([path, interface, member, reply_serial])),
-            [
-                extra_field(W, Path, Iface, Member, Serial)
-             || W <- lists:usort(Which)
-            ]
+            {Unknown, Known},
+            {
+                unknown_fields(),
+                [field(Code) || Code <- Required ++ [Code || {Code, true} <- Drawn]]
+            },
+            Unknown ++ Known
         )
     ).
+
+%% The column "Required In" of "Header Fields".
+required_fields(?TYPE_METHOD_CALL) -> [?FIELD_PATH, ?FIELD_MEMBER];
+required_fields(?TYPE_SIGNAL) -> [?FIELD_PATH, ?FIELD_INTERFACE, ?FIELD_MEMBER];
+required_fields(?TYPE_ERROR) -> [?FIELD_ERROR_NAME, ?FIELD_REPLY_SERIAL];
+required_fields(?TYPE_METHOD_RETURN) -> [?FIELD_REPLY_SERIAL].
 
 %% "Header fields with an unknown or unexpected field code must be ignored,
 %% though again they must still be well-formed" -- Invalid Protocol and Spec
@@ -849,6 +971,9 @@ known_fields() ->
 %% known one holds a value aligned to 4 or less, which is where the signature
 %% of its variant ends. An 8-byte value has four bytes of padding before it, and
 %% a stream may be cut there.
+%%
+%% Code 10 is left out: the specification does not define it, and libdbus has taken it
+%% for an object path (`DBUS_HEADER_FIELD_CONTAINER_INSTANCE').
 unknown_fields() ->
     ?LET(
         N,
@@ -857,20 +982,28 @@ unknown_fields() ->
             N,
             ?LET(
                 {Code, Type},
-                {integer(?FIELD_UNIX_FDS + 1, 255), union([uint64, double, byte, string])},
+                {integer(?FIELD_UNIX_FDS + 2, 255), union([uint64, double, byte, string])},
                 {Code, ?LET(V, value(Type), #dbus_variant{type = Type, value = V})}
             )
         )
     ).
 
-extra_field(path, Path, _, _, _) ->
-    {?FIELD_PATH, #dbus_variant{type = object_path, value = Path}};
-extra_field(interface, _, Iface, _, _) ->
-    {?FIELD_INTERFACE, #dbus_variant{type = string, value = Iface}};
-extra_field(member, _, _, Member, _) ->
-    {?FIELD_MEMBER, #dbus_variant{type = string, value = Member}};
-extra_field(reply_serial, _, _, _, Serial) ->
-    {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = Serial}}.
+%% The type and the values of each field, from the table of "Header Fields".
+%% `SIGNATURE' and `UNIX_FDS' are not here: the marshaller writes both.
+field(?FIELD_PATH) -> field(?FIELD_PATH, object_path, object_path());
+field(?FIELD_INTERFACE) -> field(?FIELD_INTERFACE, string, interface_name());
+field(?FIELD_MEMBER) -> field(?FIELD_MEMBER, string, member_name());
+field(?FIELD_ERROR_NAME) -> field(?FIELD_ERROR_NAME, string, error_name());
+%% Zero is the serial of no message ("Message Format").
+field(?FIELD_REPLY_SERIAL) -> field(?FIELD_REPLY_SERIAL, uint32, serial());
+field(?FIELD_DESTINATION) -> field(?FIELD_DESTINATION, string, bus_name());
+field(?FIELD_SENDER) -> field(?FIELD_SENDER, string, bus_name()).
+
+field(Code, Type, Value) ->
+    ?LET(V, Value, {Code, #dbus_variant{type = Type, value = V}}).
+
+serial() ->
+    integer(1, 4294967295).
 
 %%%
 %%% An encoder in both byte orders
@@ -888,17 +1021,50 @@ of a signature, which has no byte order.
 encoded(Endian, Sig, Vs) ->
     encode_list(Endian, Sig, Vs, <<>>).
 
--doc "A whole signal with these arguments and no field but `SIGNATURE'.".
+-doc "A whole signal with these arguments, and the fields that a signal requires.".
 encoded_signal(Endian, Sig, Vs) ->
-    Body = encoded(Endian, Sig, Vs),
-    SigField = {?FIELD_SIGNATURE, #dbus_variant{type = signature, value = sig_bin(Sig)}},
-    Header = encoded(
+    Fields = [
+        {?FIELD_PATH, #dbus_variant{type = object_path, value = <<"/a">>}},
+        {?FIELD_INTERFACE, #dbus_variant{type = string, value = <<"a.b">>}},
+        {?FIELD_MEMBER, #dbus_variant{type = string, value = <<"C">>}}
+    ],
+    encoded_message(Endian, #dbus_message{
+        header = #dbus_header{type = ?TYPE_SIGNAL, serial = 1, fields = Fields},
+        body_sig = Sig,
+        body = Vs
+    }).
+
+-doc """
+The bytes of a message of `message/0', in the byte order given.
+
+The `SIGNATURE' field comes first, where `marshal_message/1' puts it, and is left
+out with the body.
+""".
+encoded_message(Endian, #dbus_message{header = Header, body_sig = Sig, body = Vs}) ->
+    #dbus_header{type = Type, flags = Flags, serial = Serial, fields = Fields} = Header,
+    {SigFields, Body} =
+        case Sig of
+            undefined ->
+                {[], <<>>};
+            _ ->
+                SigVariant = #dbus_variant{type = signature, value = sig_bin(Sig)},
+                {[{?FIELD_SIGNATURE, SigVariant}], encoded(Endian, Sig, Vs)}
+        end,
+    HeaderBin = encoded(
         Endian,
         [byte, byte, byte, byte, uint32, uint32, {array, {struct, [byte, variant]}}],
-        [Endian, ?TYPE_SIGNAL, 0, ?DBUS_VERSION_MAJOR, byte_size(Body), 1, [SigField]]
+        [
+            Endian,
+            Type,
+            Flags,
+            ?DBUS_VERSION_MAJOR,
+            byte_size(Body),
+            Serial,
+            SigFields ++ Fields
+        ]
     ),
     %% "The length of the header must be a multiple of 8", as a struct starts.
-    <<(padded({struct, []}, Header))/binary, Body/binary>>.
+    <<(padded({struct, []}, HeaderBin))/binary, Body/binary>>.
 
 %% `Acc' is everything written so far, so that its size is the position.
 encode_list(Endian, Types, Vs, Acc) ->
