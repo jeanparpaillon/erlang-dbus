@@ -170,7 +170,6 @@ their plan, and has the figures.
 
 | Where | What was found | Verdict |
 |---|---|---|
-| `unmarshal_items/8`: `is_integer(Length), Length > 0` | Every test passes without either half, across a bus too. Without `is_integer`, the answers are the same. Without `Length > 0`, a message whose array is longer than it announces is still an error: `body_parse_error`, where the guard gives `function_clause` | Drop the first. **Give the second a reason of its own, and a test**: today it is refused by accident |
 | `unmarshal_uint`, `unmarshal_int`: `is_integer(Len)` | `Len` is a literal in each call. Decoding 1000 `uint32`: 74 µs with and without | Remove, for clarity only |
 | `marshal_uint`, `marshal_int`: `is_integer(Value)` | `1.5` is refused either way, by `function_clause` or by `badarg` | Low value: keep |
 | `dbus_transport:send/3`: `too_many_fds` | `marshal_message/1` refuses it first. One test fails without it, its own | Asked: remove both |

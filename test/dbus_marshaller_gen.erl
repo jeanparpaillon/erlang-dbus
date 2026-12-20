@@ -72,6 +72,7 @@ defect: a property that fails on a valid value has found something to fix.
     message/1,
     messages/0,
     broken_message/0,
+    overrun_array/0,
     decoded/2,
     encoded/3,
     encoded_message/2,
@@ -1080,6 +1081,67 @@ broken_message() ->
         },
         {Rule, broken(Rule, Message)}
     ).
+
+-doc """
+The bytes of a signal with an array that gives a length shorter than its items are, and
+by how many bytes its last item goes past that length.
+
+An array is "a UINT32 n giving the length of the array data in bytes, [...] followed by
+the n bytes of the array elements" (Marshalling containers): an item that ends after
+them is in no array. Nothing here asks the marshaller where that is. The length is
+lowered by less than what the last item takes, the padding before it included: lowered
+by all of it, the array is a valid one with an item less.
+
+The array is among other arguments, so that its length is not always the first word of
+the body, nor its items the last bytes.
+""".
+overrun_array() ->
+    ?LET(
+        {Endian, Sig, Vs, LengthAt, Last},
+        ?SUCHTHAT({_Endian, _Sig, _Vs, _LengthAt, Last}, array_among_values(), Last > 1),
+        ?LET(
+            Bytes,
+            integer(1, Last - 1),
+            {shortened(Endian, Sig, Vs, LengthAt, Bytes), Bytes}
+        )
+    ).
+
+%% Where the length of the array is in the body, and how many bytes its last item takes.
+%% An array of bytes is left out: no part of a byte can be cut off.
+array_among_values() ->
+    ?LET(
+        {{Before, BeforeVs}, Type, {After, AfterVs}, Endian},
+        {
+            sig_and_values(),
+            ?SUCHTHAT(Type, array_element_type(), Type =/= byte),
+            sig_and_values(),
+            union([$l, $B])
+        },
+        ?LET(
+            Items,
+            non_empty(value({array, Type})),
+            begin
+                UpTo = Before ++ [{array, Type}],
+                Whole = encoded(Endian, UpTo, BeforeVs ++ [Items]),
+                Short = encoded(Endian, UpTo, BeforeVs ++ [lists:droplast(Items)]),
+                {
+                    Endian,
+                    UpTo ++ After,
+                    BeforeVs ++ [Items] ++ AfterVs,
+                    align(uint32, byte_size(encoded(Endian, Before, BeforeVs))),
+                    byte_size(Whole) - byte_size(Short)
+                }
+            end
+        )
+    ).
+
+%% The signal, with the length that is `LengthAt' bytes into its body lowered.
+shortened(Endian, Sig, Vs, LengthAt, Bytes) ->
+    Bin = encoded_signal(Endian, Sig, Vs),
+    Before = byte_size(Bin) - byte_size(encoded(Endian, Sig, Vs)) + LengthAt,
+    <<Head:Before/binary, LengthBin:4/binary, Tail/binary>> = Bin,
+    <<Length:32/big>> = ordered(Endian, LengthBin),
+    <<Head/binary, (ordered(Endian, <<(Length - Bytes):32/big>>))/binary, Tail/binary>>.
 
 broken(type, Message) ->
     in_header(Message, fun(Header) -> Header#dbus_header{type = ?TYPE_INVALID} end);

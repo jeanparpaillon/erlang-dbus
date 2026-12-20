@@ -32,7 +32,7 @@ the last under `CI=1 dbus-run-session`. "Every test passes" below means those th
 during the audit. At `f5e0773`, which has it, 1226 EUnit tests, 34 properties and the 102 cases
 pass, and each finding below was run again there.
 
-### 2.1 An array whose items go past its length is refused by accident
+### 2.1 An array whose items go past its length was refused by accident
 
 An array is "a UINT32 n giving the length of the array data in bytes, [...] followed by the n
 bytes of the array elements" ("Marshalling containers"). The body of a signal of signature `aq`
@@ -42,18 +42,17 @@ that announces 3 bytes and has two items of 2:
 <<3:32/little, 1:16/little, 2:16/little>>
 ```
 
-`unmarshal_data/1` answers `{error, function_clause}`. The second item leaves -1 byte to read,
-and the guard `Length > 0` of the loop over the items fails: nothing was written to refuse this
-message. The connection stops with `{unmarshal_error, function_clause}`, which reads in the log
-as a fault of this library.
+`unmarshal_data/1` answered `{error, function_clause}`. The second item left -1 byte to read,
+and the guard `Length > 0` of the loop over the items failed: nothing was written to refuse this
+message. The connection stopped with `{unmarshal_error, function_clause}`, which reads in the
+log as a fault of this library. `parse_error/1` gives a name to a match that fails, so that no
+reason holds the bytes of a peer, and not to a guard.
 
-Without that guard, every test passes, and the answer is `{error, body_parse_error}`: the
-decoder reads items to the end of the body. So no test holds either answer. The message is an
-error both ways, and a connection never waits for it.
+Without that guard, every test passed, and the answer was `{error, body_parse_error}`: the
+decoder read items to the end of the body. So no test held either answer. The message was an
+error both ways, and a connection never waited for it.
 
-The same holds for a dict. Since 6.24 the loop is `unmarshal_items/8`, and `parse_error/1`
-gives the name `dbus_parse_error` to a match that fails, so that no reason holds the bytes of a
-peer. A guard that fails is not one of those, and the answer is still `function_clause`.
+6.32 gave it a reason and its tests: §3.1.
 
 ### 2.2 What nothing reaches
 
@@ -62,7 +61,6 @@ Every test passes without each of these, and the answers are the same.
 | Where | What | Why nothing reaches it |
 |---|---|---|
 | `unmarshal_uint/4`, `unmarshal_int/4` | `is_integer(Len)`, three times | `Len` is written as 2, 4 or 8 in each call. Decoding 1000 `uint32` takes 74 µs with and without |
-| The loop over the items of an array | `is_integer(Length)` | `Length` was decoded as a `uint32` one line above |
 | The type `error()` of `dbus_marshaller` | `{dbus_parse_error, term()}`, `{bad_type_code, integer()}` | The first came from a `catch` that 6.24 took out: `parse_error/1` raises the atom alone. The second is raised inside of `{bad_signature, _}` only |
 | `dbus_transport:send/3` | `{error, {too_many_fds, N}}` | `dbus_connection` is its one caller with descriptors, and `marshal_message/1` has refused them before. One test fails without it: its own |
 
@@ -119,19 +117,22 @@ take 0.37 µs of the 3.8 µs of `marshal_message/1`.
 
 ### 3.1 An array that overruns
 
-The loop over the items has three clauses: nothing left, less than nothing, and an item to
-read. The second raises `{array_overrun, Bytes}`, `Bytes` being how far the last item went
-past the length. It is refused at once, and the rest of the body is not read.
+The loop over the items, `unmarshal_items/8`, has three clauses: nothing left, less than
+nothing, and an item to read. The second raises `{array_overrun, Bytes}`, `Bytes` being how far
+the last item went past the length. It is refused at once, and the rest of the body is not read.
+`is_integer(Length)` went with the guard: the length is decoded as a `uint32` one line above.
 
 The reason is inside of `{unmarshal_error, _}`, which is for a person to read
 ([public-api.md](public-api.md)).
 
-Tests, in `dbus_marshaller`: the bytes of §2.1 for an array, a dict, an array of structs and
-an array in a variant, in the table of `body_off_its_signature_test_`. The array of the header
-fields is cut out at its length before it is read, so that an item cannot go past it. In
-`prop_dbus_marshaller_wire`, the length of an array of a valid message is lowered by less than
-its last item, and the message is an error. Its oracle is written from "Marshalling
-containers", as the others are.
+Tests, in `dbus_marshaller`: `array_shorter_than_its_items_test_` has the bytes of §2.1 for an
+array, an array of structs, a dict and an array in a variant, and
+`array_as_long_as_its_items_test_` their two neighbours. The array of the header fields is cut
+out at its length before it is read, so that an item cannot go past it. In
+`prop_dbus_marshaller_wire`, the length of an array of a valid signal is lowered by less than
+its last item takes, and the answer says by how much. Its generator,
+`dbus_marshaller_gen:overrun_array/0`, is written from "Marshalling containers", as the oracles
+are.
 
 ### 3.2 What nothing reaches
 

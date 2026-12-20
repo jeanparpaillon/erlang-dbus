@@ -21,7 +21,9 @@ a byte stream off a socket behaves:
    little-endian does. `dbus_marshaller' only writes the latter: the bytes are
    those of `dbus_marshaller_gen:encoded_message/2';
 7. a message that breaks one rule of the specification is an error, in either byte
-   order, and the valid ones before it are decoded all the same.
+   order, and the valid ones before it are decoded all the same;
+8. an array whose last item ends after the length that it gives is an error that says by
+   how many bytes, wherever the array is in the body.
 
 Law 5 is the one thing here that law 1 does not already imply: `marshal_header/1'
 and `unmarshal_header/1' agree with each other about the padding that ends the
@@ -38,7 +40,8 @@ header, and a round trip is satisfied by any amount of it they agree on.
     prop_complete_is_never_more/0,
     prop_header_is_multiple_of_8/0,
     prop_big_endian_message/0,
-    prop_broken_message_is_an_error/0
+    prop_broken_message_is_an_error/0,
+    prop_overrun_array_is_an_error/0
 ]).
 
 %%%
@@ -219,3 +222,17 @@ prop_broken_message_is_an_error() ->
 
 is_error({error, _Reason}) -> true;
 is_error(_Answer) -> false.
+
+%%%
+%%% 8. An array that is longer than it says
+%%%
+
+%% The bytes are those of a valid signal, but for one length. Its header says how long
+%% the body is, so that the answer is never `more', and the items before the last one are
+%% in the array: the first thing wrong is the item that ends after it.
+prop_overrun_array_is_an_error() ->
+    ?FORALL(
+        {Bin, Bytes},
+        dbus_marshaller_gen:overrun_array(),
+        dbus_marshaller:unmarshal_data(Bin) =:= {error, {array_overrun, Bytes}}
+    ).

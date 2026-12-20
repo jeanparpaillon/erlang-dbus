@@ -129,6 +129,9 @@
 	- A message of a few megabytes with a string that does not end, or with
 	  padding that is not zero, took all the memory of the VM: the rest of
 	  it was in the reason of the error, which is logged (#123)
+	- An array whose last item ends after the length that it gives ended
+	  the connection with function_clause, as a fault of this library
+	  would: the reason is {array_overrun, Bytes} (#137)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- A connection that cannot be made is {connect_failed, [{Address,

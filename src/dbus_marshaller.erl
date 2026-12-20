@@ -109,6 +109,7 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     | {marshaling, dbus_type(), binary()}
     | {unmarshaling, dbus_type(), binary()}
     | {array_too_long, pos_integer()}
+    | {array_overrun, pos_integer()}
     | too_deep
     | {dbus_parse_error, term()}
     | {bad_type_code, integer()}
@@ -240,7 +241,8 @@ What the specification does not allow in a message is refused, as it is by
 `marshal_message/1`: a type or a serial of 0, a string, a path, a signature or a name
 that is not valid, a header field missing, given twice or of the wrong type, containers
 nested deeper than 64, an array over 64 MiB and a message over 128 MiB. The sizes of the
-message are read in its first 16 bytes, so that one too long is never waited for.
+message are read in its first 16 bytes, so that one too long is never waited for. An array
+whose last item ends after the length that it gives is `{array_overrun, Bytes}`.
 
 Two things are accepted that are not sent: the path and the interface
 `org.freedesktop.DBus.Local`, and a key given twice in a dict, whose last value is kept.
@@ -1328,11 +1330,15 @@ unmarshal_array(SubType, Length, Data, Pos, Endian, Variants, Depth) ->
             unmarshal_items(SubType, Length, Rest, [], First, Endian, Variants, Depth1)
     end.
 
+%% `Length' is what is left of "the n bytes of the array elements" -- Marshalling
+%% containers. An item that ends after them is in no array, and what follows it would be
+%% read from the wrong place. It is refused by name, and at once: left to a guard, the
+%% reason was `function_clause', which reads as a fault of this module.
 unmarshal_items(_SubType, 0, Data, Acc, Pos, _, _, _) ->
     {ok, lists:reverse(Acc), Data, Pos};
-unmarshal_items(SubType, Length, Data, Acc, Pos, Endian, Variants, Depth) when
-    is_integer(Length), Length > 0
-->
+unmarshal_items(_SubType, Length, _Data, _Acc, _Pos, _, _, _) when Length < 0 ->
+    error({array_overrun, -Length});
+unmarshal_items(SubType, Length, Data, Acc, Pos, Endian, Variants, Depth) ->
     case unmarshal(SubType, Data, Pos, Endian, Variants, Depth) of
         more ->
             more;
@@ -1805,6 +1811,45 @@ body_off_its_signature_test_() ->
             {"a variant whose signature is cut short", <<"v">>, <<1, "a", 0, 0:8, 0:32>>},
             {"bytes left over", <<"y">>, <<1, 2>>}
         ]
+    ].
+
+%% "The n bytes of the array elements": each array gives a length that its last item
+%% goes one byte past. The bytes are all there, so that it is neither `more' nor a body
+%% that is too short, and the item itself is a valid one.
+array_shorter_than_its_items_test_() ->
+    [
+        {
+            Name,
+            ?_assertEqual(
+                {error, {array_overrun, 1}}, unmarshal_data(wire_message(SigBin, Body, <<>>))
+            )
+        }
+     || {Name, SigBin, Body} <- [
+            {"an array", <<"aq">>, <<3:32/little, 1:16/little, 2:16/little>>},
+            %% The second struct is at 16, after 6 bytes of padding that count.
+            {"an array of structs", <<"a(yy)">>, <<9:32/little, 0:32, 1, 2, 0:48, 3, 4>>},
+            {"a dict", <<"a{yy}">>, <<9:32/little, 0:32, 1, 2, 0:48, 3, 4>>},
+            {"an array in a variant", <<"v">>,
+                <<2, "aq", 0, 3:32/little, 1:16/little, 2:16/little>>},
+            {"an array before another argument", <<"aqy">>,
+                <<3:32/little, 1:16/little, 2:16/little, 7>>},
+            {"an array of one item", <<"au">>, <<3:32/little, 1:32/little>>}
+        ]
+    ].
+
+%% Its neighbours: the same items with their true length, and with one that leaves the
+%% last of them out, whose bytes then belong to nothing.
+array_as_long_as_its_items_test_() ->
+    Decoded = fun(SigBin, Body) -> unmarshal_data(wire_message(SigBin, Body, <<>>)) end,
+    [
+        ?_assertMatch(
+            {ok, [#dbus_message{body = [1, 2]}], <<>>},
+            Decoded(<<"aq">>, <<4:32/little, 1:16/little, 2:16/little>>)
+        ),
+        ?_assertEqual(
+            {error, body_parse_error},
+            Decoded(<<"aq">>, <<2:32/little, 1:16/little, 2:16/little>>)
+        )
     ].
 
 %% The length of a string in the header fields reaches past them, into bytes
