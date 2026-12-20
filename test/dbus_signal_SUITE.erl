@@ -39,6 +39,7 @@ skips without `dbus-monitor`.
 -export([
     broadcast_reaches_a_matching_connection/1,
     body_shapes_survive_the_bus/1,
+    as_received_is_what_the_bus_delivers/1,
     unicast_reaches_its_destination_alone/1,
     invalid_text_costs_an_error_and_not_the_connection/1,
     list_in_a_variant_needs_its_type/1,
@@ -60,6 +61,7 @@ all() ->
     [
         broadcast_reaches_a_matching_connection,
         body_shapes_survive_the_bus,
+        as_received_is_what_the_bus_delivers,
         unicast_reaches_its_destination_alone,
         invalid_text_costs_an_error_and_not_the_connection,
         list_in_a_variant_needs_its_type,
@@ -134,6 +136,40 @@ body_shapes_survive_the_bus(Config) ->
         fun({_Body, Decoded}) -> ?assertEqual(Decoded, next_signal(RConn)) end,
         Bodies
     ).
+
+%% `dbus_message:as_received/2' stands for the bus in the tests of who has none, so it
+%% is compared with the bus: the whole record, but for the `SENDER' that the bus adds.
+%% The order of the header fields is the bus's to choose. The descriptors have a case
+%% in `dbus_message', those a bus delivers being other numbers.
+as_received_is_what_the_bus_delivers(Config) ->
+    {RConn, RBus, _RName} = ?config(receiver, Config),
+    {EConn, _EBus, EName} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+    Variant = #dbus_variant{type = int32, value = 5},
+    lists:foreach(
+        fun(Body) ->
+            Signal = dbus_signal:build(?PATH, ?IFACE, ?MEMBER, Body),
+            {ok, Serial} = dbus_connection:send(EConn, Signal),
+            {Sender, Delivered} = without_sender(recv_signal(RConn, ?MEMBER)),
+            ?assertEqual(EName, Sender),
+            {ok, Expected} = dbus_message:as_received(Signal, Serial),
+            ?assertEqual({undefined, Delivered}, without_sender(Expected))
+        end,
+        [
+            {[], []},
+            {[string], [<<"one">>]},
+            {[{struct, [string, byte]}, {array, string}], [[<<"a">>, 1], [<<"b">>]]},
+            {[{dict, string, variant}, variant], [#{<<"k">> => Variant}, <<"text">>]}
+        ]
+    ).
+
+%% The sender, and the message without it, its fields in an order of their own.
+without_sender(#dbus_message{header = #dbus_header{fields = Fields} = Header} = Message) ->
+    Others = lists:sort(proplists:delete(?FIELD_SENDER, Fields)),
+    {
+        dbus_message:find_field(?FIELD_SENDER, Message),
+        Message#dbus_message{header = Header#dbus_header{fields = Others}}
+    }.
 
 %% `{destination, Name}' makes the signal a message to one connection
 %% ("Message Bus Message Routing" in the specification). The receiver has no

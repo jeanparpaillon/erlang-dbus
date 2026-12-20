@@ -1,6 +1,9 @@
 -module(dbus_message).
 -moduledoc """
-Helpers for accessing low-level message structures.
+Reading a message.
+
+`as_received/2` gives a message that was built as its receiver would see it, for a
+test without a bus. `parse_signature/1` reads a signature written as D-Bus writes it.
 """.
 
 -include("dbus.hrl").
@@ -31,7 +34,9 @@ Helpers for accessing low-level message structures.
     find_field/2,
     find_field/3,
     reply_fields/1,
-    fd/2
+    fd/2,
+    as_received/2,
+    parse_signature/1
 ]).
 
 -doc "Get serial number from message.".
@@ -176,6 +181,66 @@ fd(Index, #dbus_message{fds = Fds}) when is_integer(Index), Index >= 0, Index < 
 fd(Index, #dbus_message{}) ->
     {error, {bad_fd_index, Index}}.
 
+-doc """
+A message as its receiver would see it, without a bus.
+
+What a builder makes and what a process receives are the same type, but do not hold
+the same things: a received variant is its bare value, a structure given as a list is
+a tuple, a string is a binary. This encodes `Message` and decodes it, so that the code
+that handles a message can be tested with a real one.
+
+```erlang
+Call = dbus_method_call:build(<<"Hello">>, <<"/com/example/Greeter">>, {[string], [<<"you">>]}, []),
+{ok, Received} = dbus_message:as_received(Call, 1),
+[<<"you">>] = dbus_message:get_args(Received).
+```
+
+`Message` comes from a builder. `Serial` is the number a connection would give it,
+which a reply to it refers to.
+
+A message that a connection would not send is `{error, {marshal, Reason}}`, with the
+reason that `dbus_connection:send/2` gives.
+
+Two things are not as after a bus. There is no `SENDER`, which the bus adds. And the
+descriptors are those of `Message`, not copies: closing one closes the other.
+""".
+-spec as_received(dbus_message(), Serial :: pos_integer()) ->
+    {ok, dbus_message()} | {error, {marshal, term()}}.
+as_received(#dbus_message{fds = Fds} = Message, Serial) ->
+    %% The whole `error' class, as `m:dbus_connection' does around the same call: the
+    %% header fields raise what they please.
+    try dbus_marshaller:marshal_message(set_serial(Serial, Message)) of
+        Bin ->
+            %% One message, with nothing left of the bytes nor of the descriptors. Anything
+            %% else is a fault of the marshaller, which reads what it writes.
+            {ok, [Received], <<>>, []} = dbus_marshaller:unmarshal_data(Bin, Fds),
+            {ok, Received}
+    catch
+        error:Reason ->
+            {error, {marshal, Reason}}
+    end.
+
+-doc """
+Parse a signature, written as D-Bus writes it, into the types that the builders take.
+
+```erlang
+{ok, [string, {dict, string, variant}]} = dbus_message:parse_signature(<<"sa{sv}">>).
+```
+
+The signature may have any number of complete types, none included.
+`{error, {bad_signature, Reason}}` is for one that the specification forbids ("Valid
+Signatures"), with the reason `truncated` when it only lacks its end, as `a` and `(s`
+do. The other reasons are for a person to read.
+""".
+-spec parse_signature(binary()) -> {ok, dbus_signature()} | {error, {bad_signature, term()}}.
+parse_signature(Signature) when is_binary(Signature) ->
+    case dbus_marshaller:unmarshal_signature(Signature) of
+        {ok, Types} -> {ok, Types};
+        %% There are no more bytes to wait for: all of the signature was given.
+        more -> {error, {bad_signature, truncated}};
+        {error, {bad_signature, _}} = Error -> Error
+    end.
+
 %%%
 %%% Priv
 %%%
@@ -316,6 +381,59 @@ typed_args_at_any_depth_test_() ->
                 #dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => ?INT32(5)}}, #{
                     <<"k">> => 5
                 }}
+        ]
+    ].
+
+%%% `as_received/2'. That it is what a bus delivers is for `dbus_signal_SUITE' to say.
+
+as_received_has_the_serial_and_the_fields_test() ->
+    Call = dbus_method_call:build(<<"Frob">>, <<"/a">>, {[], []}, [{interface, <<"a.b">>}]),
+    {ok, Received} = as_received(Call, 7),
+    ?assertEqual(method_call, get_type(Received)),
+    ?assertEqual(7, get_serial(Received)),
+    ?assertEqual(<<"/a">>, find_field(?FIELD_PATH, Received)),
+    ?assertEqual(<<"a.b">>, find_field(?FIELD_INTERFACE, Received)),
+    ?assertEqual([], get_args(Received)).
+
+as_received_decodes_the_arguments_test() ->
+    Args = [#dbus_variant{type = int32, value = 5}, [<<"a">>, 1], text],
+    {ok, Received} = as_received(args_call([variant, {struct, [string, byte]}, string], Args), 1),
+    ?assertEqual([5, {<<"a">>, 1}, <<"text">>], get_args(Received)),
+    ?assertEqual([?INT32(5), {<<"a">>, 1}, <<"text">>], get_typed_args(Received)).
+
+as_received_keeps_the_descriptors_test() ->
+    Call = (args_call([unix_fd, unix_fd], [1, 0]))#dbus_message{fds = [11, 12]},
+    {ok, Received} = as_received(Call, 1),
+    ?assertEqual([1, 0], get_args(Received)),
+    ?assertEqual({ok, 12}, fd(1, Received)),
+    ?assertEqual(2, find_field(?FIELD_UNIX_FDS, Received)).
+
+as_received_refuses_what_is_not_sent_test_() ->
+    TooMany = (args_call([], []))#dbus_message{fds = lists:seq(1, ?MAX_UNIX_FDS + 1)},
+    NoPath = dbus_method_call:build(<<"Frob">>, <<"nope">>, {[], []}, []),
+    [
+        ?_assertEqual({error, {marshal, Reason}}, as_received(Message, Serial))
+     || {Reason, Message, Serial} <- [
+            {{invalid_parameters, [string]}, args_call([string], [3]), 1},
+            {{marshaling, object_path, <<"nope">>}, NoPath, 1},
+            {{too_many_fds, ?MAX_UNIX_FDS + 1}, TooMany, 1},
+            {invalid_serial, args_call([], []), 0}
+        ]
+    ].
+
+parse_signature_test_() ->
+    [
+        ?_assertEqual({ok, []}, parse_signature(<<>>)),
+        ?_assertEqual(
+            {ok, [string, {dict, string, variant}]}, parse_signature(<<"sa{sv}">>)
+        ),
+        [
+            ?_assertEqual({error, {bad_signature, truncated}}, parse_signature(Cut))
+         || Cut <- [<<"a">>, <<"(s">>, <<"a{s">>, <<"sa{sv">>]
+        ],
+        [
+            ?_assertMatch({error, {bad_signature, _}}, parse_signature(Bad))
+         || Bad <- [<<"s)">>, <<"z">>, <<"()">>, <<"a{vs}">>, binary:copy(<<"s">>, 256)]
         ]
     ].
 

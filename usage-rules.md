@@ -32,6 +32,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   `{array, byte}`. A received variant is its bare value; `dbus_message:get_typed_args/1` keeps the type.
 - Read the arguments of any message with `dbus_message:get_args/1`, always a list, and its header with
   `dbus_message:find_field/2` and the `?FIELD_*` macros of `dbus/include/dbus.hrl`.
+- To test a handler without a bus, give it what `dbus_message:as_received/2` makes of a built message, not the
+  built message: its variants and its header fields are not in the form of a received one.
 
 ## Calling a method
 

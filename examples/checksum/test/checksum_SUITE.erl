@@ -444,6 +444,8 @@ exceptions() ->
         {dbus_message, [{get_body, 1}], "get_args/1 always gives a list"},
         {dbus_message, [{get_typed_args, 1}], "no method here takes a variant"},
         {dbus_message, [{get_type, 1}, {get_serial, 1}], "the callbacks of dbus_proxy tell them"},
+        {dbus_message, [{as_received, 2}], "for a test without a bus, and those here have one"},
+        {dbus_message, [{parse_signature, 1}], "the types are written as terms"},
         {dbus_message, [{set_serial, 2}, {reply_fields, 1}], "internal"},
         {dbus_match, [{to_binary, 1}], "dbus_bus does it"},
         {dbus_address, [{parse, 1}, {escape, 1}, {unescape, 1}],
