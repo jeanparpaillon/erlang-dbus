@@ -62,7 +62,7 @@ From `docs/conformance.md`, §3 and §8.
   given twice in a dict is accepted.
 - `ALLOW_INTERACTIVE_AUTHORIZATION` is not covered in 1.0.0.
 
-From `docs/failure-paths.md`, §3 and §6.
+From `docs/failure-paths.md`, §2.
 
 - The next address is tried after any failure, a refused authentication included.
 - When all fail, the error is `{connect_failed, [{Address, Reason}]}`, and is documented.
@@ -108,14 +108,15 @@ For #83: 6.23 first, since any process of a bus can stop a connection until it i
 6.7 and 6.24, one after the other. 6.25 is apart. 6.26 last. All before 1.0.0.
 
 For #84: 6.27 and 6.30 at any time. 6.25, then 6.28, then 6.29: they change the same module, or
-need the scripted server of `dbus_auth_SUITE`. 6.31 last. 6.29 before 1.0.0: it changes an error.
+need the scripted server, `dbus_auth_server`. 6.31 last. 6.29 before 1.0.0: it changes an error.
 
 Before a task is done: `make checks`, and
-`CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, where a skip is a failure.
+`CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, where a skip is a failure. Then
+`make coverage-check`, which names each function that none of those tests reached.
 
 ## When the workstream is done
 
 - `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go. 6.26 does the same for
   `docs/conformance.md`.
-- `docs/failure-paths.md` stays too: its §2, §6 and §7 go with 6.31.
+- `docs/failure-paths.md` stays too, as it is.
 - This skill is removed once no task of the workstream is open.

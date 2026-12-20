@@ -36,6 +36,7 @@ Dialyzer and the formatting run on 29 only.
 make build        # rebar3 compile (also builds priv/dbus_fd.so through the pc plugin)
 make checks       # fmt + warnings + lint + dialyze
 make tests        # eunit + props + ct
+make coverage-check   # after it: no function without a test, and a floor in percent
 make example      # the suite of examples/checksum, on a bus of its own
 make package      # the Hex package: its contents, then the example on it
 make rules        # usage-rules.md names no function that does not exist
@@ -99,6 +100,10 @@ Three kinds, in three places:
   is used there, or explained in the suite's `exceptions/0`. CI runs it on the Hex
   package and not on the repository (`make package`, `tools/package.sh`), so a file
   missing from the package fails there.
+- **Every function of `src/` is reached by a test**, of any of the three kinds:
+  `tools/coverage.escript` fails with the name of one that is not. One that no test
+  can reach has a line in its `exceptions/0`, with the reason. Remove what has no
+  reason. `COVERAGE_FLOOR`, in the `Makefile`, is not a goal: it is under what is measured.
 - **Non-delivery is never asserted by waiting.** A case sends what must not
   arrive before something that must, and looks at what arrives first.
 

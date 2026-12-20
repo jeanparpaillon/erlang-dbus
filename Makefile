@@ -1,5 +1,9 @@
 PROPS_ITER ?= 1000
 
+# In percent of the lines, the tests inside `src/' included. Not a goal: raise it by hand, and
+# keep it under what is measured, since PropEr does not draw the same values each time.
+COVERAGE_FLOOR ?= 95
+
 all: build
 
 build:
@@ -65,6 +69,12 @@ coverage:
 	rebar3 cover --verbose
 	xdg-open _build/test/cover/index.html
 
+# After `make tests', whose three sets of data it reads: no function without a test, and no
+# drop below the floor.
+coverage-check:
+	tools/coverage.escript
+	rebar3 cover --min_coverage $(COVERAGE_FLOOR)
+
 docs:
 	rebar3 edoc
 
@@ -74,4 +84,4 @@ clean:
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
 .PHONY: fmt warnings lint dialyze checks eunit ct example
-.PHONY: package rules check-version installed
+.PHONY: package rules check-version installed coverage coverage-check
