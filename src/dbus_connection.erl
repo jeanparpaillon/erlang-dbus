@@ -318,13 +318,23 @@ delivered to the process that sent it, as `{dbus, Conn, Type, Serial, Message}`.
 and nothing is written; the descriptors stay open and stay the caller's.
 
 A message that does not marshal is `{error, {marshal, Reason}}`, `Reason` being
-what `dbus_marshaller:marshal_message/1` raised: `{invalid_parameters, Types}`
-for a body that does not fit its signature, a string that is not UTF-8 or an
-object path that is not one included, `{bad_signature, _}` for a signature
-the specification forbids, `{marshaling, Type, Value}` for a header field whose
-value is not of its type, `{too_many_fds, N}` for more descriptors than a message
-may carry. Nothing is written for it either, no serial is spent, and the
-connection goes on serving its other users.
+one of these. The bus closes the connection that sends such a message.
+
+- `{bad_header_field, Code}`: a name, a path or another field of the header is not valid,
+  has the wrong type or is there twice. `Code` is one of the `FIELD_` macros of `dbus.hrl`.
+  The path and the interface `org.freedesktop.DBus.Local` are reserved, and refused too.
+- `{missing_header_field, Code}`: a field that the type of the message requires is not
+  there.
+- `{bad_signature, _}`: the types of the body make a signature that the specification
+  forbids.
+- `{invalid_parameters, Types}`: the body does not fit its types. This is also for a string
+  that is not UTF-8, an object path or a signature that is not one, an array over 64 MiB,
+  and more than 64 nested containers.
+- `{message_too_long, Size}`: the message is over 128 MiB.
+- `{too_many_fds, N}`: there are more descriptors than a message may carry.
+
+Any other reason is for a person to read. Nothing is written for such a message, no
+serial is spent, and the connection goes on serving its other users.
 """.
 -spec send(connection(), dbus_message()) ->
     {ok, dbus_serial()} | {error, term()}.
@@ -429,7 +439,7 @@ handle_call({abandon, Serial}, {Pid, _Tag}, #state{callers = Callers} = State) -
     end,
     {reply, ok, State};
 handle_call({export, Kind, Path, Pid}, _From, State) ->
-    case valid_path(Path) of
+    case dbus_valid:object_path(Path) of
         true ->
             {Reply, State1} = add_export({Kind, Path}, Pid, State),
             {reply, Reply, State1};
@@ -512,7 +522,7 @@ terminate(Reason, #state{fds = Fds}) ->
 %% The whole `error' class, not a list of reasons: the marshaller's own `try'
 %% covers the body alone and turns what it raises into
 %% `{invalid_parameters, Types}'. The header fields and the signature are
-%% marshalled outside it, and raise as they are -- `{marshaling, Type, Value}',
+%% checked outside it, and raise as they are -- `{bad_header_field, Code}',
 %% `{bad_signature, _}', or a `function_clause' for a field list that is not
 %% one.
 marshal(Message) ->
@@ -857,7 +867,7 @@ parent_path(_NotAPath) ->
 %% The path is checked first: the empty binary would be taken for the root.
 -spec children_of(term(), exports()) -> [binary()].
 children_of(Path, Exports) ->
-    case valid_path(Path) of
+    case dbus_valid:object_path(Path) of
         true ->
             Above = with_separator(Path),
             Size = byte_size(Above),
@@ -896,27 +906,6 @@ demonitor_idle_exporter(Pid, #state{exports = Exports, monitors = Monitors} = St
             true = erlang:demonitor(Ref, [flush]),
             State#state{monitors = Monitors1}
     end.
-
-%% "Valid Object Paths": the path begins with `/' and is made of elements
-%% separated by `/'; an element is one or more of `[A-Z][a-z][0-9]_'; no
-%% element is empty, so no `//' and no trailing `/', the root excepted.
-valid_path(<<"/">>) ->
-    true;
-valid_path(<<"/", Elements/binary>>) ->
-    lists:all(fun valid_path_element/1, binary:split(Elements, <<"/">>, [global]));
-valid_path(_) ->
-    false.
-
-valid_path_element(<<>>) ->
-    false;
-valid_path_element(Element) ->
-    lists:all(fun valid_path_char/1, binary_to_list(Element)).
-
-valid_path_char(C) when C >= $A, C =< $Z -> true;
-valid_path_char(C) when C >= $a, C =< $z -> true;
-valid_path_char(C) when C >= $0, C =< $9 -> true;
-valid_path_char($_) -> true;
-valid_path_char(_) -> false.
 
 %% What the owner never received, closed here. `m:dbus_fd' is a NIF because
 %% OTP has no `close(2)': `socket:close/1' closes a socket, and what D-Bus
@@ -1443,7 +1432,7 @@ sending_a_signature_that_is_not_valid_test() ->
         handle_call({send, signal, Signal}, {self(), tag}, State)
     ).
 
-%% A header field is marshalled outside that `try', so its error comes back
+%% A header field is checked outside that `try', so its error comes back
 %% as the marshaller raised it. No body, so that the field is the only thing
 %% that can fail.
 sending_a_header_field_of_the_wrong_type_test() ->
@@ -1453,7 +1442,7 @@ sending_a_header_field_of_the_wrong_type_test() ->
         header = #dbus_header{type = ?TYPE_METHOD_RETURN, fields = [Field]}
     },
     ?assertEqual(
-        {reply, {error, {marshal, {marshaling, uint32, <<"not a serial">>}}}, State},
+        {reply, {error, {marshal, {bad_header_field, ?FIELD_REPLY_SERIAL}}}, State},
         handle_call({send, method_return, Message}, {self(), tag}, State)
     ).
 
@@ -1582,15 +1571,15 @@ route_peer_test_() ->
         ?_assertEqual(unknown_object, route(Ping([]), #{}))
     ].
 
-%% Nothing checks that a call has the fields the specification requires of
-%% it, and one without a path is still a call: it is answered, not crashed on.
+%% Nothing checks that a call received has the fields the specification requires of
+%% it, and one without a path is still a call: it is answered, not crashed on. This
+%% library does not send one, so it is written as it would be decoded.
 route_call_without_path_test() ->
-    Call = received(#dbus_message{
+    Call = #dbus_message{
         header = #dbus_header{
-            type = ?TYPE_METHOD_CALL,
-            fields = [{?FIELD_MEMBER, #dbus_variant{type = string, value = <<"Frob">>}}]
+            type = ?TYPE_METHOD_CALL, serial = 5, fields = [{?FIELD_MEMBER, <<"Frob">>}]
         }
-    }),
+    },
     ?assertEqual(unknown_object, route(Call, #{{exact, ?OBJECT} => self()})).
 
 export_test() ->

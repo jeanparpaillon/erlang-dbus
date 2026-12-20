@@ -27,8 +27,10 @@ The laws, in the order they are stated below:
 12. the arguments of a message read with the type of their variants, then given
    back to a builder with the same signature, make the same bytes, whichever
    byte order the message came in;
-13. a string that is not UTF-8 or holds a nul byte, and an object path that is
-   not one, are refused, at any position.
+13. a string that is not UTF-8 or holds a nul byte, and an object path or a
+   signature that is not one, are refused, at any position;
+14. a message with a name that breaks one rule is refused, and the error says
+   which field has it.
 
 3 to 6 are the reason this is not just a round-trip suite: a padding rule that
 is wrong symmetrically on both sides satisfies law 2 and fails them. Laws 4 and
@@ -68,7 +70,8 @@ and every 8 lowered, is caught.
     prop_endian_agreement/0,
     prop_integer_range/0,
     prop_typed_args_rebuild/0,
-    prop_invalid_text_refused/0
+    prop_invalid_text_refused/0,
+    prop_invalid_name_refused/0
 ]).
 
 %% The ten types the specification gives a fixed width, in the order of its
@@ -541,7 +544,8 @@ prop_invalid_text_refused() ->
         {
             union([
                 {string, dbus_marshaller_gen:invalid_string()},
-                {object_path, dbus_marshaller_gen:invalid_object_path()}
+                {object_path, dbus_marshaller_gen:invalid_object_path()},
+                {signature, dbus_marshaller_gen:invalid_signature()}
             ]),
             integer(0, 64)
         },
@@ -549,5 +553,37 @@ prop_invalid_text_refused() ->
             {_Io, _Pos} -> false
         catch
             error:{marshaling, Type, Value} -> true
+        end
+    ).
+
+%%%
+%%% 14. Names
+%%%
+
+%% The message is a valid one but for that name, which goes in a field that its type
+%% requires or may have. That every valid name is sent is the round trip of
+%% `prop_dbus_marshaller_wire', whose messages have them all.
+prop_invalid_name_refused() ->
+    ?FORALL(
+        {{#dbus_message{header = Header} = Message, _Decoded}, {Code, Name}},
+        {
+            dbus_marshaller_gen:message(),
+            union([
+                {?FIELD_INTERFACE, dbus_marshaller_gen:invalid_interface_name()},
+                {?FIELD_ERROR_NAME, dbus_marshaller_gen:invalid_interface_name()},
+                {?FIELD_MEMBER, dbus_marshaller_gen:invalid_member_name()},
+                {?FIELD_DESTINATION, dbus_marshaller_gen:invalid_bus_name()},
+                {?FIELD_SENDER, dbus_marshaller_gen:invalid_bus_name()}
+            ])
+        },
+        begin
+            Field = {Code, #dbus_variant{type = string, value = Name}},
+            Fields = lists:keystore(Code, 1, Header#dbus_header.fields, Field),
+            Bad = Message#dbus_message{header = Header#dbus_header{fields = Fields}},
+            try dbus_marshaller:marshal_message(Bad) of
+                _Bin -> false
+            catch
+                error:{bad_header_field, Code} -> true
+            end
         end
     ).

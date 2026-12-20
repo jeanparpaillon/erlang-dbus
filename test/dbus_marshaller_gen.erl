@@ -57,6 +57,10 @@ defect: a property that fails on a valid value has found something to fix.
     bare_variant_value/0,
     invalid_object_path/0,
     invalid_string/0,
+    invalid_signature/0,
+    invalid_interface_name/0,
+    invalid_member_name/0,
+    invalid_bus_name/0,
     lax/2,
     canon/2,
     canon_list/2,
@@ -629,10 +633,14 @@ A bus name, well-known or unique. Both may have a hyphen, and the elements of a
 unique one may begin with a digit.
 """.
 bus_name() ->
-    WellKnown = dotted(name_element(union([name_start(), $-]), union([name_char(), $-]))),
+    up_to_the_limit(union([well_known_name(), unique_name()])).
+
+well_known_name() ->
+    dotted(name_element(union([name_start(), $-]), union([name_char(), $-]))).
+
+unique_name() ->
     Any = union([name_char(), $-]),
-    Unique = ?LET(Name, dotted(name_element(Any, Any)), <<":", Name/binary>>),
-    up_to_the_limit(union([WellKnown, Unique])).
+    ?LET(Name, dotted(name_element(Any, Any)), <<":", Name/binary>>).
 
 name_start() ->
     union([integer($a, $z), integer($A, $Z), $_]).
@@ -716,6 +724,110 @@ invalid_string() ->
             text()
         },
         <<Before/binary, Bad/binary, After/binary>>
+    ).
+
+-doc """
+Bytes that are no signature: a valid one, and what breaks one rule of "Valid Signatures"
+after it.
+""".
+invalid_signature() ->
+    ?LET(
+        {Sig, Bad},
+        {
+            signature(),
+            union([
+                %% No type code, and the two that stand for a struct and a dict entry
+                %% outside of a signature.
+                <<0>>,
+                <<"m">>,
+                <<"r">>,
+                <<"e">>,
+                %% Cut short.
+                <<"a">>,
+                <<"(s">>,
+                <<"a{s">>,
+                <<"a{sv">>,
+                %% A bracket that closes nothing, and a struct with no field.
+                <<")">>,
+                <<"}">>,
+                <<"()">>,
+                %% A dict entry outside of an array, with a key that is not basic, or
+                %% without two fields.
+                <<"{sv}">>,
+                <<"a{vs}">>,
+                <<"a{(y)s}">>,
+                <<"a{s}">>,
+                <<"a{sss}">>,
+                %% 33 arrays, 33 structs, and more than 255 bytes.
+                <<(binary:copy(<<"a">>, 33))/binary, "y">>,
+                <<(binary:copy(<<"(">>, 33))/binary, "y", (binary:copy(<<")">>, 33))/binary>>,
+                binary:copy(<<"y">>, 256)
+            ])
+        },
+        <<(sig_bin(Sig))/binary, Bad/binary>>
+    ).
+
+-doc """
+An interface name, or an error name, that breaks one rule of "Interface names", made from
+a valid one.
+""".
+invalid_interface_name() ->
+    ?LET(
+        {Name, Element, Digit},
+        {interface_name(), member_name(), integer($0, $9)},
+        union([
+            Element,
+            <<Digit, Name/binary>>,
+            <<"a.", Digit, Name/binary>>,
+            broken_name(dotted(name_element(name_start(), name_char())), [$-, $:])
+        ])
+    ).
+
+-doc "A member name that breaks one rule of \"Member names\", made from a valid one.".
+invalid_member_name() ->
+    Element = ?LET(E, name_element(name_start(), name_char()), list_to_binary(E)),
+    ?LET(
+        {Short, Digit},
+        {Element, integer($0, $9)},
+        union([
+            interface_name(),
+            <<Digit, Short/binary>>,
+            broken_name(Element, [$-, $:])
+        ])
+    ).
+
+-doc "A bus name that breaks one rule of \"Bus names\", made from a valid one.".
+invalid_bus_name() ->
+    ?LET(
+        {Element, WellKnown, Digit},
+        {member_name(), well_known_name(), integer($0, $9)},
+        union([
+            Element,
+            <<":", Digit>>,
+            %% Only a unique name has an element that begins with a digit.
+            <<Digit, WellKnown/binary>>,
+            <<"a.", Digit, WellKnown/binary>>,
+            broken_name(well_known_name(), [$:]),
+            broken_name(unique_name(), [$:])
+        ])
+    ).
+
+%% What no name has: an empty element, a character of no name or one of `Others', and
+%% more than 255 bytes. `Short' is under the limit, so that each breaks one rule.
+broken_name(Short, Others) ->
+    ?LET(
+        {Name, Bad, Over},
+        {Short, union([0, $/, $\s, 16#7F, 16#C3 | Others]), integer(1, 16)},
+        union([
+            <<>>,
+            <<".", Name/binary>>,
+            <<Name/binary, ".">>,
+            <<"a..", Name/binary>>,
+            <<Name/binary, Bad>>,
+            <<Name/binary, Bad, "a">>,
+            <<Name/binary,
+                (binary:copy(<<"a">>, ?MAX_NAME_LENGTH - byte_size(Name) + Over))/binary>>
+        ])
     ).
 
 %%%

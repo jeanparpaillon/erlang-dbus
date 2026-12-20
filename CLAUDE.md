@@ -131,7 +131,10 @@ The layers, bottom up. Each one only knows the one below it.
    `dbus_auth_client_mech` callback module). `dbus_sasl` is the stateless line
    codec. `NEGOTIATE_UNIX_FD` is sent only when the transport supports it.
 4. **Wire format** — `dbus_marshaller` encodes and decodes messages and
-   signatures. The `dbus_method_call`, `dbus_method_return`, `dbus_error` and
+   signatures. `dbus_valid` has one predicate per rule of "Valid Names", "Valid
+   Object Paths" and the like, and the table of the header fields: a check of what
+   is valid goes there, not where it is needed. What is only forbidden to send is
+   in `dbus_marshaller`. The `dbus_method_call`, `dbus_method_return`, `dbus_error` and
    `dbus_signal` modules build `#dbus_message{}` records; `dbus_message` reads
    them.
 5. **Connection** — `dbus_connection` is a `gen_server` owning one transport. It
@@ -228,7 +231,7 @@ Do not assume these exist; each has an open GitHub issue.
   A body given to a builder is always the list of its arguments, and
   `dbus_message:get_args/1` reads that list from any message.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
-  marshaller writes both.
+  marshaller writes both, and refuses those of a caller.
 - Code is formatted with `erlfmt`, and `src/` compiles without a warning. Only the
   `check` profile makes one an error: in the default `erl_opts`, it would reach
   whoever depends on this application.

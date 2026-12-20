@@ -66,8 +66,7 @@ New functions of `dbus_connection`:
   `ok`.
 - **The path is validated** against "Valid Object Paths" of the
   specification: it starts with `/`, its elements are `[A-Za-z0-9_]+`, and
-  only the root ends with `/`. `dbus_marshaller` has no validator for this,
-  so the check is written here.
+  only the root ends with `/`. The check is `dbus_valid:object_path/1`.
 - **The connection monitors the process.** When it exits, its exports are
   removed, and its paths answer `UnknownObject` again.
 - **`subtree`** exports the path and every path below it. An exact export

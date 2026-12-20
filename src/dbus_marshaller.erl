@@ -13,18 +13,18 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     {elvis_style, dont_repeat_yourself, #{
         ignore => [
             {dbus_marshaller, marshal_byte_array, 2},
-            {dbus_marshaller, marshal_array, 3},
+            {dbus_marshaller, marshal_array, 4},
             {dbus_marshaller, unmarshal_dict_test, 0},
             {dbus_marshaller, marshall_string_test_, 0}
         ]
     }}
 ]).
 
-%% `marshal_dict/4' also accepts a legacy `dict:dict()', recognised by its tag
+%% `marshal_dict/5' also accepts a legacy `dict:dict()', recognised by its tag
 %% because that is all a guard can test. That narrows the argument to `tuple()',
 %% never to the opaque `dict:dict()', so the `dict:to_list/1' call is reported as an
 %% opacity violation that no rewriting of the clause can avoid.
--dialyzer({no_opaque, [marshal_dict/4]}).
+-dialyzer({no_opaque, [marshal_dict/5]}).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
@@ -66,6 +66,20 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 -define(SIGNATURE_MAX_STRUCT_DEPTH, 32).
 -define(SIGNATURE_MAX_DEPTH, 64).
 
+%% "Use of variants must not cause a total message depth to be larger than 64,
+%% including other container types such as structures", and an array is at most "2 to
+%% the 26th power" bytes long -- Marshalling containers.
+-define(MAX_DEPTH, 64).
+-define(MAX_ARRAY_LENGTH, 67108864).
+
+%% "2 to the 27th power", header included -- Message Format.
+-define(MAX_MESSAGE_LENGTH, 134217728).
+
+%% "Implementations should not send messages with this path", nor with this interface
+%% -- Header Fields. They are for what a library tells its own process.
+-define(RESERVED_PATH, <<"/org/freedesktop/DBus/Local">>).
+-define(RESERVED_INTERFACE, <<"org.freedesktop.DBus.Local">>).
+
 %% The bits of the doubles that are no Erlang float: an exponent of ones, and a
 %% fraction that is zero for an infinity. The NaN is the quiet one.
 -define(DOUBLE_NAN, 16#7FF8000000000000).
@@ -86,6 +100,9 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 
 -type error() ::
     invalid_serial
+    | invalid_type
+    | dbus_valid:header_error()
+    | {message_too_long, pos_integer()}
     | {marshaling, dbus_type(), binary()}
     | {unmarshaling, dbus_type(), binary()}
     | {dbus_parse_error, term()}
@@ -114,9 +131,23 @@ signature and from `#dbus_message.fds`; a caller sets neither. The descriptors
 themselves stay on the record -- what is returned is bytes, and it is
 `m:dbus_connection` that hands both to the transport.
 
-A string that is not UTF-8 or that holds a nul byte, and an object path that is
-not one, are refused as a value of another type is: the bus would close the
-connection for them.
+What the specification forbids to send is refused: the bus would close the
+connection for it. It is raised as an `error`, whose reason is one of these:
+
+- `invalid_type` and `invalid_serial`: the type of the message, or its serial, is 0.
+- `{bad_header_field, Code}`: a field that has the wrong type or a value that is not
+  valid, is given twice, or is not for a caller to set. A name over 255 bytes is one, and
+  so are the code 0 and the reserved path and interface `org.freedesktop.DBus.Local`.
+- `{missing_header_field, Code}`: a field that the type of the message requires.
+- `{bad_signature, _}`: the types of the body make no valid signature.
+- `{invalid_parameters, Types}`: a value of the body is not of its type. This is also for a
+  string that is not UTF-8 or that holds a nul byte, an object path or a signature that is
+  not one, an array over 64 MiB, and containers nested deeper than 64, variants included.
+- `{too_many_fds, N}`: more descriptors than a message may carry.
+- `{message_too_long, Size}`: more than 128 MiB, header included.
+- `{marshaling, Type, Value}`: a value of the header that is in none of the above.
+
+A header field whose code the specification does not define is sent as it is.
 
 A variant carries its type with it. It is stated with
 `#dbus_variant{type = Type, value = Value}`, or chosen from a bare value:
@@ -157,27 +188,28 @@ variant, where a bare atom is a string:
 ```
 """.
 -spec marshal_message(dbus_message()) -> binary().
+marshal_message(#dbus_message{header = #dbus_header{type = ?TYPE_INVALID}}) ->
+    error(invalid_type);
 marshal_message(#dbus_message{header = #dbus_header{serial = 0}}) ->
     error(invalid_serial);
 marshal_message(#dbus_message{fds = Fds}) when length(Fds) > ?MAX_UNIX_FDS ->
     error({too_many_fds, length(Fds)});
 marshal_message(#dbus_message{header = Header, body = undefined, fds = Fds}) ->
-    Header2 = unix_fds_field(Header, Fds),
-    marshal_header(Header2#dbus_header{size = 0});
+    Header1 = unix_fds_field(sent_header(Header), Fds),
+    whole_message(Header1#dbus_header{size = 0}, []);
 marshal_message(#dbus_message{header = Header, body_sig = Types, body = Content, fds = Fds}) ->
+    Header1 = unix_fds_field(sent_header(Header), Fds),
     try marshal_list(Types, Content) of
         {Data, Pos} ->
             Signature = #dbus_variant{
                 type = signature,
                 value = marshal_signature(Types)
             },
-            Header1 = unix_fds_field(Header, Fds),
-            HeaderBin = marshal_header(Header1#dbus_header{
+            Header2 = Header1#dbus_header{
                 fields = [{?FIELD_SIGNATURE, Signature} | Header1#dbus_header.fields],
                 size = Pos
-            }),
-            BodyBin = iolist_to_binary(Data),
-            <<HeaderBin/binary, BodyBin/binary>>
+            },
+            whole_message(Header2, Data)
     catch
         error:_Err ->
             error({invalid_parameters, Types})
@@ -309,6 +341,60 @@ unmarshal_signature(Bin) when is_binary(Bin) ->
         {error, _} = Err -> Err
     end.
 
+%% The header with its fields as they are written, each of them valid.
+%%
+%% The fields are given their type and their form first, so that what is checked is
+%% what is sent: a name may come as an atom or as a string, and a field without its
+%% type.
+sent_header(#dbus_header{type = Type, fields = Fields} = Header) ->
+    Sent = [sent_field(Field) || Field <- Fields],
+    case dbus_valid:header(Type, Sent) of
+        ok -> Header#dbus_header{fields = Sent};
+        {error, Reason} -> error(Reason)
+    end.
+
+%% `SIGNATURE' and `UNIX_FDS' say what comes with the header, which is written here:
+%% those of a caller would be there twice, or announce what does not come.
+sent_field({Code, _Value}) when Code =:= ?FIELD_SIGNATURE; Code =:= ?FIELD_UNIX_FDS ->
+    error({bad_header_field, Code});
+sent_field({Code, #dbus_variant{type = Type, value = Value} = Variant}) when
+    Type =:= string; Type =:= object_path
+->
+    case text(Value) of
+        Reserved when
+            Code =:= ?FIELD_PATH, Reserved =:= ?RESERVED_PATH;
+            Code =:= ?FIELD_INTERFACE, Reserved =:= ?RESERVED_INTERFACE
+        ->
+            error({bad_header_field, Code});
+        Text ->
+            {Code, Variant#dbus_variant{value = Text}}
+    end;
+sent_field({_Code, #dbus_variant{}} = Field) ->
+    Field;
+sent_field({Code, Value}) ->
+    sent_field({Code, #dbus_variant{type = infer_type(Value), value = Value}}).
+
+%% The forms that `marshal/3' takes a string in. A list that is no string is left as
+%% it is, to be refused with its field.
+text(Value) when is_atom(Value) ->
+    atom_to_binary(Value, utf8);
+text(Value) when is_list(Value) ->
+    try
+        list_to_binary(Value)
+    catch
+        error:badarg -> Value
+    end;
+text(Value) ->
+    Value.
+
+%% The size is known before the body is copied behind the header.
+whole_message(#dbus_header{size = BodySize} = Header, Body) ->
+    HeaderBin = marshal_header(Header),
+    case byte_size(HeaderBin) + BodySize of
+        Size when Size > ?MAX_MESSAGE_LENGTH -> error({message_too_long, Size});
+        _Size -> iolist_to_binary([HeaderBin, Body])
+    end.
+
 -spec marshal_header(dbus_header()) -> binary().
 marshal_header(#dbus_header{} = Header) ->
     HeaderFields = [
@@ -332,133 +418,112 @@ marshal_list([Type | T], [Value | V], Pos, Res) ->
     {Res1, Pos1} = marshal(Type, Value, Pos),
     marshal_list(T, V, Pos1, [Res, Res1]).
 
+-doc "Encode a value of a type, at a position of the message.".
+-spec marshal(dbus_type(), term(), non_neg_integer()) -> {iodata(), non_neg_integer()}.
+marshal(Type, Value, Pos) ->
+    marshal(Type, Value, Pos, 0).
+
+%% `Depth' is how many containers the value is in. The limits of a signature hold
+%% within one, and each variant begins another: without a limit on their sum, a message
+%% nests without end. An array, a struct and a variant count for one, and a dict for
+%% two: it is an array of entries, and an entry nests as a struct does.
+marshal({array, {struct, [_KeyType, _ValueType]} = SubType}, Value, Pos, Depth) when
+    is_map(Value)
+->
+    marshal_array(SubType, maps:to_list(Value), Pos, Depth);
+marshal({array, byte}, Value, Pos, Depth) when is_binary(Value), Depth < ?MAX_DEPTH ->
+    marshal_byte_array(Value, Pos);
+marshal({array, SubType}, Value, Pos, Depth) when is_list(Value) ->
+    marshal_array(SubType, Value, Pos, Depth);
+marshal({struct, _SubTypes} = Type, Value, Pos, Depth) when is_tuple(Value) ->
+    marshal(Type, tuple_to_list(Value), Pos, Depth);
+marshal({struct, SubTypes}, Value, Pos, Depth) when is_list(Value), Depth < ?MAX_DEPTH ->
+    marshal_struct(SubTypes, Value, Pos, Depth + 1);
+marshal({dict, KeyType, ValueType}, Value, Pos, Depth) ->
+    marshal_dict(KeyType, ValueType, Value, Pos, Depth);
+marshal(variant, Value, Pos, Depth) when Depth < ?MAX_DEPTH ->
+    marshal_variant(Value, Pos, Depth + 1);
+marshal(Type, #dbus_variant{type = Type, value = Value}, Pos, Depth) ->
+    marshal(Type, Value, Pos, Depth);
+marshal(Type, Value, Pos, _Depth) ->
+    marshal_basic(Type, Value, Pos).
+
 %% Each integer type takes the range "Summary of types" gives it, and nothing
 %% else: the bit syntax that writes a value keeps its low bits without a word, so
 %% one out of range would be sent as another number.
-marshal(byte, Value, Pos) when is_integer(Value) andalso Value >= 0 andalso Value =< 255 ->
+marshal_basic(byte, Value, Pos) when is_integer(Value) andalso Value >= 0 andalso Value =< 255 ->
     marshal_uint(1, Value, Pos);
-marshal(boolean, Value, Pos) when is_boolean(Value) ->
+marshal_basic(boolean, Value, Pos) when is_boolean(Value) ->
     Int =
         case Value of
             true -> 1;
             false -> 0
         end,
-    marshal(uint32, Int, Pos);
-marshal(int16, Value, Pos) when Value >= -32768 andalso Value =< 32767 ->
+    marshal_basic(uint32, Int, Pos);
+marshal_basic(int16, Value, Pos) when Value >= -32768 andalso Value =< 32767 ->
     marshal_int(2, Value, Pos);
-marshal(uint16, Value, Pos) when Value >= 0 andalso Value =< 65535 ->
+marshal_basic(uint16, Value, Pos) when Value >= 0 andalso Value =< 65535 ->
     marshal_uint(2, Value, Pos);
-marshal(int32, Value, Pos) when Value >= -2147483648 andalso Value =< 2147483647 ->
+marshal_basic(int32, Value, Pos) when Value >= -2147483648 andalso Value =< 2147483647 ->
     marshal_int(4, Value, Pos);
-marshal(uint32, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
+marshal_basic(uint32, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
     marshal_uint(4, Value, Pos);
-marshal(int64, Value, Pos) when
+marshal_basic(int64, Value, Pos) when
     Value >= -9223372036854775808 andalso Value =< 9223372036854775807
 ->
     marshal_int(8, Value, Pos);
-marshal(uint64, Value, Pos) when Value >= 0 andalso Value =< 18446744073709551615 ->
+marshal_basic(uint64, Value, Pos) when Value >= 0 andalso Value =< 18446744073709551615 ->
     marshal_uint(8, Value, Pos);
-marshal(double, Value, Pos) when is_integer(Value) ->
+marshal_basic(double, Value, Pos) when is_integer(Value) ->
     Pad = pad(8, Pos),
     {<<0:Pad, (float(Value)):64/little-float>>, Pos + Pad div 8 + 8};
-marshal(double, Value, Pos) when is_float(Value) ->
+marshal_basic(double, Value, Pos) when is_float(Value) ->
     Pad = pad(8, Pos),
     {<<0:Pad, Value:64/little-float>>, Pos + Pad div 8 + 8};
 %% IEEE 754 values that the bit syntax does not write. `unmarshal_double/1' is the
 %% other direction.
-marshal(double, nan, Pos) ->
+marshal_basic(double, nan, Pos) ->
     marshal_uint(8, ?DOUBLE_NAN, Pos);
-marshal(double, infinity, Pos) ->
+marshal_basic(double, infinity, Pos) ->
     marshal_uint(8, ?DOUBLE_INFINITY, Pos);
-marshal(double, neg_infinity, Pos) ->
+marshal_basic(double, neg_infinity, Pos) ->
     marshal_uint(8, ?DOUBLE_NEG_INFINITY, Pos);
 %% "32-bit unsigned integer ... the index to the file descriptor in the array of
 %% file descriptors that accompany the message" -- Summary of types. It is an
 %% index and not a descriptor, which is what lets `marshal/3' stay stateless:
 %% the descriptors ride on `#dbus_message.fds'.
-marshal(unix_fd, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
+marshal_basic(unix_fd, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
     marshal_uint(4, Value, Pos);
-marshal(string, Value, Pos) when is_atom(Value) ->
-    marshal(string, atom_to_binary(Value, utf8), Pos);
+marshal_basic(string, Value, Pos) when is_atom(Value) ->
+    marshal_basic(string, atom_to_binary(Value, utf8), Pos);
 %% The bus disconnects whoever sends a string or a path it finds invalid, and the
 %% names and the exports of the connection go with it. Refused here, it costs its
 %% caller an error.
-marshal(string, Value, Pos) when is_binary(Value) ->
-    case is_valid_string(Value) of
+marshal_basic(string, Value, Pos) when is_binary(Value) ->
+    case dbus_valid:string(Value) of
         true -> marshal_string(uint32, Value, Pos);
         false -> error({marshaling, string, Value})
     end;
-marshal(string, Value, Pos) when is_list(Value) ->
-    marshal(string, list_to_binary(Value), Pos);
-marshal(object_path, Value, Pos) when is_atom(Value) ->
-    marshal(object_path, atom_to_binary(Value, utf8), Pos);
-marshal(object_path, Value, Pos) when is_binary(Value) ->
-    case is_valid_object_path(Value) of
+marshal_basic(string, Value, Pos) when is_list(Value) ->
+    marshal_basic(string, list_to_binary(Value), Pos);
+marshal_basic(object_path, Value, Pos) when is_atom(Value) ->
+    marshal_basic(object_path, atom_to_binary(Value, utf8), Pos);
+marshal_basic(object_path, Value, Pos) when is_binary(Value) ->
+    case dbus_valid:object_path(Value) of
         true -> marshal_string(uint32, Value, Pos);
         false -> error({marshaling, object_path, Value})
     end;
-marshal(object_path, Value, Pos) when is_list(Value) ->
-    marshal(object_path, list_to_binary(Value), Pos);
-marshal(signature, Value, Pos) ->
-    marshal_string(byte, Value, Pos);
-marshal({array, {struct, [_KeyType, _ValueType]} = SubType}, Value, Pos) when is_map(Value) ->
-    marshal_array(SubType, maps:to_list(Value), Pos);
-marshal({array, byte} = _Type, Value, Pos) when is_binary(Value) ->
-    marshal_byte_array(Value, Pos);
-marshal({array, SubType}, Value, Pos) when is_list(Value) ->
-    marshal_array(SubType, Value, Pos);
-marshal({struct, _SubTypes} = Type, Value, Pos) when is_tuple(Value) ->
-    marshal(Type, tuple_to_list(Value), Pos);
-marshal({struct, SubTypes}, Value, Pos) when is_list(Value) ->
-    marshal_struct(SubTypes, Value, Pos);
-marshal({dict, KeyType, ValueType}, Value, Pos) ->
-    marshal_dict(KeyType, ValueType, Value, Pos);
-marshal(variant, Value, Pos) when is_binary(Value) ->
-    marshal_variant(string, Value, Pos);
-marshal(variant, #dbus_variant{type = Type, value = Value}, Pos) ->
-    marshal_variant(Type, Value, Pos);
-marshal(variant, true = Value, Pos) ->
-    marshal_variant(boolean, Value, Pos);
-marshal(variant, false = Value, Pos) ->
-    marshal_variant(boolean, Value, Pos);
-marshal(variant, Value, Pos) when is_float(Value) ->
-    marshal_variant(double, Value, Pos);
-marshal(variant, Value, Pos) when is_atom(Value) ->
-    marshal_variant(string, atom_to_binary(Value, utf8), Pos);
-marshal(variant, Value, Pos) ->
-    Type = infer_type(Value),
-    marshal_variant(Type, Value, Pos);
-marshal(Type, #dbus_variant{type = Type, value = Value}, Pos) ->
-    marshal(Type, Value, Pos);
-marshal(Type, Value, _) ->
+marshal_basic(object_path, Value, Pos) when is_list(Value) ->
+    marshal_basic(object_path, list_to_binary(Value), Pos);
+marshal_basic(signature, Value, Pos) when is_binary(Value) ->
+    case dbus_valid:signature(Value) of
+        true -> marshal_string(byte, Value, Pos);
+        false -> error({marshaling, signature, Value})
+    end;
+marshal_basic(signature, Value, Pos) when is_list(Value) ->
+    marshal_basic(signature, list_to_binary(Value), Pos);
+marshal_basic(Type, Value, _) ->
     error({marshaling, Type, Value}).
-
-%% "Valid UTF-8" and no "nul bytes" ("Summary of types"). The noncharacters of
-%% Unicode are allowed since 0.21 of the specification, and `unicode' takes them.
-is_valid_string(Value) ->
-    is_binary(unicode:characters_to_binary(Value)) andalso
-        binary:match(Value, <<0>>) =:= nomatch.
-
-%% The rules of "Valid Object Paths". `/' alone is the root, and the only path that
-%% ends with a slash.
-is_valid_object_path(<<"/">>) ->
-    true;
-is_valid_object_path(<<"/", Rest/binary>>) ->
-    is_path_element(Rest, 0);
-is_valid_object_path(_Value) ->
-    false.
-
-%% `Length' is that of the element being read: none is empty.
-is_path_element(<<>>, Length) ->
-    Length > 0;
-is_path_element(<<"/", Rest/binary>>, Length) ->
-    Length > 0 andalso is_path_element(Rest, 0);
-is_path_element(<<C, Rest/binary>>, Length) when
-    C >= $a, C =< $z; C >= $A, C =< $Z; C >= $0, C =< $9; C =:= $_
-->
-    is_path_element(Rest, Length + 1);
-is_path_element(_Other, _Length) ->
-    false.
 
 %% The type a peer sees of a value given without one. The table is in the
 %% documentation of `marshal_message/1'.
@@ -520,10 +585,12 @@ infer_uint(Value) when Value < 4294967296 ->
 infer_uint(_Value) ->
     uint64.
 
-marshal_variant(Type, Value, Pos) ->
-    {Value1, Pos1} = marshal(signature, marshal_signature(Type), Pos),
-    {Value2, Pos2} = marshal(Type, Value, Pos1),
-    {[Value1, Value2], Pos2}.
+marshal_variant(#dbus_variant{type = Type, value = Value}, Pos, Depth) ->
+    {Value1, Pos1} = marshal_string(byte, marshal_signature(Type), Pos),
+    {Value2, Pos2} = marshal(Type, Value, Pos1, Depth),
+    {[Value1, Value2], Pos2};
+marshal_variant(Value, Pos, Depth) ->
+    marshal_variant(#dbus_variant{type = infer_type(Value), value = Value}, Pos, Depth).
 
 marshal_uint(Len, Value, Pos) when is_integer(Value) ->
     Pad = pad(Len, Pos),
@@ -533,13 +600,13 @@ marshal_int(Len, Value, Pos) when is_integer(Value) ->
     Pad = pad(Len, Pos),
     {<<0:Pad, Value:(Len * 8)/little-signed>>, Pos + Pad div 8 + Len}.
 
-marshal_string(LenType, Value, Pos) when is_list(Value) ->
-    marshal_string(LenType, list_to_binary(Value), Pos);
 marshal_string(LenType, Value, Pos) when is_binary(Value) ->
     Length = byte_size(Value),
     {Value1, Pos1} = marshal(LenType, Length, Pos),
     {[Value1, Value, 0], Pos1 + Length + 1}.
 
+marshal_byte_array(Value, _Pos) when byte_size(Value) > ?MAX_ARRAY_LENGTH ->
+    error({marshaling, {array, byte}, Value});
 marshal_byte_array(Value, Pos) ->
     Pad = pad(uint32, Pos),
     Pos0 = Pos + Pad div 8,
@@ -551,36 +618,39 @@ marshal_byte_array(Value, Pos) ->
     {Value1, Pos1} = marshal(uint32, Length, Pos0),
     {[<<0:Pad>>, Value1, <<0:Pad1>>, Value], Pos2}.
 
-marshal_array(SubType, Value, Pos) ->
+marshal_array(SubType, Value, Pos, Depth) when Depth < ?MAX_DEPTH ->
     Pad = pad(uint32, Pos),
     Pos0 = Pos + Pad div 8,
     Pos1 = Pos0 + 4,
     Pad1 = pad(SubType, Pos1),
     Pos1b = Pos1 + Pad1 div 8,
-    {Value2, Pos2} = marshal_array_item(SubType, Value, Pos1b),
+    {Value2, Pos2} = marshal_array_items(SubType, Value, Pos1b, Depth + 1, []),
     Length = Pos2 - Pos1b,
+    case Length > ?MAX_ARRAY_LENGTH of
+        true -> error({marshaling, {array, SubType}, Value});
+        false -> ok
+    end,
     {Value1, Pos1} = marshal(uint32, Length, Pos0),
-    {[<<0:Pad>>, Value1, <<0:Pad1>>, Value2], Pos2}.
+    {[<<0:Pad>>, Value1, <<0:Pad1>>, Value2], Pos2};
+marshal_array(SubType, Value, _Pos, _Depth) ->
+    error({marshaling, {array, SubType}, Value}).
 
-marshal_array_item(SubType, Array, Pos) ->
-    marshal_array_item(SubType, Array, Pos, []).
-
-marshal_array_item(_SubType, [], Pos, Res) ->
+marshal_array_items(_SubType, [], Pos, _Depth, Res) ->
     {Res, Pos};
-marshal_array_item(SubType, [Value | R], Pos, Res) ->
-    {Value1, Pos1} = marshal(SubType, Value, Pos),
-    marshal_array_item(SubType, R, Pos1, [Res, Value1]).
+marshal_array_items(SubType, [Value | R], Pos, Depth, Res) ->
+    {Value1, Pos1} = marshal(SubType, Value, Pos, Depth),
+    marshal_array_items(SubType, R, Pos1, Depth, [Res, Value1]).
 
-marshal_dict(KeyType, ValueType, Value, Pos) when is_map(Value) ->
-    marshal_array({struct, [KeyType, ValueType]}, maps:to_list(Value), Pos);
-marshal_dict(KeyType, ValueType, Value, Pos) when is_list(Value) ->
-    marshal_array({struct, [KeyType, ValueType]}, Value, Pos);
-marshal_dict(KeyType, ValueType, Value, Pos) when element(1, Value) == dict ->
-    marshal_array({struct, [KeyType, ValueType]}, dict:to_list(Value), Pos).
+marshal_dict(KeyType, ValueType, Value, Pos, Depth) when is_map(Value) ->
+    marshal_array({struct, [KeyType, ValueType]}, maps:to_list(Value), Pos, Depth);
+marshal_dict(KeyType, ValueType, Value, Pos, Depth) when is_list(Value) ->
+    marshal_array({struct, [KeyType, ValueType]}, Value, Pos, Depth);
+marshal_dict(KeyType, ValueType, Value, Pos, Depth) when element(1, Value) == dict ->
+    marshal_array({struct, [KeyType, ValueType]}, dict:to_list(Value), Pos, Depth).
 
-marshal_struct(SubTypes, Values, Pos) ->
+marshal_struct(SubTypes, Values, Pos, Depth) ->
     Pad = pad(8, Pos),
-    {Values1, Pos1} = marshal_struct(SubTypes, Values, Pos + Pad div 8, []),
+    {Values1, Pos1} = marshal_fields(SubTypes, Values, Pos + Pad div 8, Depth, []),
     case Pad of
         0 ->
             {Values1, Pos1};
@@ -588,11 +658,11 @@ marshal_struct(SubTypes, Values, Pos) ->
             {[<<0:Pad>>, Values1], Pos1}
     end.
 
-marshal_struct([], [], Pos, Res) ->
+marshal_fields([], [], Pos, _Depth, Res) ->
     {Res, Pos};
-marshal_struct([SubType | R], [Value | V], Pos, Res) ->
-    {Value1, Pos1} = marshal(SubType, Value, Pos),
-    marshal_struct(R, V, Pos1, [Res, Value1]).
+marshal_fields([SubType | R], [Value | V], Pos, Depth, Res) ->
+    {Value1, Pos1} = marshal(SubType, Value, Pos, Depth),
+    marshal_fields(R, V, Pos1, Depth, [Res, Value1]).
 
 marshal_struct_signature([], Res) ->
     Res;
@@ -1383,10 +1453,154 @@ invalid_string_inside_of_a_message_is_refused_test_() ->
             })
         ),
         ?_assertError(
-            {marshaling, object_path, <<"nope">>},
+            {bad_header_field, ?FIELD_PATH},
             marshal_message(#dbus_message{header = BadPath})
         )
     ].
+
+%%% The rules of each header field are in the tests of `dbus_valid'. These are about the
+%%% header of a message that is sent.
+
+type_zero_is_not_sent_test() ->
+    Header = signal_header(),
+    ?assertError(
+        invalid_type,
+        marshal_message(#dbus_message{header = Header#dbus_header{type = ?TYPE_INVALID}})
+    ).
+
+header_that_is_not_sent_test_() ->
+    #dbus_header{fields = [Path, Interface, Member] = Fields} = Header = signal_header(),
+    Sent = fun(SentFields) ->
+        marshal_message(#dbus_message{header = Header#dbus_header{fields = SentFields}})
+    end,
+    Signature = #dbus_variant{type = signature, value = <<"s">>},
+    [
+        ?_assertError({missing_header_field, ?FIELD_MEMBER}, Sent([Path, Interface])),
+        ?_assertError({bad_header_field, ?FIELD_MEMBER}, Sent([Member | Fields])),
+        ?_assertError(
+            {bad_header_field, ?FIELD_PATH},
+            Sent([path_field(<<"/org/freedesktop/DBus/Local">>), Interface, Member])
+        ),
+        ?_assertError(
+            {bad_header_field, ?FIELD_INTERFACE},
+            Sent([Path, string_field(?FIELD_INTERFACE, "org.freedesktop.DBus.Local"), Member])
+        ),
+        %% Written here, whatever the caller says.
+        ?_assertError({bad_header_field, ?FIELD_SIGNATURE}, Sent([{?FIELD_SIGNATURE, Signature}])),
+        ?_assertError(
+            {bad_header_field, ?FIELD_UNIX_FDS},
+            Sent([{?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = 1}}])
+        ),
+        %% A list that is no string, and a path whose type is not stated.
+        ?_assertError(
+            {bad_header_field, ?FIELD_MEMBER},
+            Sent([Path, Interface, string_field(?FIELD_MEMBER, [16#4E2D])])
+        ),
+        ?_assertError({bad_header_field, ?FIELD_PATH}, Sent([{?FIELD_PATH, <<"/a">>}]))
+    ].
+
+%% The forms that a value of the body is taken in are those of a header field.
+header_field_as_an_atom_or_a_string_test() ->
+    #dbus_header{fields = Fields} = Header = signal_header(),
+    Lax = Header#dbus_header{
+        fields = [
+            path_field("/a"), string_field(?FIELD_INTERFACE, 'a.b'), {?FIELD_MEMBER, <<"C">>}
+        ]
+    },
+    ?assertEqual(
+        marshal_message(#dbus_message{header = Header#dbus_header{fields = Fields}}),
+        marshal_message(#dbus_message{header = Lax})
+    ).
+
+invalid_signature_is_refused_test_() ->
+    [
+        ?_assertError({marshaling, signature, Value}, marshal(signature, Value, 0))
+     || Value <- [<<"a">>, <<"z">>, <<"()">>, <<"{sv}">>, binary:copy(<<"s">>, 256)]
+    ].
+
+%% "Use of variants must not cause a total message depth to be larger than 64,
+%% including other container types". libdbus draws the line at the same variant.
+nesting_test_() ->
+    Variant = fun(Type, Value) -> #dbus_variant{type = Type, value = Value} end,
+    Nested = fun(Count, Innermost) ->
+        lists:foldl(
+            fun(_, Value) -> Variant(variant, Value) end, Innermost, lists:seq(2, Count)
+        )
+    end,
+    [
+        {Name, [
+            ?_assertMatch({_, _}, marshal(variant, Nested(64 - Depth, Innermost), 0)),
+            ?_assertError({marshaling, _, _}, marshal(variant, Nested(65 - Depth, Innermost), 0))
+        ]}
+     || {Name, Depth, Innermost} <- [
+            {"variants alone", 0, Variant(byte, 1)},
+            {"a list of bytes", 1, Variant({array, byte}, [1])},
+            {"a binary", 1, Variant({array, byte}, <<1>>)},
+            {"a struct", 1, Variant({struct, [byte]}, {1})},
+            {"a dict and its entries", 2, Variant({dict, byte, byte}, #{1 => 1})},
+            {"a variant in an array", 2, Variant({array, variant}, [1])}
+        ]
+    ].
+
+%% What became of a value of many megabytes. The value is in neither answer: EUnit writes
+%% an unexpected one as text, which takes a hundred times its size in memory.
+outcome(Marshal) ->
+    try Marshal() of
+        Bin when is_binary(Bin) -> {sent, byte_size(Bin)};
+        {_Data, Pos} -> {sent, Pos}
+    catch
+        error:{marshaling, Type, _Value} -> {refused, Type};
+        error:Reason -> {refused, Reason}
+    end.
+
+%% The length is that of the items, as it is written: neither itself nor the padding
+%% after it counts.
+array_length_test_() ->
+    Max = 1 bsl 26,
+    Bytes = {array, byte},
+    Zeros = fun(Length) -> binary:copy(<<0>>, Length) end,
+    OfBytes = fun(Length) ->
+        outcome(fun() -> marshal(Bytes, Zeros(Length), 0) end)
+    end,
+    %% Two items: 4 bytes of length in each, and none of padding between them.
+    OfArrays = fun(Length) ->
+        outcome(fun() -> marshal({array, Bytes}, [Zeros(Max - 12), Zeros(Length)], 0) end)
+    end,
+    InAMessage = fun(Length) ->
+        outcome(fun() ->
+            marshal_message(#dbus_message{
+                header = signal_header(), body_sig = [Bytes], body = [Zeros(Length)]
+            })
+        end)
+    end,
+    {timeout, 60, [
+        ?_assertEqual({sent, Max + 4}, OfBytes(Max)),
+        ?_assertEqual({refused, Bytes}, OfBytes(Max + 1)),
+        ?_assertEqual({sent, Max + 4}, OfArrays(4)),
+        ?_assertEqual({refused, {array, Bytes}}, OfArrays(5)),
+        ?_assertMatch({sent, _}, InAMessage(Max)),
+        ?_assertEqual({refused, {invalid_parameters, [Bytes]}}, InAMessage(Max + 1))
+    ]}.
+
+message_length_test_() ->
+    Max = 1 bsl 27,
+    Half = 1 bsl 26,
+    Zeros = binary:copy(<<0>>, Half),
+    Signal = fun(Length) ->
+        outcome(fun() ->
+            marshal_message(#dbus_message{
+                header = signal_header(),
+                body_sig = [{array, byte}, {array, byte}],
+                body = [Zeros, binary:part(Zeros, 0, Length)]
+            })
+        end)
+    end,
+    {timeout, 60, fun() ->
+        {sent, Size} = Signal(0),
+        Length = Max - Size,
+        ?assertEqual({sent, Max}, Signal(Length)),
+        ?assertEqual({refused, {message_too_long, Max + 1}}, Signal(Length + 1))
+    end}.
 
 %%% What `h' and the `UNIX_FDS' header field owe the specification's "Summary of
 %%% types" and "Header Fields" sections:
@@ -1475,9 +1689,8 @@ too_many_fds_to_marshal_test() ->
     ?assertError({too_many_fds, 17}, marshal_message(Msg)).
 
 too_many_fds_on_the_wire_test() ->
-    #dbus_header{fields = Fields} = Header = call_header(),
-    Count = {?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = ?MAX_UNIX_FDS + 1}},
-    Bin = marshal_message(#dbus_message{header = Header#dbus_header{fields = [Count | Fields]}}),
+    Count = <<?FIELD_UNIX_FDS, 1, "u", 0, (?MAX_UNIX_FDS + 1):32/little>>,
+    Bin = wire_message(<<>>, <<>>, Count),
     ?assertEqual({error, {too_many_fds, 17}}, unmarshal_data(Bin, [])).
 
 %%% When a message is complete. Its length is in its first 16 bytes ("Message

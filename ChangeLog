@@ -111,6 +111,13 @@
 	- A server that refused the client, closed the connection or stalled
 	  during authentication hid the next address of the list, which is
 	  tried now (#128)
+	- The bus closed the connection that sent a message the specification
+	  forbids. dbus_connection:send/2 refuses it, with {error, {marshal,
+	  Reason}}: a name that is not valid or is over 255 bytes, a value of
+	  type signature that is not one, a header field missing, given twice or
+	  of the wrong type, the reserved path or interface
+	  org.freedesktop.DBus.Local, variants nested deeper than 64, an array
+	  over 64 MiB and a message over 128 MiB (#122)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- A connection that cannot be made is {connect_failed, [{Address,
@@ -138,6 +145,9 @@
 	- An integer out of the range of its type is refused, with
 	  {error, {marshal, {invalid_parameters, Types}}}, where a byte, an
 	  int64 or a uint64 was sent truncated: -1 as a byte was 255 (#89)
+	- An object path that is not one, in the header of a message, is refused
+	  with {error, {marshal, {bad_header_field, 1}}}, where the reason was
+	  {marshaling, object_path, Path} (#122)
 	- A map in a variant needs its type, as in
 	  #dbus_variant{type = {dict, string, variant}, value = Map}, and a
 	  struct with no field or a dict whose key is not of a basic type is

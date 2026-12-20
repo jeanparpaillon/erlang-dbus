@@ -473,7 +473,7 @@ as_received_refuses_what_is_not_sent_test_() ->
         ?_assertEqual({error, {marshal, Reason}}, as_received(Message, Serial))
      || {Reason, Message, Serial} <- [
             {{invalid_parameters, [string]}, args_call([string], [3]), 1},
-            {{marshaling, object_path, <<"nope">>}, NoPath, 1},
+            {{bad_header_field, ?FIELD_PATH}, NoPath, 1},
             {{too_many_fds, ?MAX_UNIX_FDS + 1}, TooMany, 1},
             {invalid_serial, args_call([], []), 0}
         ]

@@ -42,6 +42,7 @@ skips without `dbus-monitor`.
     as_received_is_what_the_bus_delivers/1,
     unicast_reaches_its_destination_alone/1,
     invalid_text_costs_an_error_and_not_the_connection/1,
+    invalid_message_costs_an_error_and_not_the_connection/1,
     list_in_a_variant_needs_its_type/1,
     subscriber_outlives_other_connections/1,
     foreign_listener_reads_the_signal/1
@@ -64,6 +65,7 @@ all() ->
         as_received_is_what_the_bus_delivers,
         unicast_reaches_its_destination_alone,
         invalid_text_costs_an_error_and_not_the_connection,
+        invalid_message_costs_an_error_and_not_the_connection,
         list_in_a_variant_needs_its_type,
         subscriber_outlives_other_connections,
         foreign_listener_reads_the_signal
@@ -210,11 +212,89 @@ invalid_text_costs_an_error_and_not_the_connection(Config) ->
     ),
     NoPath = dbus_signal:build(<<"nope">>, ?IFACE, ?MEMBER, {[], []}),
     ?assertEqual(
-        {error, {marshal, {marshaling, object_path, <<"nope">>}}},
+        {error, {marshal, {bad_header_field, ?FIELD_PATH}}},
         dbus_connection:send(EConn, NoPath)
     ),
     emit(EConn, {[string, object_path], [<<"hé"/utf8>>, <<"/A_1/b">>]}, []),
     ?assertEqual({<<"hé"/utf8>>, <<"/A_1/b">>}, next_signal(RConn)).
+
+%% What is wrong here is in the header, or in how large or deep the body is. Sent one
+%% at a time, each had the bus close the connection of its emitter.
+invalid_message_costs_an_error_and_not_the_connection(Config) ->
+    {RConn, RBus, RName} = ?config(receiver, Config),
+    {EConn, _EBus, _EName} = ?config(emitter, Config),
+    ok = dbus_bus:add_match(RBus, [{type, signal}, {interface, ?IFACE}]),
+    lists:foreach(
+        fun({Reason, Message}) ->
+            ?assertEqual({error, {marshal, Reason}}, dbus_connection:send(EConn, Message))
+        end,
+        invalid_headers(RName) ++ invalid_bodies()
+    ),
+    emit(EConn, {[string], [<<"after">>]}, []),
+    ?assertEqual(<<"after">>, next_signal(RConn)).
+
+invalid_headers(RName) ->
+    Long = fun(Name) -> <<Name/binary, (binary:copy(<<"a">>, 256 - byte_size(Name)))/binary>> end,
+    Signal = fun(Path, Interface, Member, Options) ->
+        dbus_signal:build(Path, Interface, Member, {[], []}, Options)
+    end,
+    Call = dbus_method_call:build(<<"Frob">>, ?PATH, [], []),
+    Error = fun(Name) ->
+        Received = dbus_message:as_received(Call, 1),
+        dbus_error:build(element(2, Received), Name, <<"text">>)
+    end,
+    #dbus_message{header = #dbus_header{fields = Fields} = Header} =
+        Valid = Signal(?PATH, ?IFACE, ?MEMBER, [{destination, RName}]),
+    NoInterface = lists:keydelete(?FIELD_INTERFACE, 1, Fields),
+    [
+        {{bad_header_field, Code}, Message}
+     || {Code, Message} <- [
+            {?FIELD_INTERFACE, Signal(?PATH, <<"nodot">>, ?MEMBER, [])},
+            {?FIELD_INTERFACE, Signal(?PATH, Long(?IFACE), ?MEMBER, [])},
+            {?FIELD_INTERFACE, Signal(?PATH, <<"org.freedesktop.DBus.Local">>, ?MEMBER, [])},
+            {?FIELD_PATH, Signal(<<"/org/freedesktop/DBus/Local">>, ?IFACE, ?MEMBER, [])},
+            {?FIELD_MEMBER, Signal(?PATH, ?IFACE, <<"not.a.member">>, [])},
+            {?FIELD_MEMBER, Signal(?PATH, ?IFACE, Long(?MEMBER), [])},
+            {?FIELD_DESTINATION, Signal(?PATH, ?IFACE, ?MEMBER, [{destination, <<"a.1b">>}])},
+            {?FIELD_DESTINATION, Signal(?PATH, ?IFACE, ?MEMBER, [{destination, Long(<<"a.b">>)}])},
+            {?FIELD_ERROR_NAME, Error(<<"Failed">>)},
+            {?FIELD_ERROR_NAME, Error(Long(<<"a.b">>))}
+        ]
+    ] ++
+        [
+            {
+                {missing_header_field, ?FIELD_INTERFACE},
+                Valid#dbus_message{header = Header#dbus_header{fields = NoInterface}}
+            },
+            {invalid_type, Valid#dbus_message{header = Header#dbus_header{type = 0}}}
+        ].
+
+invalid_bodies() ->
+    Deep = lists:foldl(
+        fun(_, Value) -> #dbus_variant{type = variant, value = Value} end,
+        #dbus_variant{type = byte, value = 1},
+        lists:seq(2, 65)
+    ),
+    HalfOfAMessage = binary:copy(<<0>>, 1 bsl 26),
+    [
+        {{invalid_parameters, [Type]}, dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {[Type], [Value]})}
+     || {Type, Value} <- [
+            {signature, <<"a">>},
+            {signature, <<"{sv}">>},
+            {variant, Deep},
+            {{array, byte}, <<HalfOfAMessage/binary, 0>>}
+        ]
+    ] ++ [too_long(HalfOfAMessage)].
+
+%% Two arrays of the longest, and so a message that is too long by its header and the
+%% length of each: both are in the error, as the size of the whole.
+too_long(Half) ->
+    Bytes = {array, byte},
+    Signal = fun(Value) ->
+        dbus_signal:build(?PATH, ?IFACE, ?MEMBER, {[Bytes, Bytes], [Value, Value]})
+    end,
+    Empty = dbus_marshaller:marshal_message(dbus_message:set_serial(1, Signal(<<>>))),
+    {{message_too_long, byte_size(Empty) + 2 * byte_size(Half)}, Signal(Half)}.
 
 %% Taken for text, the first list would arrive as the string `ab'. It is refused, as
 %% the others are, and the first signal to arrive is the one whose type is stated.
