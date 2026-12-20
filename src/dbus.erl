@@ -74,7 +74,8 @@ The options:
 - `{reconnect, true}`: a connection that is lost is made again however long the bus takes to
   come back. `false` is the default: the supervisor starts it again at once, and stops if the
   bus is not there, which the supervisor above then has to deal with.
-- those of `dbus_connection:start_link/2`.
+- those of `dbus_connection:start_link/2`: `{monitor, true}` is for a connection that watches
+  the bus, and `{auth_ctx, Map}` for the authentication.
 
 With `{reconnect, true}`, the bus is asked again after 100 ms, then after twice as long each
 time, up to 10 seconds, without a last time. There is no connection meanwhile: `get_conn/1` and

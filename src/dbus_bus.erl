@@ -226,6 +226,10 @@ so to `c:dbus_proxy:handle_dbus_signal/2` of each proxy on that connection.
 Nothing is filtered on this side, so a subscriber sees what the rules of the
 others match as well as its own.
 
+A rule that has `eavesdrop` and matches method calls is for a connection started
+with `{monitor, true}`, and for no other: see "Watching a bus" in
+`m:dbus_connection`.
+
 The bus counts rules: one added twice is to be removed twice. It forgets them
 all when the connection closes, so they have to be added again after a
 reconnection.

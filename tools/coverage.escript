@@ -11,10 +11,6 @@
 %% What no test can reach, and why. A line that is no longer true fails too.
 exceptions() ->
     [
-        {dbus_bus, [{handle_dbus_method_call, 2}],
-            "asked for by the behaviour: this proxy exports no path"},
-        {dbus_bus, [{handle_dbus_method_return, 2}, {handle_dbus_error, 2}],
-            "asked for by the behaviour: the replies go to the process that calls"},
         {dbus_proxy, [{handle_cast, 2}], "asked for by gen_server: nothing casts to a proxy"},
         {dbus_fd, [{close, 1}, {dup, 1}], "replaced by the NIF when the module is loaded"}
     ].

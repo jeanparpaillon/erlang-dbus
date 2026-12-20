@@ -47,13 +47,15 @@ From `docs/serving-objects.md`, §2 and §6.
   exported, with `UnknownObject`. Everything else on an exported path is
   answered by its process.
 - No reply of either kind under `NO_REPLY_EXPECTED`.
-- A method call is not published to subscribers.
+- A method call is not published to subscribers, except on a connection started with
+  `{monitor, true}`.
 - A second process exporting the same entry is refused.
 - The name is `export`.
 - The `{error, Reason}` return of `handle_dbus_method_call/2` is removed, not
   declared.
 - A call in flight when its process exits is not answered for it.
-- A connection that eavesdrops is not handled.
+- A connection that eavesdrops is started with `{monitor, true}`: it answers no call, and nothing
+  is exported on it (`docs/conformance.md` §2.7).
 - `Introspect` on a path above an exported object is ex_dbus's, through a
   subtree export. erlang-dbus answers none of these nodes. It lists the names
   exported below a path, with `children/2` (7.8), and nothing of what is

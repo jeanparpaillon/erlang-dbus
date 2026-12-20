@@ -34,6 +34,23 @@ A message that breaks the specification ends the connection, which stops with
 that is missing or is not of its type, a size or a depth over its limit. The messages
 received before it are delivered first. A bus lets no such message through.
 
+## Watching a bus
+
+A connection may be given the calls that are for other clients: by a match rule that
+has `eavesdrop`, or by the bus once it was asked `BecomeMonitor`. It must answer none
+of them, and it would, as above: the caller would get its error beside the reply of
+the one it called, or in place of it, and the bus closes a monitor that sends anything.
+
+Such a connection is started with the option `{monitor, true}`. A method call then
+goes where a signal goes, to every process that called `subscribe/1`, whoever it is
+for. The connection answers none, a call to `org.freedesktop.DBus.Peer` and one that
+is for itself included, and nothing can be exported. A process that is given a call
+there does not answer it either.
+
+The option asks the bus for nothing: the rule, or the call to `BecomeMonitor`, is
+yours to send. Without it, add no rule that has `eavesdrop` and matches method calls,
+and do not call `BecomeMonitor`.
+
 ## File descriptors
 
 A message received with `UNIX_FDS` descriptors carries them on
@@ -120,6 +137,8 @@ to `send/2` are still open here when it returns.
     %% Who serves which object path. Only this process reads it: a call is
     %% routed where it is framed.
     exports = #{} :: exports(),
+    %% The option `monitor': the calls are published, and none is answered or routed.
+    monitor = false :: boolean(),
     %% One monitor per exporting process, however many paths it holds.
     monitors = #{} :: #{pid() => reference()}
 }).
@@ -140,17 +159,19 @@ registered with. `{dbus, Conn, Type, Serial, Message}` always has the pid.
 -type option() ::
     {server_ref, gen_server:server_ref()}
     %% Per-mechanism context, key is module name
-    | {auth_ctx, map()}.
+    | {auth_ctx, map()}
+    | {monitor, boolean()}.
 
 -doc "An option of `export/3`: `subtree` is for a path and all those below it.".
 -type export_opt() :: subtree.
 -doc """
 Why a path was not exported: it is not a valid object path, or the process that is given exports it
-already.
+already, or the connection was started with `{monitor, true}` and serves nothing.
 """.
 -type export_error() ::
     {invalid_path, term()}
-    | {already_exported, pid()}.
+    | {already_exported, pid()}
+    | monitor.
 
 -doc """
 Why no address could be used: each that was tried, in order, with its reason. A server that was
@@ -203,12 +224,15 @@ The options:
 - `{server_ref, Ref}`: the name to register, as `gen_server:start_link/4` takes it.
 - `{auth_ctx, Map}`: what the authentication mechanisms are given, by the name of their
   module.
+- `{monitor, true}`: the connection is to watch a bus, and answers no method call. Each one
+  goes to every subscriber. See "Watching a bus", above. `false` is the default.
 """.
 -spec start_link(dbus_address() | [dbus_address()], [option()]) -> gen_server:start_ret().
 start_link(Addresses, Options) when is_list(Addresses) ->
     StartArgs = #{
         addresses => Addresses,
-        auth_ctx => proplists:get_value(auth_ctx, Options, #{})
+        auth_ctx => proplists:get_value(auth_ctx, Options, #{}),
+        monitor => proplists:get_value(monitor, Options, false)
     },
     case proplists:get_value(server_ref, Options) of
         undefined ->
@@ -248,7 +272,8 @@ Messages are sent to subscribers as:
 
 A subscriber receives the signals, and the replies nobody is waiting for. It
 does not receive method calls: those go to the process that exported their
-object path, with `export/2`.
+object path, with `export/2`. On a connection started with `{monitor, true}` it
+does, each of them, and answers none.
 """.
 -spec subscribe(connection()) -> ok.
 subscribe(Connection) ->
@@ -272,7 +297,8 @@ A path has one process. Exporting one that another process holds is
 holds is `ok`. `export/3` serves a whole subtree. `{error, {invalid_path, Path}}` is for what the specification
 does not accept as an object path ("Valid Object Paths"): it starts with `/`,
 its elements are made of `[A-Za-z0-9_]` and are not empty, and only the root
-ends with `/`.
+ends with `/`. `{error, monitor}` is for a connection started with
+`{monitor, true}`, where no call is routed to a path.
 
 The export lasts until `unexport/2`, or until the process exits. It does not
 outlive the connection either: a process that serves an object over a
@@ -434,12 +460,13 @@ abandon(Connection, Serial) ->
 init(
     #{
         addresses := Addresses,
-        auth_ctx := AuthCtx
+        auth_ctx := AuthCtx,
+        monitor := Monitor
     } = _StartArgs
 ) ->
     process_flag(trap_exit, true),
     Callers = ets:new(?MODULE, [set, private]),
-    State = #state{auth_ctx = AuthCtx, callers = Callers},
+    State = #state{auth_ctx = AuthCtx, callers = Callers, monitor = Monitor},
     try_connect(Addresses, [], State).
 
 -doc false.
@@ -477,6 +504,9 @@ handle_call({abandon, Serial}, {Pid, _Tag}, #state{callers = Callers} = State) -
         _ -> true
     end,
     {reply, ok, State};
+%% Refused, where it would be given nothing: no call is routed there.
+handle_call({export, _Kind, _Path, _Pid}, _From, #state{monitor = true} = State) ->
+    {reply, {error, monitor}, State};
 handle_call({export, Kind, Path, Pid}, _From, State) ->
     case dbus_valid:object_path(Path) of
         true ->
@@ -744,7 +774,16 @@ takes_delivery(_Pid, #dbus_message{fds = []}) -> true;
 takes_delivery(Pid, _Message) when node(Pid) =/= node() -> true;
 takes_delivery(Pid, _Message) -> is_process_alive(Pid).
 
-%% A call is never published: a subscriber that answered one would answer
+%% A connection that watches a bus is given the calls of the others, and `PATH' does
+%% not say whose a call is: `DESTINATION' does, and the connection does not know its
+%% own names. None is answered here, or the caller would have two replies ("Tools
+%% which eavesdrop on the message bus should be careful to avoid sending a reply or
+%% error" -- Eavesdropping), and the bus closes a monitor that sends anything
+%% (`BecomeMonitor'). None is routed, since whoever serves the path would answer.
+dispatch_call(Call, #state{monitor = true} = State) ->
+    publish_message(Call, State),
+    State;
+%% Otherwise a call is never published: a subscriber that answered one would answer
 %% beside the process that serves the path, or instead of nobody.
 dispatch_call(Call, #state{exports = Exports} = State) ->
     case route(Call, Exports) of
@@ -1933,6 +1972,72 @@ own_call_closes_its_descriptors(Options, State, Fds) ->
         State1#state.acc, State1#state.fds, State1#state.serial
     }),
     assert_closed(Fds).
+
+%%% A connection that watches a bus. `dbus_monitor_SUITE' has a bus give it the calls
+%%% of the others, and looks at what the caller gets. Here it is given the two calls
+%%% that a connection answers by itself, neither flagged `NO_REPLY_EXPECTED'.
+
+monitor_test_() ->
+    [
+        fun monitor_publishes_a_call_and_answers_none/0,
+        fun monitor_exports_nothing/0
+    ].
+
+%% Each call goes to the subscriber, which is the test, with the descriptors it
+%% carries: they are not the connection's to close. And nothing was written for
+%% either: what the peer reads first is the signal sent after them.
+monitor_publishes_a_call_and_answers_none() ->
+    with_peer(fun(Transport, Peer) ->
+        with_fds(2, fun(Fds) ->
+            State = (negotiated_state())#state{transport = Transport, monitor = true},
+            Unserved = (call(?OBJECT, []))#dbus_message{
+                body_sig = [unix_fd],
+                body = [0],
+                fds = [3, 4]
+            },
+            Ping = dbus_method_call:build(<<"Ping">>, ?OBJECT, [], [
+                {interface, <<"org.freedesktop.DBus.Peer">>}
+            ]),
+            Bin = <<
+                (dbus_marshaller:marshal_message(dbus_message:set_serial(5, Unserved)))/binary,
+                (dbus_marshaller:marshal_message(dbus_message:set_serial(6, Ping)))/binary
+            >>,
+            {noreply, State1} = handle_info(data(Bin, Fds), State),
+            receive
+                {dbus, _, method_call, 5, #dbus_message{fds = Given}} -> ?assertEqual(Fds, Given)
+            after 0 -> error(first_call_not_published)
+            end,
+            close_open(Fds),
+            receive
+                {dbus, _, method_call, 6, Second} ->
+                    ?assertEqual(<<"Ping">>, dbus_message:find_field(?FIELD_MEMBER, Second))
+            after 0 -> error(second_call_not_published)
+            end,
+            Signal = dbus_signal:build(
+                ?OBJECT, <<"org.example.Iface">>, <<"S">>, {[string], [<<"next">>]}
+            ),
+            ?assertMatch(
+                {reply, {ok, 1}, #state{serial = 2}},
+                handle_call({send, signal, Signal}, {self(), tag}, State1)
+            ),
+            {ok, Data} = socket:recv(Peer, 0, 1000),
+            ?assertMatch(
+                {ok, [#dbus_message{body = <<"next">>}], <<>>},
+                dbus_marshaller:unmarshal_data(Data)
+            )
+        end)
+    end).
+
+%% Neither kind of export: one would be given no call.
+monitor_exports_nothing() ->
+    State = (negotiated_state())#state{monitor = true},
+    [
+        ?assertEqual(
+            {reply, {error, monitor}, State},
+            handle_call({export, Kind, ?OBJECT, self()}, from, State)
+        )
+     || Kind <- [exact, subtree]
+    ].
 
 %%% `reply/3' runs in the caller, before the connection is reached. What it
 %%% decides there is pinned here with a connection that does not exist: an

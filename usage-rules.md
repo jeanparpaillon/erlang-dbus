@@ -56,6 +56,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   with a rule such as `[{type, signal}, {interface, I}, {member, M}]`.
 - Nothing is filtered: each subscriber gets what any rule of the connection matches, and signals of the bus.
   Check the interface and the member, and ignore the rest.
+- A rule with `eavesdrop` that matches method calls, and `BecomeMonitor`, need a connection started with
+  `{monitor, true}`: it gives each call to its subscribers and answers none. Any other answers for the others.
 - To emit: `dbus_signal:build/4`, then `dbus_connection:send/2`. It needs no export.
 
 ## Serving an object

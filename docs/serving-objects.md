@@ -312,7 +312,7 @@ Three cases of `dbus_bus_SUITE` cover them.
 | 4 | Processes and delivery | **Decided:** §2.2 and §2.5. A call in flight when its process exits is not answered for it (§6). |
 | 5 | Wire | **Decided:** the builders do not set `SIGNATURE`, which the marshaller writes, and set no `DESTINATION` for a call that has no `SENDER` (a connection with no bus). Descriptors: §2.5. |
 | 6 | The chain | **Decided:** ex_dbus needs this for [ex_dbus#2](https://github.com/jeanparpaillon/ex_dbus/issues/2). Its `next` pins `98370cc` and dispatches the calls it receives as a subscriber, so it keeps that pin until ex_dbus#2 replaces the dispatcher. |
-| 7 | Failure | **Decided:** `send/2` returns `{error, {marshal, Reason}}` for a message that does not marshal, and the connection lives. A connection that eavesdrops is not handled (§6). |
+| 7 | Failure | **Decided:** `send/2` returns `{error, {marshal, Reason}}` for a message that does not marshal, and the connection lives. A connection that eavesdrops is started with `{monitor, true}`, and serves nothing (§6). |
 | 8 | Tests and docs | **Decided:** §5. |
 
 One consequence for ex_dbus#2, which asked whether each exported object is its own
@@ -379,11 +379,12 @@ The questions this plan left open, as answered on 2026-12-18.
 1. **Calls in flight when a serving process exits** are not answered for it:
    the caller waits for its own timeout. The connection does not record the
    calls it delivers. To look at again with what ex_dbus#2 shows.
-2. **A connection that eavesdrops** is not handled. The specification asks a
+2. **A connection that eavesdrops** was not handled. The specification asks a
    tool that receives calls addressed to others not to answer them
    ("Eavesdropping"), and the connection cannot tell, since it does not know
-   its own names. An option to turn the automatic reply off can be added if
-   a monitoring tool is ever built on this library.
+   its own names. Since 2026-12-20 it is started with the option
+   `{monitor, true}`, which turns the automatic reply and the routing off:
+   [conformance.md](conformance.md), §2.7.
 3. **`Introspect` on an intermediate path is ex_dbus's.** `busctl tree`
    walks down from `/`, and `Introspectable` is ex_dbus's: one process per
    connection answers there for the paths above the objects, through a subtree

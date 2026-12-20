@@ -93,7 +93,10 @@ requests its names, in this order: a peer that sees the name can call. It may ca
 -callback init(dbus_connection:connection(), term()) -> {ok, term()} | {error, term()}.
 -doc """
 A method call to a path the proxy exported, with `dbus_connection:export/2,3`.
-A callback module that exports nothing is never called here.
+A callback module that exports nothing is never called here, unless its
+connection was started with `{monitor, true}`: it is then given each call that
+the connection receives, which is for somebody else, and returns
+`{noreply, State}`.
 
 `{reply, Reply, State}` answers it: `Reply` is built from the call, by
 `dbus_method_return:build/3` or by `m:dbus_error`. It is sent with

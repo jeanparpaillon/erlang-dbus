@@ -24,6 +24,12 @@
 	  is lost is made again however long the bus takes to come back, and
 	  the supervisor above sees no restart. dbus:watch/1 says when there is
 	  a connection (#105)
+	- dbus_connection:start_link/2, and so dbus:start_link/2, have the
+	  option {monitor, true}, for a connection that watches a bus with a
+	  match rule that has eavesdrop, or after BecomeMonitor: it answers no
+	  method call and gives each to its subscribers, where any other
+	  would answer the calls of other clients, and be closed by the bus
+	  as a monitor (#143)
 	- dbus_message:as_received/2: a message as its receiver would see it,
 	  to test without a bus the code that handles one (#104)
 	- dbus_message:parse_signature/1: the types of a signature written as

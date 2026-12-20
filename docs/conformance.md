@@ -116,6 +116,40 @@ right one: that is for the review.
 
 A gap that is found is written on the page, and filed.
 
+### 2.7 Watching a bus
+
+**This library may be used to watch a bus, on a connection that is started for it.** Decided on
+2026-12-20, where [serving-objects.md](serving-objects.md) had left it for the day a tool needs
+it.
+
+A connection answers by itself a call to a path that nobody exported, and one to `Peer`, and it
+does not look at whom a call is for. That is right as long as the bus gives it only what is for
+it. With a match rule that has `eavesdrop`, or after `BecomeMonitor`, it is given the calls of the
+others. Tried on a session bus:
+
+- the caller gets a second reply, from the connection that listens. Which of the two comes first
+  is not decided, and the first is the answer for `dbus_rpc`;
+- the bus closes a monitor at the first call it answers: "Monitoring connection :1.2 is not
+  allowed to send messages; closing it".
+
+With the option `{monitor, true}` of `dbus_connection:start_link/2`, which `dbus:start_link/2`
+takes too, a method call goes where a signal goes: to every subscriber. The connection answers
+none and routes none, and `export/2,3` is `{error, monitor}`.
+
+- **An option, and not the names of the connection.** `DESTINATION` says whose a call is, and a
+  connection could follow its names in `NameAcquired` and `NameLost`. A monitor has none left,
+  the calls that it sees still have to reach a process, and a call without `DESTINATION` would
+  still be answered.
+- **Every call, one for the connection itself too.** Nothing tells them apart without the names.
+  A connection that watches does not serve: an application that does both has two.
+- **Nothing is asked of the bus.** The rule, or the call to `BecomeMonitor`, is the application's
+  to send. Nothing here sends by itself afterwards, `dbus_bus` included.
+- **Without the option, nothing changes.** `dbus_match` does not refuse `eavesdrop`: with signals
+  nothing is answered, and a rule given as a binary is not read. The documentation says which
+  connection such a rule is for.
+- **A process that is given a call there can still answer it**, with `reply/3`. That is its
+  mistake, as answering a signal would be.
+
 ## 3. Checked against the model
 
 | # | Check | Answer |
@@ -137,7 +171,8 @@ A gap that is found is written on the page, and filed.
   refused in both directions. The oracles are written from the specification, and do not call
   `dbus_valid`.
 - **Common Test:** what must not be sent is given to `send/2`, then a call proves that the
-  connection goes on. `dbus-send` emits a NaN and both infinities.
+  connection goes on. `dbus-send` emits a NaN and both infinities. `dbus_monitor_SUITE` has a
+  connection listen to the calls between two others, with a rule and then as a monitor.
 - `make checks`, `make tests`, and `CI=1 dbus-run-session -- rebar3 ct`, where a skip is a failure.
 
 **The descriptors in the EUnit tests of `dbus_connection` are real ones**, from `with_fds/2`. The

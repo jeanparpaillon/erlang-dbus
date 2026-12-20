@@ -60,7 +60,7 @@ The types that these modules export are public.
 
 ## The options of `dbus:start_link/2`
 
-`{name, Name}`, `{reconnect, boolean()}`, and `{auth_ctx, Map}` of
+`{name, Name}`, `{reconnect, boolean()}`, and `{auth_ctx, Map}` and `{monitor, boolean()}` of
 `dbus_connection:start_link/2`. With a name, an
 application has a connection to itself, whoever else in the VM uses `dbus` on the same bus:
 `get_conn/1`, `get_proxy/1` and `stop/1` take the name in place of the address. Without one, an
@@ -73,6 +73,11 @@ supervisor that `start_link/2` returns goes on meanwhile. `get_conn/1` and `get_
 
 A child that an application adds to that supervisor is stopped and started with the connection.
 It returns `ignore` from its start when there is none.
+
+With `{monitor, true}`, the connection is one that watches a bus: it answers no method call,
+gives each to every process that subscribed, and `dbus_connection:export/2,3` is
+`{error, monitor}`. It asks the bus for nothing: a match rule with `eavesdrop`, or the call to
+`BecomeMonitor`, is the application's to send.
 
 ## The error of a connection that did not start
 

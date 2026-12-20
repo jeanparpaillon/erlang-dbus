@@ -54,7 +54,7 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 ```
 
 `dbus_unix_fd_SUITE` needs `dbus-daemon` on `PATH`, and its `unix` group needs a
-session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`,
+session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`, `dbus_monitor_SUITE`,
 `dbus_signal_SUITE`, `dbus_wire_SUITE` and `dbus_client_SUITE`, and the `bus`
 group of `dbus_usage_rules_SUITE`. They **skip rather than fail** when those are
 missing, so a green run is not proof they ran. Some cases of `dbus_export_SUITE`
@@ -170,7 +170,9 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   `org.freedesktop.DBus.Peer`, on any path and before the exports are read
   (`dbus_peer`), and one to a path nobody exported, with
   `org.freedesktop.DBus.Error.UnknownObject`. A method call is never published
-  to subscribers. `dbus_connection:children/2` lists the names exported below a
+  to subscribers, except on a connection started with `{monitor, true}`, which
+  watches a bus: it publishes every call, answers none and refuses exports
+  (`docs/conformance.md` §2.7). `dbus_connection:children/2` lists the names exported below a
   path, by any process; answering `Introspect` with them is the exporter's.
 - **Everything else** (signals, unmatched replies) goes to **every** process
   that called `dbus_connection:subscribe/1`. The connection holds its
