@@ -97,3 +97,46 @@ process_flags([{no_auto_start, true} | Opts], Acc) ->
     process_flags(Opts, Acc bor ?NO_AUTO_START);
 process_flags([_ | Opts], Acc) ->
     process_flags(Opts, Acc).
+
+%%%
+%%% Tests
+%%%
+-ifdef(TEST).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%% What a peer would decode.
+on_the_wire(Message) ->
+    Bin = dbus_marshaller:marshal_message(dbus_message:set_serial(9, Message)),
+    {ok, [Decoded], <<>>} = dbus_marshaller:unmarshal_data(Bin),
+    Decoded.
+
+%% The third argument is the options, and not the arguments of the method.
+build_without_arguments_test() ->
+    Call = on_the_wire(
+        build(<<"Frob">>, <<"/a">>, [{interface, <<"a.b">>}, {destination, <<"c.d">>}])
+    ),
+    ?assertEqual(method_call, dbus_message:get_type(Call)),
+    ?assertEqual(<<"Frob">>, dbus_message:find_field(?FIELD_MEMBER, Call)),
+    ?assertEqual(<<"/a">>, dbus_message:find_field(?FIELD_PATH, Call)),
+    ?assertEqual(<<"a.b">>, dbus_message:find_field(?FIELD_INTERFACE, Call)),
+    ?assertEqual(<<"c.d">>, dbus_message:find_field(?FIELD_DESTINATION, Call)),
+    ?assertEqual([], dbus_message:get_args(Call)).
+
+%% The numbers are those of the table of flags ("Message Format"), written out.
+flags_test_() ->
+    [
+        ?_assertEqual(Flags, flags(on_the_wire(build(<<"M">>, <<"/a">>, Options))))
+     || {Flags, Options} <- [
+            {0, []},
+            {1, [no_reply_expected]},
+            {2, [no_auto_start]},
+            {3, [no_auto_start, no_reply_expected]},
+            {0, [{no_auto_start, false}]}
+        ]
+    ].
+
+flags(#dbus_message{header = #dbus_header{flags = Flags}}) ->
+    Flags.
+
+-endif.

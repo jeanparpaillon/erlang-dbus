@@ -47,7 +47,7 @@ under which `dbus` registers the processes it starts. Ask `dbus:get_conn/1` and
 | `dbus_method_call` | Building a method call | `build/2`, `build/3`, `build/4`, `no_reply_expected/1` | |
 | `dbus_method_return` | Building a reply | `build/3`, `cast/1` | |
 | `dbus_error` | Building an error reply | `build/3`, `unknown_object/1`, `unknown_interface/1`, `unknown_method/1`, `cast/1` | |
-| `dbus_signal` | Building a signal | `build/4`, `build/5` | `cast/1` |
+| `dbus_signal` | Building a signal | `build/4`, `build/5` | |
 | `dbus_message` | Reading a message or a signature, and a message as its receiver would, without a bus | `get_type/1`, `get_serial/1`, `get_body/1`, `get_args/1`, `get_typed_args/1`, `find_field/2`, `find_field/3`, `fd/2`, `as_received/2`, `parse_signature/1` | `set_serial/2`, `reply_fields/1` |
 | `dbus_match` | What a match rule is | `to_binary/1` | |
 | `dbus_fd` | The descriptors a message carries | `close/1`, `dup/1` | |

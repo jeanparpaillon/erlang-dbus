@@ -439,7 +439,6 @@ exceptions() ->
         {dbus_method_return, [{cast, 1}], "dbus_rpc does it"},
         {dbus_error, [{cast, 1}], "dbus_rpc does it"},
         {dbus_signal, [{build, 5}], "for a signal to one destination"},
-        {dbus_signal, [{cast, 1}], "internal"},
         {dbus_message, [{find_field, 3}], "find_field/2, with a default"},
         {dbus_message, [{get_body, 1}], "get_args/1 always gives a list"},
         {dbus_message, [{get_typed_args, 1}], "no method here takes a variant"},

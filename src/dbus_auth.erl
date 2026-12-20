@@ -6,6 +6,10 @@ Authentication utils
 
 -export([detect_uid/0]).
 
+-ifdef(TEST).
+-include_lib("eunit/include/eunit.hrl").
+-endif.
+
 %% `/proc/self' is owned by the uid the process runs as, which is the uid
 %% that owns the keyring being read. `id -u' is the portable answer.
 -spec detect_uid() -> {ok, integer()} | error.
@@ -27,3 +31,16 @@ uid_from_id_command() ->
                 false -> error
             end
     end.
+
+%%%
+%%% Tests
+%%%
+-ifdef(TEST).
+
+%% Where there is a `/proc', the other answer is never asked for. The two are of the same
+%% process.
+both_ways_find_the_same_user_test() ->
+    {ok, Uid} = detect_uid(),
+    ?assertEqual({ok, Uid}, uid_from_id_command()).
+
+-endif.

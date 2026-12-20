@@ -14,20 +14,12 @@ called `dbus_connection:subscribe/1`.
 
 -export([
     build/4,
-    build/5,
-    cast/1
+    build/5
 ]).
-
--record(dbus_signal, {
-    path = undefined :: binary() | undefined,
-    interface = undefined :: binary() | undefined,
-    member = undefined :: binary() | undefined
-}).
--opaque t() :: #dbus_signal{}.
 
 -type signal_opt() :: {destination, binary()}.
 
--export_type([t/0, signal_opt/0]).
+-export_type([signal_opt/0]).
 
 -doc """
 Build a broadcast signal: `build/5` with no option.
@@ -110,14 +102,6 @@ build(Path, Interface, Member, {Signature, Args}, Options) when
     %% and one set by hand does not marshal.
     #dbus_message{header = Header, body_sig = Signature, body = Args}.
 
--spec cast(dbus_message()) -> t().
-cast(Message) ->
-    #dbus_signal{
-        path = get_binary_field(?FIELD_PATH, Message),
-        interface = get_binary_field(?FIELD_INTERFACE, Message),
-        member = get_binary_field(?FIELD_MEMBER, Message)
-    }.
-
 %%%
 %%% Priv
 %%%
@@ -128,14 +112,6 @@ destination(undefined) ->
     [];
 destination(Name) when is_binary(Name) ->
     [{?FIELD_DESTINATION, #dbus_variant{type = string, value = Name}}].
-
-get_binary_field(Field, Message) ->
-    case dbus_message:find_field(Field, Message) of
-        Value when is_binary(Value) ->
-            Value;
-        _ ->
-            error({missing_field, Field})
-    end.
 
 %%%
 %%% Tests

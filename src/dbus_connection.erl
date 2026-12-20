@@ -86,8 +86,7 @@ to `send/2` are still open here when it returns.
     handle_call/3,
     handle_cast/2,
     handle_info/2,
-    terminate/2,
-    code_change/3
+    terminate/2
 ]).
 
 -record(state, {
@@ -463,9 +462,6 @@ handle_info(_Info, State) ->
 terminate(Reason, #state{fds = Fds}) ->
     discard_fds(Fds, {connection_terminated, Reason}),
     ok.
-
-code_change(_OldVsn, State, _Extra) ->
-    {ok, State}.
 
 %%%
 %%% Private

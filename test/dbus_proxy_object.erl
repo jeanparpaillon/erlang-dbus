@@ -5,6 +5,7 @@ of a proxy whose connection ends.
 
 - `{forward, Pid}` sends what it gets to `Pid`, as `{Proxy, {signal, Message}}`
   and `{Proxy, {info, Message}}`. For the EUnit tests of `dbus_proxy`.
+- `{refuse, Reason}` does not start, for `Reason`. For the same tests.
 - `{serve, Bus, Path, Name}` exports `Path`, then asks for `Name`, and answers
   `Ping` with its own pid, as text. It is what the documentation of `dbus_proxy`
   has a supervised service do, and `start_link/3` looks the connection up, so
@@ -32,6 +33,8 @@ start_link(Bus, Path, Name) ->
 
 init(_Conn, {forward, Pid}) ->
     {ok, Pid};
+init(_Conn, {refuse, Reason}) ->
+    {error, Reason};
 init(Conn, {serve, Bus, Path, Name}) ->
     ok = dbus_connection:export(Conn, Path),
     case dbus_bus:request_name(dbus:get_proxy(Bus), Name) of
@@ -62,7 +65,13 @@ handle_dbus_signal(Message, Pid) ->
 
 handle_call(spawn_monitored, _From, State) ->
     {Pid, _Ref} = spawn_monitor(fun() -> exit(done) end),
-    {reply, Pid, State}.
+    {reply, Pid, State};
+%% Answered by whoever gets `From', when it wants.
+handle_call(later, From, Pid) ->
+    Pid ! {self(), {asked, From}},
+    {noreply, Pid};
+handle_call({stop, Reason}, _From, State) ->
+    {stop, Reason, State}.
 
 handle_info({stop, Reason}, State) ->
     {stop, Reason, State};

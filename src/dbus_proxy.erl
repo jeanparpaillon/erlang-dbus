@@ -135,8 +135,7 @@ not come here: the proxy stops.
     handle_call/3,
     handle_cast/2,
     handle_info/2,
-    terminate/2,
-    code_change/3
+    terminate/2
 ]).
 
 %% `outlive_connection' is internal, for the one proxy `dbus' starts: see
@@ -263,9 +262,6 @@ handle_info(Info, #state{cb_mod = CbMod, cb_state = CbState} = State) ->
 terminate(_Reason, _State) ->
     ok.
 
-code_change(_OldVsn, State, _Extra) ->
-    {ok, State}.
-
 %%%
 %%% Priv
 %%%
@@ -370,7 +366,7 @@ with_conn(Proxy, Fun) ->
 
 -include_lib("eunit/include/eunit.hrl").
 
-%%% The connection is a process that answers `ok' to every call and ends when it
+%%% The connection is a process that takes every call, sends nothing, and ends when it
 %%% is told: what a proxy does when its connection ends does not depend on what
 %%% the connection is. `dbus_client_SUITE' has the same with a real one.
 
@@ -437,6 +433,67 @@ a_module_without_handle_info_is_not_disturbed_test() ->
         Proxy ! hello,
         Proxy ! {'DOWN', make_ref(), process, self(), done},
         ?assertEqual(ok, call(Proxy, anything))
+    end).
+
+%% The reason is the one the module gave, for a supervisor to show.
+a_module_that_refuses_to_start_test() ->
+    ?assertEqual(
+        {error, {callback_init, no_hardware}},
+        refused_start({refuse, no_hardware}, spawn(fun fake_conn/0))
+    ).
+
+%% As `dbus' names the one it starts.
+connection_given_by_its_name_test_() ->
+    [
+        {lists:flatten(io_lib:format("~p", [Ref])), fun() ->
+            Conn = spawn(fun fake_conn/0),
+            true = register(a_connection_of_proxy, Conn),
+            {ok, Proxy} = start_link(dbus_proxy_object, {forward, self()}, Ref, []),
+            ?assertEqual(Conn, get_conn(Proxy)),
+            ok = stop(Proxy),
+            unregister(a_connection_of_proxy),
+            exit(Conn, kill)
+        end}
+     || Ref <- [a_connection_of_proxy, {local, a_connection_of_proxy}]
+    ].
+
+connection_name_that_nobody_has_test() ->
+    ?assertEqual(
+        {error, {noproc, nobody_has_this_name}},
+        refused_start({forward, self()}, nobody_has_this_name)
+    ).
+
+%% The proxy serves others until the answer comes, from another process.
+handle_call_may_answer_later_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(Conn, Proxy) ->
+        {Caller, Monitor} = spawn_monitor(fun() -> exit({answer, call(Proxy, later)}) end),
+        {asked, From} = forwarded(Proxy),
+        ?assertEqual(Conn, get_conn(Proxy)),
+        gen_server:reply(From, 42),
+        receive
+            {'DOWN', Monitor, process, Caller, Reason} -> ?assertEqual({answer, 42}, Reason)
+        after ?TIMEOUT -> error(timeout)
+        end
+    end).
+
+%% Nobody answers, so the time is the caller's. The proxy is none the worse.
+call_has_the_timeout_it_is_given_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(Conn, Proxy) ->
+        ?assertExit({timeout, _}, call(Proxy, later, 10)),
+        ?assertEqual(Conn, get_conn(Proxy))
+    end).
+
+handle_call_may_stop_the_proxy_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(_Conn, Proxy) ->
+        ?assertExit({enough, _}, call(Proxy, {stop, enough})),
+        ?assertEqual(enough, exit_reason(Proxy))
+    end).
+
+%% The connection of these tests takes the call, and no reply comes.
+rpc_call_has_the_timeout_it_is_given_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(_Conn, Proxy) ->
+        Call = dbus_method_call:build(<<"M">>, <<"/a">>),
+        ?assertEqual({error, timeout}, rpc_call(Proxy, Call, 10))
     end).
 
 %% By a module that does not look at them, and whatever the type of the message.
@@ -508,8 +565,20 @@ with_proxy(CbMod, CbArgs, Opts, Fun) ->
         process_flag(trap_exit, Trap)
     end.
 
+%% A process that does not start takes its caller with it, unless that one traps exits.
+refused_start(CbArgs, Conn) ->
+    Trap = process_flag(trap_exit, true),
+    try
+        start_link(dbus_proxy_object, CbArgs, Conn, [])
+    after
+        process_flag(trap_exit, Trap)
+    end.
+
 fake_conn() ->
     receive
+        {'$gen_call', From, {send, _Type, _Message}} ->
+            gen_server:reply(From, {ok, 1}),
+            fake_conn();
         {'$gen_call', From, _Request} ->
             gen_server:reply(From, ok),
             fake_conn();

@@ -16,7 +16,6 @@ Defines the behaviour for authentication client mechanisms.
 -callback initial_response(state()) ->
     {continue, binary(), state()}
     | {ok, binary(), state()}
-    | {none, state()}
     | {error, term()}.
 
 -callback challenge(binary(), state()) ->
@@ -146,10 +145,6 @@ handle_auth_init(State) ->
             State1 = State#state{mech_state = NewMechState},
             ok = do_send(dbus_sasl:command_auth(MechName, Response), State1),
             do_auth(waiting_for_data, do_recv(State1));
-        {none, NewMechState} ->
-            State1 = State#state{mech_state = NewMechState},
-            ok = do_send(dbus_sasl:command_auth(MechName), State1),
-            do_auth(waiting_for_ok, do_recv(State1));
         {error, Reason} ->
             {error, Reason}
     end.

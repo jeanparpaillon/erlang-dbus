@@ -316,6 +316,46 @@ process_request_name_opts([_ | Rest], Flag) ->
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% The connection ends with `Hello' sent and no reply. The refusal of a bus is a case of
+%% `dbus_bus_SUITE'.
+connection_closed_on_hello_test() ->
+    Trap = process_flag(trap_exit, true),
+    Conn = spawn(fun closes_on_hello/0),
+    try
+        ?assertEqual(
+            {error, {callback_init, {connection_down, closed}}},
+            start_link(Conn, {local, a_bus_proxy})
+        ),
+        ?assertEqual(undefined, whereis(a_bus_proxy))
+    after
+        process_flag(trap_exit, Trap)
+    end.
+
+closes_on_hello() ->
+    receive
+        {'$gen_call', From, {send, method_call, Call}} ->
+            #dbus_variant{value = <<"Hello">>} = dbus_message:find_field(?FIELD_MEMBER, Call),
+            gen_server:reply(From, {ok, 1}),
+            exit(closed);
+        _Subscribe ->
+            closes_on_hello()
+    after 4000 -> ok
+    end.
+
+%% The flags are those of the table of `RequestName', and add up in any order.
+request_name_flags_test_() ->
+    [
+        ?_assertEqual(Flags, process_request_name_opts(Options, 0))
+     || {Flags, Options} <- [
+            {0, []},
+            {1, [allow_replacement]},
+            {2, [replace_existing]},
+            {4, [do_not_queue]},
+            {7, [do_not_queue, allow_replacement, replace_existing]},
+            {4, [no_such_option, do_not_queue]}
+        ]
+    ].
+
 %% The numbers are written out, not taken from the macros: they are the
 %% specification's, and a macro that drifted would agree with itself.
 request_name_reply_test_() ->

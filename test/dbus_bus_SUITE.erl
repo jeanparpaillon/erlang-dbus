@@ -54,7 +54,11 @@ The suite skips rather than fails without a `unix:` session bus.
     bus_refuses_an_invalid_name/1,
     release_name_tells_the_replies_apart/1,
     released_name_goes_to_the_one_that_waits/1,
-    unique_name_is_the_owner_the_bus_gives/1
+    unique_name_is_the_owner_the_bus_gives/1,
+    name_is_taken_from_an_owner_that_allows_it/1,
+    name_is_not_taken_from_an_owner_that_does_not/1,
+    bus_proxy_is_started_with_a_name/1,
+    bus_refuses_a_second_hello/1
 ]).
 
 %% The callback of a logger handler.
@@ -88,7 +92,11 @@ all() ->
         bus_refuses_an_invalid_name,
         release_name_tells_the_replies_apart,
         released_name_goes_to_the_one_that_waits,
-        unique_name_is_the_owner_the_bus_gives
+        unique_name_is_the_owner_the_bus_gives,
+        name_is_taken_from_an_owner_that_allows_it,
+        name_is_not_taken_from_an_owner_that_does_not,
+        bus_proxy_is_started_with_a_name,
+        bus_refuses_a_second_hello
     ].
 
 init_per_suite(Config) ->
@@ -352,6 +360,50 @@ unique_name_is_the_owner_the_bus_gives(Config) ->
     ]),
     ?assertEqual({ok, dbus_bus:unique_name(EBus)}, dbus_proxy:rpc_call(RBus, GetOwner)),
     ?assertNotEqual(dbus_bus:unique_name(EBus), dbus_bus:unique_name(RBus)).
+
+%% It takes the option of each side: without `replace_existing' the name stays where it is,
+%% here, and without `allow_replacement' too, in the next case.
+name_is_taken_from_an_owner_that_allows_it(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    {EConn, EBus} = ?config(emitter, Config),
+    Name = test_name(<<"replaced">>),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Name, [allow_replacement]),
+    ?assertEqual({ok, exists}, dbus_bus:request_name(RBus, Name, [do_not_queue])),
+    ?assertEqual({ok, primary_owner}, dbus_bus:request_name(RBus, Name, [replace_existing])),
+    ?assertEqual(Name, dbus_message:get_body(recv_signal(EConn, <<"NameLost">>))),
+    ?assertEqual(Name, next_acquired(RConn)).
+
+name_is_not_taken_from_an_owner_that_does_not(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    {_EConn, EBus} = ?config(emitter, Config),
+    Name = test_name(<<"kept">>),
+    {ok, primary_owner} = dbus_bus:request_name(EBus, Name),
+    ?assertEqual({ok, exists}, dbus_bus:request_name(RBus, Name, [replace_existing, do_not_queue])),
+    ?assertEqual({ok, already_owner}, dbus_bus:request_name(EBus, Name)).
+
+%% What `dbus' does, for an application that starts its connection itself.
+bus_proxy_is_started_with_a_name(Config) ->
+    {ok, Conn} = dbus_connection:start_link(?config(address, Config)),
+    {ok, Bus} = dbus_bus:start_link(Conn, {local, ?MODULE}),
+    ?assertEqual(Bus, whereis(?MODULE)),
+    GetId = dbus_method_call:build(<<"GetId">>, ?BUS_PATH, [
+        {interface, ?BUS_NAME}, {destination, ?BUS_NAME}
+    ]),
+    ?assertMatch({ok, Id} when is_binary(Id), dbus_proxy:rpc_call(?MODULE, GetId, ?RECV_TIMEOUT)),
+    ?assertMatch(<<":", _/binary>>, dbus_bus:unique_name(?MODULE)),
+    disconnect({Conn, Bus}).
+
+%% The one way to have a real bus refuse `Hello': the connection has said it already. The
+%% proxy does not start, with the bus's reason, and the connection is still of use.
+bus_refuses_a_second_hello(Config) ->
+    {RConn, RBus} = ?config(receiver, Config),
+    Trap = process_flag(trap_exit, true),
+    ?assertMatch(
+        {error, {callback_init, {<<"org.freedesktop.DBus.Error.", _/binary>>, _Text}}},
+        dbus_bus:start_link(RConn, {local, ?MODULE})
+    ),
+    process_flag(trap_exit, Trap),
+    ok = settle(RBus).
 
 test_name(Suffix) ->
     <<"org.erlang.dbus.test.p", (list_to_binary(os:getpid()))/binary, ".", Suffix/binary>>.

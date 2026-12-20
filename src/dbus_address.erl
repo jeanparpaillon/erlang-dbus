@@ -607,4 +607,38 @@ bad_address_test_() ->
         ?_assertMatch({error, _}, parse(Addr))
      || Addr <- invalid_addresses()
     ].
+
+%%%
+%%% Escaping
+%%%
+
+%% "The set of optionally-escaped bytes is: [-0-9A-Za-z_/.*]" -- Server Addresses. Written
+%% as a string here, and not taken from the macro.
+-define(NOT_ESCAPED, "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_/.*").
+
+each_byte_is_escaped_or_not_test() ->
+    [
+        ?assertEqual(
+            case lists:member(Byte, ?NOT_ESCAPED) of
+                true -> <<Byte>>;
+                false -> iolist_to_binary(io_lib:format("%~2.16.0B", [Byte]))
+            end,
+            escape(<<Byte>>)
+        )
+     || Byte <- lists:seq(0, 255)
+    ].
+
+escape_test_() ->
+    Path = <<"/tmp/a b;c,d=e:%/caf", 16#c3, 16#a9>>,
+    [
+        ?_assertEqual(<<>>, escape(<<>>)),
+        ?_assertEqual(<<"/tmp/a%20b%3Bc%2Cd%3De%3A%25/caf%C3%A9">>, escape(Path)),
+        ?_assertEqual({ok, Path}, unescape(escape(Path))),
+        %% What it is for: a path in an address.
+        ?_assertMatch(
+            {ok, [#dbus_address{options = [{path, Path}]}, #dbus_address{}]},
+            parse(<<"unix:path=", (escape(Path))/binary, ";unix:path=/b">>)
+        ),
+        ?_assertError({badarg, "/tmp"}, escape("/tmp"))
+    ].
 -endif.
