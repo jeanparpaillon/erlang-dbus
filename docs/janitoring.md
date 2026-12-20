@@ -2,7 +2,8 @@
 
 **Feature:** [#131](https://github.com/jeanparpaillon/erlang-dbus/issues/131)
 **Repository:** erlang-dbus only
-**State:** agreed; tasks 6.32 to 6.36 are drafted in `docs/issues/`
+**State:** agreed; tasks 6.32 to 6.36 are
+[#137](https://github.com/jeanparpaillon/erlang-dbus/issues/137) to [#141](https://github.com/jeanparpaillon/erlang-dbus/issues/141)
 
 This is the plan of what an audit of `src/` found on 2026-12-20, at
 [`55f2049`](https://github.com/jeanparpaillon/erlang-dbus/commit/55f2049770132fd5e4f2804e3cfaa0338c4972f6).
@@ -190,11 +191,11 @@ could not be reached.
 
 | Task | Outcome | Requires |
 |---|---|---|
-| 6.32 | An array whose items go past its length is refused for that reason, and a test says so (§3.1) | – |
-| 6.33 | The guards, the clauses and the reasons that nothing reaches are gone (§3.2) | 6.32 |
-| 6.34 | A request that a proxy does not know is answered as an error (§3.3) | – |
-| 6.35 | What `send/2` refuses is one table of tests in `dbus_connection` (§3.4) | – |
-| 6.36 | The text of a header is checked once, if the measure says that it counts (§3.5) | 6.33 |
+| [6.32](https://github.com/jeanparpaillon/erlang-dbus/issues/137) | An array whose items go past its length is refused for that reason, and a test says so (§3.1) | – |
+| [6.33](https://github.com/jeanparpaillon/erlang-dbus/issues/138) | The guards, the clauses and the reasons that nothing reaches are gone (§3.2) | 6.32 |
+| [6.34](https://github.com/jeanparpaillon/erlang-dbus/issues/139) | A request that a proxy does not know is answered as an error (§3.3) | – |
+| [6.35](https://github.com/jeanparpaillon/erlang-dbus/issues/140) | What `send/2` refuses is one table of tests in `dbus_connection` (§3.4) | – |
+| [6.36](https://github.com/jeanparpaillon/erlang-dbus/issues/141) | The text of a header is checked once, if the measure says that it counts (§3.5) | 6.33 |
 
 6.32, 6.33 and 6.36 change `dbus_marshaller`: one after the other. 6.34 and 6.35 are apart.
 
