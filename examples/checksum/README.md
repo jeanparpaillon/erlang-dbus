@@ -152,7 +152,7 @@ which is a link to this repository: `dbus` then comes from Hex, in the version t
 `rebar.config` names:
 
 ```erlang
-{deps, [{dbus, "1.0.0-rc.2"}]}.
+{deps, [{dbus, "1.0.0"}]}.
 ```
 
 `rebar3` writes that version in `rebar.lock`. Take the file out of `.gitignore`, and

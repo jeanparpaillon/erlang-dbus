@@ -25,15 +25,15 @@ It is not a bus: it needs one that runs, `dbus-daemon` or `dbus-broker`. And it 
 In the `rebar.config` of your project:
 
 ```erlang
-{deps, [{dbus, "1.0.0-rc.2"}]}.
+{deps, [{dbus, "1.0.0"}]}.
 ```
 
 It needs OTP 27 or later, and a C compiler: OTP has no function that closes a file
 descriptor, so a small NIF does, and `rebar3` builds it with the rest. Without a
 compiler the build stops on `cc: not found`.
 
-This is a release candidate, and has to be named in full. `dbus` without a version gives
-0.8.0, whose API is another one, and `"~> 1.0"` finds nothing.
+`"~> 1.0"` takes the later versions too, none of which breaks what
+[the public API](docs/public-api.md) promises.
 
 # A connection, and a call
 
@@ -90,7 +90,7 @@ project, and leaves the rest of that file as it is. In `mix.exs`, the dependenci
 `project/0`:
 
 ```elixir
-{:dbus, "1.0.0-rc.2"},
+{:dbus, "1.0.0"},
 {:usage_rules, "~> 1.3", only: :dev, runtime: false}
 ```
 

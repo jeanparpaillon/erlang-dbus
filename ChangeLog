@@ -1,8 +1,8 @@
-1.0.0-rc.2 Jean Parpaillon <jean@parpaillon.info>
+1.0.0 Jean Parpaillon <jean@parpaillon.info>
 
-	A rewrite, and a release candidate of it. The API is not that of 0.8.0,
-	and may still change before 1.0.0. guides/upgrading.md says what takes
-	the place of what was in 0.8.0 (#86).
+	A rewrite. The API is not that of 0.8.0: guides/upgrading.md says what
+	takes the place of what was there. It is stable from now on, and
+	docs/public-api.md says what that covers (#86).
 
 	Features:
 	- Serve objects: dbus_connection:export/2,3 and unexport/2 route a

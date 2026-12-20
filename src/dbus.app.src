@@ -1,6 +1,6 @@
 {application, dbus, [
     {description, "A native erlang implementation of D-Bus"},
-    {vsn, "1.0.0-rc.2"},
+    {vsn, "1.0.0"},
     {modules, []},
     {applications, [kernel, stdlib, crypto]},
     {maintainers, ["Jean Parpaillon"]},

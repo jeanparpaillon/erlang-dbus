@@ -11,7 +11,7 @@ before and after. `1.0.0-rc.1` was the first to take this way, on 2026-12-19.
 
 ## 1. Goal
 
-- An Erlang developer adds `{dbus, "1.0.0-rc.1"}` to their project and builds it,
+- An Erlang developer adds `{dbus, "1.0.0"}` to their project and builds it,
   without a git dependency.
 - The maintainer publishes by pushing a tag, and does nothing else by hand.
 - A commit whose tests fail, or whose package does not work, is not published.
@@ -164,17 +164,17 @@ token.
 
 The last three are done by the maintainer, with their own account on Hex: the workflow
 only publishes. A version that anyone may have downloaded is not published again with other
-contents: the next candidate is `rc.2`.
+contents: the next one takes the next number.
 
 ### 3.7 What the user reads
 
 - **The README**, "Installation": the dependency to write, OTP 27, and a C compiler. Without
-  a compiler the build stops on `cc: not found`. It says that a candidate is named in
-  full, since `dbus` alone gives 0.8.0, another API. That paragraph goes with 1.0.0.
+  a compiler the build stops on `cc: not found`. For a
+  candidate it also says to name it in full, since nothing else finds one (§2).
 - **The example** names the version in its `rebar.config`. Who starts from it removes
   `_checkouts`, and gets that version from Hex.
 - **The ChangeLog**'s top entry is titled by the version. Each candidate renames it, and
-  so does 1.0.0.
+  so does the version that follows them.
 
 ### 3.8 Publishing a version
 

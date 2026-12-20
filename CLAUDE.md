@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A native Erlang implementation of the D-Bus protocol, published on Hex as `dbus`.
 `ex_dbus` (separate repository) is the Elixir layer on top of it.
 
-`master` is the default branch, where the work is: a near-complete rewrite heading
-for 1.0.0. The old code base is the tag `v0.8.0`; most of its modules (`gen_dbus`,
+`master` is the default branch, where the work is: a near-complete rewrite, which
+1.0.0 is the first version of. The old code base is the tag `v0.8.0`; most of its modules (`gen_dbus`,
 `dbus_introspect`, `dbus_peer_connection`, `dbus_service*`, `dbus_bus_connection`,
 …) no longer exist here.
 

@@ -36,7 +36,7 @@ erlang-dbus  ←  ex_dbus
 
 - **erlang-dbus**: the D-Bus protocol in Erlang, Hex package and OTP
   application `dbus`, built with rebar3. Default branch `master`, a rewrite
-  heading for 1.0.0. Its guide is its `CLAUDE.md`. It knows nothing of ex_dbus
+  whose first version is 1.0.0. Its guide is its `CLAUDE.md`. It knows nothing of ex_dbus
   or of Elixir.
 - **ex_dbus**: the Elixir layer, modules `DBus.*`, built with mix. Work is on
   branch `next`; `main` is the old code, and `next` reaches it through a pull
