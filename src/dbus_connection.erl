@@ -18,9 +18,9 @@ message, always as `{dbus, Conn, Type, Serial, Message}`:
 A method call to a path nobody exported is answered here, with
 `org.freedesktop.DBus.Error.UnknownObject`. So is a call to the
 `org.freedesktop.DBus.Peer` interface, on any path, exported or not: it asks
-about the process at this end and not about an object (`m:dbus_peer`). Those
-are the only calls the connection answers. On an exported path every other call
-is delivered, whatever its interface and member, and the reply is the exporting
+about the process at this end and not about an object. Those are the only
+calls the connection answers. On an exported path every other call is
+delivered, whatever its interface and member, and the reply is the exporting
 process's to send, with `reply/3` -- `dbus_method_return:build/3` for a result,
 `dbus_error:unknown_method/1` and its neighbours for a call it does not take.
 

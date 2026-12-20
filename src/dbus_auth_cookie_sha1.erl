@@ -6,10 +6,10 @@ mechanisms" section of the D-Bus specification.
 It is not a SASL mechanism from a RFC: it is D-Bus' own, and it proves one
 thing only -- that the client can *read a private file owned by the user it
 claims to be*. The shared secret is a cookie sitting in
-`~/.dbus-keyrings/<context>', written there by the server; demonstrating
+`~/.dbus-keyrings/<context>`, written there by the server; demonstrating
 knowledge of it is the whole authentication. Its security therefore rests
 entirely on the home directory being private, which is why this mechanism
-is the recommended one exactly where EXTERNAL cannot work -- `tcp:', where
+is the recommended one exactly where EXTERNAL cannot work -- `tcp:`, where
 no credentials ride along with the socket -- and pointless elsewhere.
 
 The exchange is three lines, everything hex-encoded:
@@ -48,14 +48,14 @@ The specification says "the username", and the reference implementation
 sends the ASCII decimal uid on Unix -- its server side accepts either,
 looking the string up in the user database as a name unless it parses as a
 number. The uid is the default here for the same reason as in EXTERNAL:
-`$USER' says who logged in, which can be stale or absent under a systemd
+`$USER` says who logged in, which can be stale or absent under a systemd
 unit, while the uid is what actually owns the keyring being read.
 
-`init/1' does no I/O. Everything that can fail because of the *environment*
+`init/1` does no I/O. Everything that can fail because of the *environment*
 rather than the configuration -- a missing keyring directory, one with
-loose permissions, an unknown cookie ID -- fails in `challenge/2' instead,
-where the failure becomes an `ERROR' on the wire and the server's
-`REJECTED' lets `dbus_auth_client_mech' fall through to the next mechanism.
+loose permissions, an unknown cookie ID -- fails in `challenge/2` instead,
+where the failure becomes an `ERROR` on the wire and the server's
+`REJECTED` lets `dbus_auth_client_mech` fall through to the next mechanism.
 
 Only the client side is implemented: serving this mechanism means owning
 the cookie file, with the locking and pruning protocol the specification
@@ -127,8 +127,8 @@ initial_response(#state{uid = Uid} = State) ->
     {continue, hex(BinUid), State}.
 
 -doc """
-Answers `<context> <cookie id> <server challenge>' with
-`<client challenge> <digest>'.
+Answers `<context> <cookie id> <server challenge>` with
+`<client challenge> <digest>`.
 
 The context names a file inside the keyring directory, so it is validated
 against the character set the specification gives for it -- no slash, no

@@ -76,7 +76,7 @@ connect(#dbus_address{scheme = Scheme}) ->
     {error, {invalid_scheme, Scheme}}.
 
 -doc """
-Validate a `tcp' address and return what `connect/3` needs.
+Validate a `tcp` address and return what `connect/3` needs.
 
 Exported so `nonce-tcp` -- the same connect plus a nonce write -- can reuse the
 address rules instead of copying them.

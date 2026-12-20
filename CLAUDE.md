@@ -39,7 +39,7 @@ make tests        # eunit + props + ct
 make coverage-check   # after it: no function without a test, and a floor in percent
 make example      # the suite of examples/checksum, on a bus of its own
 make package      # the Hex package: its contents, then the example on it
-make rules        # usage-rules.md names no function that does not exist
+make docs-check   # HexDocs: the public modules alone, and ex_doc warns of nothing
 make specification  # docs/specification.md: a line for each section, and tests that exist
 make check-version TAG=v1.0.0   # vsn against the ChangeLog, and the tag if given
 make installed VERSION=1.0.0    # a new project and the example, on that version from Hex
@@ -225,7 +225,9 @@ Do not assume these exist; each has an open GitHub issue.
 
 - `docs/public-api.md` lists what is public and what 1.0.0 promises of it. An
   export added to a public module, or a change of one it names, changes that
-  page; any other module is internal.
+  page; any other module is internal, and not on HexDocs: no page that is
+  published refers to it. A new public module is in `filter_modules` and
+  `groups_for_modules`, in `rebar.config`, too.
 - `usage-rules.md` tells the coding agent of a user how to use this library, and is in
   the package. A change of the public API, or of what is easy to get wrong in it,
   changes that file too. At most 150 lines, no relative link, and no mention of ex_dbus.

@@ -49,6 +49,8 @@ would be busy with it, and could neither be stopped nor say that there is no con
 -define(BUS, dbus_bus).
 
 -type permits() :: atomics:atomics_ref().
+%% `start_child/3' has it in its specification.
+-export_type([mfa_args/0]).
 
 -record(state, {
     sup :: pid(),

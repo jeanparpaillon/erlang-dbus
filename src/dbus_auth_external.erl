@@ -7,7 +7,7 @@ and in [RFC 4422](https://tools.ietf.org/html/rfc4422) appendix A.
 The mechanism carries no secret: it asserts an *authorization identity*
 and lets the server check it against credentials obtained out of band --
 on Unix, the ones that ride along with the credentials-passing nul byte
-`dbus_connection' sends before the conversation starts. There is
+`dbus_connection` sends before the conversation starts. There is
 therefore no challenge-response exchange, only the identity in the initial
 response, hex-encoded like every other argument of the protocol:
 
@@ -17,10 +17,10 @@ S: OK 1234deadbeef
 C: BEGIN
 ```
 
-`31303030' is `"1000"', the ASCII decimal form of a Unix uid: the
+`31303030` is `"1000"`, the ASCII decimal form of a Unix uid: the
 specification asks interoperable Unix clients to send exactly that rather
 than a login name. This module builds it from the *effective* identity of
-the running VM, not from `$USER', which says who logged in and can be
+the running VM, not from `$USER`, which says who logged in and can be
 stale or absent under a systemd unit -- the uid is what the kernel will
 report to the server, so anything else would only disagree with it.
 
@@ -80,10 +80,10 @@ init(Err) ->
 Returns the identity, hex-encoded, as the initial response.
 
 With no identity to send, the initial response is omitted and the
-mechanism continues: the server answers `DATA' with an empty challenge,
-which `challenge/2' completes with an empty response. A server that
-instead replies `OK' straight away is handled by the state machine, so
-both readings of an argument-less `AUTH EXTERNAL' work.
+mechanism continues: the server answers `DATA` with an empty challenge,
+which `challenge/2` completes with an empty response. A server that
+instead replies `OK` straight away is handled by the state machine, so
+both readings of an argument-less `AUTH EXTERNAL` work.
 """.
 -spec initial_response(state()) ->
     {ok, binary(), state()} | {continue, binary(), state()}.

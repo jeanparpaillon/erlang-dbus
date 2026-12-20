@@ -80,14 +80,11 @@ serves one method, and a function that calls it.
 
 ### 2.4 What keeps it true
 
-- **The names.** ex_doc warns of a function, a type or a callback that does not exist, and of a
-  function that is hidden, but `rebar3 ex_doc` exits with 0 all the same. `make rules` runs it, and
-  fails if a warning is about `usage-rules.md`. It looks for the name of the file because three
-  modules of `src/` have warnings today. Once #85 has removed them and fails CI on any, this is
-  one case of that, and `make rules` goes.
+- **The names.** ex_doc warns of a function, a type or a callback that does not exist, of a
+  function that is hidden, and of a module that is internal, but `rebar3 ex_doc` exits with 0 all
+  the same. `make docs-check` runs it, and fails on any warning, of this page or another.
   ex_doc says nothing of a function of a module that does not exist, unless the module is also
-  written `m:module`: the file writes each module of `dbus` so at least once. Nor does it say that
-  a module is internal, as long as it is not hidden, which is for #85.
+  written `m:module`: the file writes each module of `dbus` so at least once.
   `mix usage_rules.validate` is of no help here: it reads the Elixir form of a function only.
 - **The code.** Neither ex_doc nor usage_rules reads a fenced block. `dbus_usage_rules_SUITE` takes
   the three modules out of the file, compiles them, and looks for each function they call. Then it

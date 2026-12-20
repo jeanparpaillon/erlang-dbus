@@ -169,7 +169,8 @@ read as if they were it. They stay in the repository.
 `make docs-check`, on one release of OTP, takes the place of `make rules`:
 
 1. **`rebar3 ex_doc` gives no warning**, of any page or module. It exits with 0 whatever it warns
-   of, so the script reads what it prints, as `tools/check-rules.sh` does for one page.
+   of, so `tools/check-docs.sh` reads what it prints. The script also fails when a page is
+   missing, or when the modules that have one are not those of `docs/public-api.md`.
 2. **`tools/check-api.escript`** reads the documentation in the `.beam` files. For the modules of
    `docs/public-api.md`, the functions that are not hidden are those of its column *Public*, no more
    and no less. Each of them, each callback and each exported type has a documentation. The page was

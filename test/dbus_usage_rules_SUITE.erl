@@ -3,7 +3,7 @@
 The code of `usage-rules.md`, as a coding agent copies it.
 
 The file ends with three modules: a supervisor, a service and its client. ex_doc
-checks the names in the text around them (`make rules`), and reads no block of code.
+checks the names in the text around them (`make docs-check`), and reads no block of code.
 Here they are taken out of the file, compiled, and run on a real bus.
 
 The bus is `session`, and the name the one in the file: that is what it tells to

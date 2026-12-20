@@ -82,10 +82,11 @@ jobs:
       - name: Build the package, and run the example on it
         run: make package
 
-      # It goes in the package too, and a coding agent follows what it says.
-      - name: Check the usage rules
+      # `rebar3 ex_doc' succeeds whatever it warns of. The usage rules are one of the pages,
+      # and a coding agent follows what they say.
+      - name: Check the documentation
         if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
-        run: make rules
+        run: make docs-check
 
       # The tests that it names are those of the steps above.
       - name: Check what is said to be covered of the specification

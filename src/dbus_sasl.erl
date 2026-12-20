@@ -2,17 +2,17 @@
 -moduledoc """
 Codec for the D-Bus authentication protocol, the SASL profile described in
 the "Authentication Protocol" section of the D-Bus specification
-(`docs/specifications.html').
+(`docs/specifications.html`).
 
 The protocol is line-based: every line is an all-caps command name, an
 optional space and arguments, then CRLF. This module only encodes and
 decodes those lines -- it holds no state and drives no conversation, which
-is `dbus_auth_client_mech''s job. Being the client side, it *writes* the
-client-to-server commands (`AUTH', `CANCEL', `BEGIN', `DATA', `ERROR',
-`NEGOTIATE_UNIX_FD') and *reads* the server-to-client ones (`REJECTED',
-`OK', `DATA', `ERROR', `AGREE_UNIX_FD').
+is `dbus_auth_client_mech`'s job. Being the client side, it *writes* the
+client-to-server commands (`AUTH`, `CANCEL`, `BEGIN`, `DATA`, `ERROR`,
+`NEGOTIATE_UNIX_FD`) and *reads* the server-to-client ones (`REJECTED`,
+`OK`, `DATA`, `ERROR`, `AGREE_UNIX_FD`).
 
-Hex encoding of `DATA' payloads and of `AUTH' initial responses belongs to
+Hex encoding of `DATA` payloads and of `AUTH` initial responses belongs to
 the mechanisms, not here: what they hand over is copied to the wire as-is.
 """.
 
@@ -91,8 +91,8 @@ Parses one server-to-client line.
 
 Anything else -- a client-to-server command, an unknown or future command,
 a malformed or unterminated line -- is returned verbatim as
-`{unknown, Line}' rather than raising: the specification requires that an
-unrecognised command be answered with `ERROR' and not be treated as fatal,
+`{unknown, Line}` rather than raising: the specification requires that an
+unrecognised command be answered with `ERROR` and not be treated as fatal,
 which is a decision for the state machine to make, not for the codec.
 """.
 -spec parse(binary()) -> command().

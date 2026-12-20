@@ -50,10 +50,10 @@ example:
 package:
 	tools/package.sh
 
-# What `usage-rules.md', for the coding agents of our users, says of the API: each function
-# it names exists.
-rules:
-	tools/check-rules.sh
+# What HexDocs would show: the public modules alone, and no reference that leads nowhere, in
+# `usage-rules.md' either. The pages are then in `doc/'.
+docs-check:
+	tools/check-docs.sh
 
 # What `docs/specification.md' says is covered of the D-Bus specification: each section has its
 # line, and each test that it names exists.
@@ -89,4 +89,4 @@ clean:
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
 .PHONY: fmt warnings lint dialyze checks eunit ct example
-.PHONY: package rules specification check-version installed coverage coverage-check
+.PHONY: package docs-check specification check-version installed coverage coverage-check

@@ -7,7 +7,7 @@ mechanisms" section of the D-Bus specification and defined by
 It authenticates nothing. The single client message may carry *trace
 information*, an email address or an opaque token, which the server is
 expected to log and nothing more. This client has none to give. The server
-then either accepts at once, or asks with a `DATA' that is answered with an
+then either accepts at once, or asks with a `DATA` that is answered with an
 empty one:
 
 ```
