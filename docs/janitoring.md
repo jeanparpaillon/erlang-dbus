@@ -75,17 +75,15 @@ Every test passed without each of these, and the answers were the same.
 
 This was read, and not run, until 6.34 wrote the two tests that said so: each got `ok`.
 
-### 2.4 Four tests of `dbus_connection` say the same thing
+### 2.4 Four tests of `dbus_connection` said the same thing
 
 `sending_a_body_off_its_signature_test`, `sending_an_integer_out_of_range_test`,
 `sending_a_signature_that_is_not_valid_test` and
-`sending_a_header_field_of_the_wrong_type_test` give `handle_call/3` a message that does not
-marshal, and compare the reply and the state. Two faults were put in `send_message/2` and
-`marshal/1`: no `try`, and a serial spent for a message that is not written. All four fail for
-both, with `sending_a_variant_of_no_valid_type_test`, which also reads what a peer receives
-next.
+`sending_a_header_field_of_the_wrong_type_test` gave `handle_call/3` a message that does not
+marshal, and compared the reply and the state. With either of two faults in the code, no `try`
+in `marshal/1` or a serial spent for a message that is not written, all four failed together.
 
-They differ by the reason, which the tests of `dbus_marshaller` hold already, and by one thing
+They differed by the reason, which the tests of `dbus_marshaller` hold already, and by one thing
 that is the connection's: whether the marshaller raises inside of its own `try` (the body) or
 outside (the signature, a header field).
 
@@ -169,10 +167,15 @@ ex_dbus's default `handle_call/3` is its own, and is not this one.
 
 ### 3.4 One table for what `send/2` refuses
 
-The four tests of §2.4 become one, with a title for each case, so that a failure still says
-which. It keeps one case that raises inside of the `try` of the marshaller and one outside.
-`sending_a_variant_of_no_valid_type_test` stays as it is: it is the one that looks at the
-peer.
+The four tests of §2.4 are one, `sending_what_does_not_marshal_test_`, with a title for each
+case, so that a failure still says which. Two cases raise inside of the `try` of the marshaller
+and two outside: with a `catch` in `marshal/1` that takes `{invalid_parameters, _}` alone, the
+two that are outside fail and the others do not. `sending_a_variant_of_no_valid_type_test` stays
+as it is: it is the one that looks at the peer.
+
+`sending_more_descriptors_than_a_message_carries_test`, which 6.33 added, fails for the same
+faults. It stays apart: its state is that of a connection which takes descriptors, and what it
+says is that the marshaller is asked before the transport.
 
 ### 3.5 The text of a header, checked once
 

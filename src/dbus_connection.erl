@@ -1544,35 +1544,46 @@ sending_more_descriptors_than_a_message_carries_test() ->
 
 -define(OBJECT, <<"/org/example/Object">>).
 
-%% The two ways a message fails to marshal, each refused as above: before the
-%% transport, which `transport = undefined' asserts, and with the state as it
-%% was, serial included, which the equality on `State' asserts.
-%%
-%% A body that does not fit its signature is raised by the marshaller's own
-%% `try', which names the signature.
-sending_a_body_off_its_signature_test() ->
+%% What does not marshal is refused as above: before the transport, which
+%% `transport = undefined' asserts, and with the state as it was, serial included, which
+%% the equality on `State' asserts. The reasons are the marshaller's, and its own tests
+%% hold them. What is the connection's is that each comes back to the caller, wherever it
+%% was raised: the marshaller has a `try' of its own around the body, which names the
+%% signature, and checks the header fields and the signature outside of it.
+sending_what_does_not_marshal_test_() ->
     State = #state{serial = 1},
-    Message = (call(?OBJECT, []))#dbus_message{
-        body_sig = [uint32],
-        body = [<<"not a number">>]
-    },
-    ?assertEqual(
-        {reply, {error, {marshal, {invalid_parameters, [uint32]}}}, State},
-        handle_call({send, method_call, Message}, {self(), tag}, State)
-    ).
-
-%% An integer out of the range of its type is refused, and not sent as the number
-%% its low bits make.
-sending_an_integer_out_of_range_test() ->
-    State = #state{serial = 1},
-    Message = (call(?OBJECT, []))#dbus_message{
-        body_sig = [byte],
-        body = [-1]
-    },
-    ?assertEqual(
-        {reply, {error, {marshal, {invalid_parameters, [byte]}}}, State},
-        handle_call({send, method_call, Message}, {self(), tag}, State)
-    ).
+    Call = call(?OBJECT, []),
+    Field = {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = <<"not a serial">>}},
+    [
+        {Title,
+            ?_assertEqual(
+                {reply, {error, {marshal, Reason}}, State},
+                handle_call({send, Type, Message}, {self(), tag}, State)
+            )}
+     || {Title, Type, Message, Reason} <- [
+            %% Raised inside of that `try'.
+            {"a body off its signature", method_call,
+                Call#dbus_message{body_sig = [uint32], body = [<<"not a number">>]},
+                {invalid_parameters, [uint32]}},
+            %% Inside too. It is refused, and not sent as the number its low bits make.
+            {"an integer out of the range of its type", method_call,
+                Call#dbus_message{body_sig = [byte], body = [-1]}, {invalid_parameters, [byte]}},
+            %% Outside: the type that the caller states for the body is written after the
+            %% body.
+            {"a signature that is not valid", signal,
+                dbus_signal:build(
+                    ?OBJECT, <<"org.example.Iface">>, <<"S">>, {[{dict, variant, string}], [#{}]}
+                ),
+                {bad_signature, {bad_dict_key, variant}}},
+            %% Outside, and before the body. There is none here, so that the field is the
+            %% only thing that can fail.
+            {"a header field of the wrong type", method_return,
+                #dbus_message{
+                    header = #dbus_header{type = ?TYPE_METHOD_RETURN, fields = [Field]}
+                },
+                {bad_header_field, ?FIELD_REPLY_SERIAL}}
+        ]
+    ].
 
 %% A bus closes the connection of whoever sends it a signature that is not
 %% valid, and takes the names it owns. So the two values that have none are
@@ -1597,31 +1608,6 @@ sending_a_variant_of_no_valid_type_test() ->
             {ok, [#dbus_message{body = <<"next">>}], <<>>}, dbus_marshaller:unmarshal_data(Data)
         )
     end).
-
-%% The same, for a type the caller states for the body itself.
-sending_a_signature_that_is_not_valid_test() ->
-    State = #state{serial = 1},
-    Signal = dbus_signal:build(
-        ?OBJECT, <<"org.example.Iface">>, <<"S">>, {[{dict, variant, string}], [#{}]}
-    ),
-    ?assertEqual(
-        {reply, {error, {marshal, {bad_signature, {bad_dict_key, variant}}}}, State},
-        handle_call({send, signal, Signal}, {self(), tag}, State)
-    ).
-
-%% A header field is checked outside that `try', so its error comes back
-%% as the marshaller raised it. No body, so that the field is the only thing
-%% that can fail.
-sending_a_header_field_of_the_wrong_type_test() ->
-    State = #state{serial = 1},
-    Field = {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = <<"not a serial">>}},
-    Message = #dbus_message{
-        header = #dbus_header{type = ?TYPE_METHOD_RETURN, fields = [Field]}
-    },
-    ?assertEqual(
-        {reply, {error, {marshal, {bad_header_field, ?FIELD_REPLY_SERIAL}}}, State},
-        handle_call({send, method_return, Message}, {self(), tag}, State)
-    ).
 
 %%% What the tests below pin, which is who a method call belongs to:
 %%%

@@ -171,5 +171,4 @@ their plan, and has the figures.
 | Where | What was found | Verdict |
 |---|---|---|
 | `marshal_uint`, `marshal_int`: `is_integer(Value)` | `1.5` is refused either way, by `function_clause` or by `badarg` | Low value: keep |
-| `dbus_connection`: four `sending_*_test` on what does not marshal | All fail for the same two faults: no `try`, and a serial spent. A fifth also reads what the peer receives | Merge the four into a table, with one case that raises inside the `try` of the marshaller and one outside |
 | `close_fd/1` in `dbus_connection` and `dbus_proxy`, `close_fds/1` in `dbus_rpc` | Same loop. The logs differ on purpose | Keep apart |
