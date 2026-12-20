@@ -20,7 +20,7 @@ or should have found. It touches erlang-dbus only.
    | erlang-dbus | `docs/wire-format.md` | 6.13 to 6.18, for [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80) |
    | erlang-dbus | `docs/wire-format.md` §3.4, and the task itself | 6.20 and 6.21, for [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86) |
    | erlang-dbus | `docs/conformance.md` | 6.6, 6.7 and 6.23 to 6.26, for [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) |
-   | erlang-dbus | `docs/specification.md`, and the task itself | 6.37 to 6.41: what that page was found to miss |
+   | erlang-dbus | `docs/specification.md`, and the task itself | 6.37 to 6.42: what that page was found to miss |
    | erlang-dbus | `docs/failure-paths.md` | 6.27 to 6.31, for [#84](https://github.com/jeanparpaillon/erlang-dbus/issues/84) |
 
 3. `CLAUDE.md`, "Tests", and the moduledocs of `prop_dbus_marshaller` and
@@ -97,6 +97,12 @@ From 6.41, in `docs/conformance.md` §2.8.
 
 - A reply that answers no call is dropped, and not published in another shape. Only a connection
   started with `{monitor, true}` publishes it.
+
+From 6.42, in `docs/conformance.md` §2.9.
+
+- `SENDER` is compared for a call to a unique name and to the bus, and for no other: the owner of a
+  well-known name is not asked for. A reply without `SENDER` is taken. One that is refused leaves
+  the call waiting.
 
 ## Rules that are easy to break
 

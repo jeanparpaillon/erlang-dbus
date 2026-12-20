@@ -46,7 +46,9 @@ The suite skips rather than fails without a `unix:` session bus.
     unknown_addresses_leave_the_next_one/1,
     unusable_server_leaves_the_next_address/1,
     no_bus_gives_the_reason/1,
-    reply_to_no_call_is_not_the_answer_to_the_next_one/1
+    reply_to_no_call_is_not_the_answer_to_the_next_one/1,
+    call_is_answered_by_the_one_it_was_made_to/1,
+    bus_and_the_owner_of_a_name_answer/1
 ]).
 
 %% `supervisor': the one a service is under in `supervised_service_comes_back/1', and that of
@@ -83,7 +85,9 @@ all() ->
         unknown_addresses_leave_the_next_one,
         unusable_server_leaves_the_next_address,
         no_bus_gives_the_reason,
-        reply_to_no_call_is_not_the_answer_to_the_next_one
+        reply_to_no_call_is_not_the_answer_to_the_next_one,
+        call_is_answered_by_the_one_it_was_made_to,
+        bus_and_the_owner_of_a_name_answer
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -551,9 +555,86 @@ reply_to_no_call_is_not_the_answer_to_the_next_one(_Config) ->
         lists:foreach(fun dbus_connection:stop/1, [Caller, Stranger])
     end.
 
+%% While a call waits, a third client sends the caller a reply to it, then an error: it has
+%% the serial, and answers first. The call goes on waiting for the one it was made to.
+call_is_answered_by_the_one_it_was_made_to(_Config) ->
+    {ok, Address} = session_bus_address(),
+    {Caller, CallerBus} = subscribed_connection(Address),
+    {Called, CalledBus} = subscribed_connection(Address),
+    {Stranger, StrangerBus} = subscribed_connection(Address),
+    try
+        CallerName = dbus_bus:unique_name(CallerBus),
+        ok = dbus_connection:export(Called, <<"/a">>),
+        {ok, Serial} = dbus_connection:send(Caller, frob(dbus_bus:unique_name(CalledBus))),
+        Call = receive_call(Called),
+        Forged = [
+            dbus_method_return:build(Call, [string], [<<"not the answer">>]),
+            dbus_error:build(Call, <<"org.example.NotTheAnswer">>, <<"nor this">>)
+        ],
+        [{ok, _} = dbus_connection:send(Stranger, Reply) || Reply <- Forged],
+        {ok, _} = dbus_connection:send(Stranger, for(CallerName, filler(<<"Mark">>))),
+        ok = receive_mark(Caller),
+        Answer = dbus_method_return:build(Call, [string], [<<"the answer">>]),
+        ok = dbus_connection:reply(Called, Call, Answer),
+        ?assertEqual({method_return, <<"the answer">>}, receive_reply(Caller, Serial))
+    after
+        lists:foreach(fun dbus_proxy:stop/1, [CallerBus, CalledBus, StrangerBus]),
+        lists:foreach(fun dbus_connection:stop/1, [Caller, Called, Stranger])
+    end.
+
+%% The two that answer a call and do not have the name that it was made to: the bus, for a
+%% name that nobody has, unique or not, and the owner of a well-known name, whose reply
+%% has its unique one.
+bus_and_the_owner_of_a_name_answer(_Config) ->
+    {ok, Address} = session_bus_address(),
+    {Caller, CallerBus} = subscribed_connection(Address),
+    {Called, CalledBus} = subscribed_connection(Address),
+    try
+        Name = <<"org.erlang.dbus.ClientTest.Owned">>,
+        ok = dbus_connection:export(Called, <<"/a">>),
+        {ok, primary_owner} = dbus_bus:request_name(CalledBus, Name),
+        {ok, Serial} = dbus_connection:send(Caller, frob(Name)),
+        Call = receive_call(Called),
+        Answer = dbus_method_return:build(Call, [string], [<<"the answer">>]),
+        ok = dbus_connection:reply(Called, Call, Answer),
+        ?assertEqual({method_return, <<"the answer">>}, receive_reply(Caller, Serial)),
+        [
+            ?assertMatch(
+                {error, {<<"org.freedesktop.DBus.Error.", _/binary>>, _}},
+                dbus_rpc:call(Caller, frob(Nobody))
+            )
+         || Nobody <- [<<":1.999999">>, <<"org.erlang.dbus.ClientTest.Nobody">>]
+        ]
+    after
+        lists:foreach(fun dbus_proxy:stop/1, [CallerBus, CalledBus]),
+        lists:foreach(fun dbus_connection:stop/1, [Caller, Called])
+    end.
+
 %%%
 %%% Helpers
 %%%
+
+frob(Destination) ->
+    dbus_method_call:build(<<"Frob">>, <<"/a">>, [], [
+        {interface, <<"org.example.I">>},
+        {destination, Destination}
+    ]).
+
+receive_call(Conn) ->
+    receive
+        {dbus, Conn, method_call, _Serial, Call} -> Call
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_call)
+    end.
+
+%% The first reply that the call of this serial gets.
+receive_reply(Conn, Serial) ->
+    receive
+        {dbus, Conn, Type, Serial, Reply} when Type =:= method_return; Type =:= error ->
+            {Type, dbus_message:get_body(Reply)}
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_reply)
+    end.
 
 subscribed_connection(Address) ->
     {ok, Conn} = dbus_connection:start_link(Address),

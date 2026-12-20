@@ -14,6 +14,17 @@ Call = dbus_method_call:build(<<"GetId">>, <<"/org/freedesktop/DBus">>, [], [
 {ok, Id} = dbus_rpc:call(dbus:get_conn(session), Call).
 ```
 
+## Who answers
+
+A call made to a unique name, such as `:1.42`, or to the bus, takes the reply of the one
+it was made to, or an error of the bus, and no other. One made to a well-known name takes
+the reply of any client that gives the serial of the call, since only the bus knows who
+owns the name. The usual system bus delivers no reply that was not asked for. The usual
+session bus does, from any of its clients: there, when it matters who answers, ask the bus
+for the owner with `GetNameOwner`, and call that name.
+
+## What is left
+
 Nothing is left behind by a call that is over. A reply that comes after
 `{error, timeout}` never reaches the process, and its file descriptors are
 closed.

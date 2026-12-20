@@ -108,6 +108,9 @@ internal.
 `error` or `signal`, and `Message` is read with `dbus_message`. The
 documentation of `dbus_connection` says which process gets which message.
 
+A reply to a call that was made to a unique name, or to the bus, is from that one or from the
+bus. Nothing is promised of who answers a call to a well-known name.
+
 ## The value of a `double`
 
 A float, or one of the atoms `nan`, `infinity` and `neg_infinity`, for the values that

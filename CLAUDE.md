@@ -159,7 +159,10 @@ The layers, bottom up. Each one only knows the one below it.
 Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
 
 - **Replies** (`method_return`, `error`): `dbus_connection:send/2` records
-  `{Serial, From}` in an ETS table for each method call that expects a reply.
+  `{Serial, From, Peer}` in an ETS table for each method call that expects a reply.
+  `Peer` is whom the call was made to, a unique name or the bus: a reply whose
+  `SENDER` is another, the bus excepted, answers no call. It is `any` for a
+  well-known name (`docs/conformance.md` §2.9).
   The reply goes straight to the process that called `send/2`. One that
   `dbus_rpc` gave up waiting for (`abandon/2`) is dropped, its descriptors closed.
   So are the descriptors of one whose caller has ended. One that answers no call is

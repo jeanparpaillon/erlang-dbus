@@ -155,8 +155,9 @@ none and routes none, and `export/2,3` is `{error, monitor}`.
 **It is dropped**, and its descriptors are closed. Until 2026-12-20 it was published, as a signal
 is.
 
-The bus delivers such a reply, whoever sends it, and its sender chooses its serial and its
-`REPLY_SERIAL`. A process waits for the answer to a call by its serial, in `dbus_rpc` and after
+A bus may deliver such a reply, whoever sends it: the default `session.conf` of dbus-daemon lets
+any client send any, and its `system.conf` only those that were requested. Its sender chooses its
+serial and its `REPLY_SERIAL`. A process waits for the answer to a call by its serial, in `dbus_rpc` and after
 `send/2` alike. One that had also subscribed, as each `dbus_proxy` does, took a published reply
 for the answer to a call that it made later: any client of the bus could answer in place of
 another, the bus itself included.
@@ -166,11 +167,28 @@ another, the bus itself included.
   `REPLY_SERIAL` that may be that of a call they make before they handle it.
 - **Nobody needs it.** It answers a call that asked for no reply, or none.
 - **A connection that watches a bus (§2.7) publishes it**: it is the reply to a call of another
-  client. There, a reply whose `REPLY_SERIAL` is the serial of a call of the connection that waits
-  for its own is taken for it, so that such a connection makes its calls before it listens.
+  client. There, one that comes from the peer that was called, with the serial of that call, is
+  still taken for its reply, so that such a connection makes its calls before it listens.
 
-A reply to a call that is waited for, from another peer than the one that was called, is not told
-apart: nothing compares `SENDER` with the destination of the call.
+### 2.9 Who answers a call
+
+**A call to a unique name, or to the bus, is answered by the one it was made to, or by the bus.**
+A reply to it from another client answers no call (§2.8), and the call goes on waiting: if it
+ended there, any client could make it fail. Until 2026-12-20, `REPLY_SERIAL` alone was compared,
+and a third client of a session bus that gave the right number was taken for the one that was
+called.
+
+The bus writes `SENDER`, always a unique name or its own, and no client can write another.
+
+- **The bus may answer any call**: it does for a name that nobody has, and for a peer that ends.
+- **A reply without `SENDER` is taken.** There is none without a bus. With one, it is
+  xdg-dbus-proxy, between the bus and a sandbox, that refuses a call by itself. A client cannot
+  send such a reply, since the bus adds the field.
+- **A call to a well-known name is not protected.** The owner would have to be asked of the bus for
+  each call, or followed for each name, and it may change while the call waits. The documentation
+  of `dbus_rpc` says so, and what to do: call the owner by its unique name.
+- **This is more than the others do.** libdbus, GLib and sd-bus match a reply by its serial, and
+  do not compare `SENDER` (read in their source, 2026-12-20).
 
 ## 3. Checked against the model
 

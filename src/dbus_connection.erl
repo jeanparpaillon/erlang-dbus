@@ -10,7 +10,9 @@ message, always as `{dbus, Conn, Type, Serial, Message}`:
 - a **reply**, `method_return` or `error`, goes to the process that sent the
   call it answers, with `send/2`, and `Serial` is what `send/2` returned. One
   that comes after `m:dbus_rpc` gave up waiting goes to nobody, and neither does
-  one that answers no call: any client of a bus can send some;
+  one that answers no call, or that another sent than the peer that was called: the
+  clients of a session bus can send some. Who has a well-known name is not known here,
+  so a call made to one takes the reply of any;
 - a **method call** goes to the process that exported its object path, with
   `export/2`, or a subtree that contains it, with `export/3`, and to no other;
 - a **signal** goes to every process that called `subscribe/1`.
@@ -49,9 +51,10 @@ there does not answer it either.
 
 A reply to a call of another client goes to every subscriber too, with the serial that
 its sender gave it. It says which call it answers by its `REPLY_SERIAL`, a number that
-each client counts for itself: one that is the serial of a call made here is taken for
-its reply. So make the calls that you need first, `BecomeMonitor` or the rule that
-matches replies last, and any other on another connection.
+each client counts for itself: one from the peer that was called here, with the serial
+of that call, is taken for its reply. So make the calls that you need first,
+`BecomeMonitor` or the rule that matches replies last, and any other on another
+connection.
 
 The option asks the bus for nothing: the rule, or the call to `BecomeMonitor`, is
 yours to send. Without it, add no rule that has `eavesdrop` and matches method calls,
@@ -123,7 +126,12 @@ to `send/2` are still open here when it returns.
     terminate/2
 ]).
 
+%% The name of the bus, as the one that a call is made to and the one that a reply is from.
+-define(BUS_NAME, <<"org.freedesktop.DBus">>).
+
 -record(state, {
+    %% The calls that wait for their reply: `{Serial, Caller, Peer}', with `abandoned' for
+    %% the caller that gave up, and whom `called_peer/1' says that the call was made to.
     callers :: ets:table(),
     auth_ctx :: term() | undefined,
     transport :: dbus_transport:connection() | undefined,
@@ -511,7 +519,7 @@ handle_call({send, Type, Message}, From, State) ->
 %% known to be late, and a connection that watches a bus does not publish it.
 handle_call({abandon, Serial}, {Pid, _Tag}, #state{callers = Callers} = State) ->
     case ets:lookup(Callers, Serial) of
-        [{Serial, {Pid, _}}] -> true = ets:insert(Callers, {Serial, abandoned});
+        [{Serial, {Pid, _}, Peer}] -> true = ets:insert(Callers, {Serial, abandoned, Peer});
         _ -> true
     end,
     {reply, ok, State};
@@ -624,11 +632,33 @@ expect_reply(method_call, Message, From, #state{callers = Callers} = State) ->
         true ->
             State;
         false ->
-            true = ets:insert(Callers, {dbus_message:get_serial(Message), From}),
+            Entry = {dbus_message:get_serial(Message), From, called_peer(Message)},
+            true = ets:insert(Callers, Entry),
             State
     end;
 expect_reply(_Type, _Message, _From, State) ->
     State.
+
+%% Who a call is made to, as `SENDER' will name it in the reply: always by its unique
+%% name, the bus excepted. Who has any other name is the bus's to know, and may change
+%% while the call waits: `any'.
+-spec called_peer(dbus_message()) -> binary() | any.
+called_peer(Call) ->
+    case dbus_message:find_field(?FIELD_DESTINATION, Call) of
+        #dbus_variant{value = <<":", _/binary>> = Unique} -> Unique;
+        #dbus_variant{value = ?BUS_NAME} -> ?BUS_NAME;
+        _ -> any
+    end.
+
+%% Whether a reply may come from this sender. The bus answers for a peer that is not
+%% there, or that ended. It writes `SENDER' in all that it delivers, so that no client
+%% can do without: a reply that has none comes from a peer with no bus between, or from
+%% the proxy of a sandbox (xdg-dbus-proxy), which refuses a call in place of the bus.
+-spec may_answer(Sender :: binary() | undefined, binary() | any) -> boolean().
+may_answer(_Sender, any) -> true;
+may_answer(undefined, _Peer) -> true;
+may_answer(?BUS_NAME, _Peer) -> true;
+may_answer(Sender, Peer) -> Sender =:= Peer.
 
 %% "The library will then try to connect to the first address and if that fails, it'll try to
 %% connect to the next one specified" -- Server Addresses. A server that is there and does not
@@ -753,35 +783,44 @@ dispatch_message(#dbus_message{} = Message, State) ->
             State
     end.
 
+%% The entry of a call goes with the reply that answers it, and with no other: a client
+%% that sends one in place of the peer that was called would make the call fail.
 dispatch_return(Type, Message, #state{callers = Callers} = State) ->
     Serial = dbus_message:find_field(?FIELD_REPLY_SERIAL, Message),
+    Sender = dbus_message:find_field(?FIELD_SENDER, Message),
     case ets:lookup(Callers, Serial) of
-        [{Serial, {Pid, _Tag}}] ->
-            ets:delete(Callers, Serial),
-            case takes_delivery(Pid, Message) of
-                true -> Pid ! {dbus, self(), Type, Serial, Message};
-                false -> discard_fds(Message#dbus_message.fds, {caller_ended, Serial})
-            end,
-            State;
-        [{Serial, abandoned}] ->
-            ets:delete(Callers, Serial),
-            discard_fds(Message#dbus_message.fds, {late_reply, Serial}),
-            State;
+        [{Serial, Caller, Peer}] ->
+            case may_answer(Sender, Peer) of
+                true ->
+                    ets:delete(Callers, Serial),
+                    claimed_reply(Caller, Type, Serial, Message);
+                false ->
+                    unclaimed_reply(Message, Serial, State)
+            end;
         [] ->
-            unclaimed_reply(Message, Serial, State),
-            State
+            unclaimed_reply(Message, Serial, State)
+    end,
+    State.
+
+claimed_reply(abandoned, _Type, Serial, Message) ->
+    discard_fds(Message#dbus_message.fds, {late_reply, Serial});
+claimed_reply({Pid, _Tag}, Type, Serial, Message) ->
+    case takes_delivery(Pid, Message) of
+        true -> Pid ! {dbus, self(), Type, Serial, Message};
+        false -> discard_fds(Message#dbus_message.fds, {caller_ended, Serial})
     end.
 
-%% A reply to no call that was sent here, or to one that asked for none. The bus lets any
-%% client send one, and its sender chooses both its serial and its `REPLY_SERIAL'. A
-%% subscriber that makes calls would take it for the answer to the next one: what it
-%% waits for is a reply with a serial. So nobody gets it, except on a connection that
-%% watches a bus, which is there for the replies to the others.
+%% A reply to no call that was sent here, or to one that asked for none, or that another
+%% sent than the peer that was called. A session bus lets any client send one, and its
+%% sender chooses both its serial and its `REPLY_SERIAL'. A subscriber that makes calls
+%% would take it for the answer to the next one: what it waits for is a reply with a
+%% serial. So nobody gets it, except on a connection that watches a bus, which is there
+%% for the replies to the others.
 unclaimed_reply(Message, _Serial, #state{monitor = true} = State) ->
     publish_message(Message, State);
 unclaimed_reply(#dbus_message{fds = Fds}, Serial, #state{monitor = false}) ->
-    ?LOG_DEBUG("Ignoring a reply to no call, with the reply serial ~b", [Serial]),
-    discard_fds(Fds, {reply_to_no_call, Serial}).
+    ?LOG_DEBUG("Ignoring a reply that answers no call, with the reply serial ~b", [Serial]),
+    discard_fds(Fds, {unclaimed_reply, Serial}).
 
 %% A caller that gives up says so, with `abandon/2'. One that was killed says
 %% nothing, and what is sent to it is lost: descriptors would stay open for as long
@@ -1432,7 +1471,7 @@ late_reply_is_dropped([First, Second]) ->
 reply_to_a_caller_that_ended_closes_its_descriptors() ->
     with_fds(2, fun([First, Second]) ->
         State = awaiting([7], ended()),
-        true = ets:insert(State#state.callers, {8, {self(), tag}}),
+        true = ets:insert(State#state.callers, {8, {self(), tag}, any}),
         Lost = return_message(7, [unix_fd], [0], [3]),
         Awaited = return_message(8, [unix_fd], [0], [3]),
         {noreply, State1} = handle_info(
@@ -1483,6 +1522,65 @@ reply_to_no_call_is_dropped() ->
         ?assertMatch([#dbus_message{fds = [Second]}], delivered()),
         ?assertEqual(ok, dbus_fd:close(Second))
     end).
+
+-define(OBJECT, <<"/org/example/Object">>).
+
+%% The call is sent, so that what the reply is compared with is what was read in it. One
+%% that is refused leaves the call waiting: the bus, which may always answer, comes next.
+reply_is_from_the_one_that_was_called_test_() ->
+    Bus = <<"org.freedesktop.DBus">>,
+    Name = <<"org.example.Name">>,
+    Case = fun({Destination, Sender, Taken}) ->
+        {lists:flatten(io_lib:format("to ~p, from ~p", [Destination, Sender])), fun() ->
+            with_peer(fun(Transport, _Peer) ->
+                State = (awaiting([], self()))#state{transport = Transport, serial = 7},
+                Call = call(?OBJECT, [{destination, Destination} || Destination =/= none]),
+                {reply, {ok, 7}, State1} = handle_call(
+                    {send, method_call, Call}, {self(), tag}, State
+                ),
+                {noreply, State2} = handle_info(
+                    data(return_from(Sender, 7, <<"first">>), []), State1
+                ),
+                {noreply, _} = handle_info(data(return_from(Bus, 7, <<"second">>), []), State2),
+                First = #{true => <<"first">>, false => <<"second">>},
+                ?assertEqual([maps:get(Taken, First)], [B || #dbus_message{body = B} <- delivered()])
+            end)
+        end}
+    end,
+    lists:map(Case, [
+        {<<":1.5">>, <<":1.5">>, true},
+        {<<":1.5">>, <<":1.6">>, false},
+        {<<":1.5">>, <<":1.55">>, false},
+        {<<":1.5">>, Bus, true},
+        {<<":1.5">>, none, true},
+        {Bus, Bus, true},
+        {Bus, <<":1.6">>, false},
+        {Bus, none, true},
+        {Name, <<":1.6">>, true},
+        {none, <<":1.6">>, true},
+        {none, none, true}
+    ]).
+
+%% What `dbus_rpc' gave up is still to be answered by the one that was called. The reply
+%% of another is not taken for the late one, which is told apart by its log, and on a
+%% connection that watches a bus by not being published.
+abandoned_call_keeps_the_one_it_was_made_to_test() ->
+    State = (awaiting([], self()))#state{monitor = true},
+    true = ets:insert(State#state.callers, {7, {self(), tag}, <<":1.5">>}),
+    {reply, ok, _} = handle_call({abandon, 7}, {self(), tag}, State),
+    {noreply, State1} = handle_info(data(return_from(<<":1.6">>, 7, <<"another">>), []), State),
+    {noreply, _} = handle_info(data(return_from(<<":1.5">>, 7, <<"late">>), []), State1),
+    ?assertEqual([<<"another">>], [B || #dbus_message{body = B} <- delivered()]),
+    ?assertEqual([], ets:tab2list(State#state.callers)).
+
+return_from(Sender, ReplySerial, Body) ->
+    Fields = [{?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = ReplySerial}}],
+    From = [{?FIELD_SENDER, #dbus_variant{type = string, value = Sender}} || Sender =/= none],
+    dbus_marshaller:marshal_message(#dbus_message{
+        header = #dbus_header{type = ?TYPE_METHOD_RETURN, serial = 1, fields = From ++ Fields},
+        body_sig = [string],
+        body = [Body]
+    }).
 
 %% The replies to the calls of the others are what a monitor is for.
 monitor_publishes_a_reply_to_no_call() ->
@@ -1558,7 +1656,7 @@ only_the_caller_gives_up_a_call() ->
 %% A connection on which `Pid' made the calls of these serials.
 awaiting(Serials, Pid) ->
     Callers = ets:new(?MODULE, [set, private]),
-    true = ets:insert(Callers, [{Serial, {Pid, tag}} || Serial <- Serials]),
+    true = ets:insert(Callers, [{Serial, {Pid, tag}, any} || Serial <- Serials]),
     (negotiated_state())#state{callers = Callers}.
 
 return_message(ReplySerial, Signature, Body, Fds) ->
@@ -1631,8 +1729,6 @@ sending_more_descriptors_than_a_message_carries_test() ->
         ),
         close_open(Fds)
     end).
-
--define(OBJECT, <<"/org/example/Object">>).
 
 %% What does not marshal is refused as above: before the transport, which
 %% `transport = undefined' asserts, and with the state as it was, serial included, which

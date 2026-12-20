@@ -74,6 +74,9 @@
 	  got it: dbus_rpc, in a process that had subscribed, took it for the
 	  answer to its next call, and any client of the bus can send one.
 	  A connection started with {monitor, true} still publishes it (#150)
+	- A call to a unique name, or to the bus, is answered by the one it was
+	  made to, or by the bus, where any client that gave the serial of the
+	  call could answer it. One to a well-known name still can be (#151)
 	- A message whose body ends in a struct shorter than 8 bytes, such as
 	  (y), or is shorter than its signature says, froze the connection: it
 	  was taken for one still arriving. And a message cut by the socket
