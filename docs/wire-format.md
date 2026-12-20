@@ -151,7 +151,7 @@ of the header.
 
 What is read has the same checks, in `dbus_valid`, and so do the names of the header
 fields, the values of type `signature` and the limits on sizes:
-[conformance.md](conformance.md), §3.2 to §3.4.
+[conformance.md](conformance.md), §2.2 to §2.4.
 
 ### 3.6 A message of an unknown type is ignored by the connection
 
@@ -214,7 +214,9 @@ Common Test and Dialyzer. It is not in the repository.
 
 ## 6. Effect on the drafts 6.6 to 6.8
 
-They belong to #83. Its design, [conformance.md](conformance.md), says what became of them.
+They belong to #83. 6.6 and 6.8 were one task,
+[6.6](https://github.com/jeanparpaillon/erlang-dbus/issues/121), and
+[6.7](https://github.com/jeanparpaillon/erlang-dbus/issues/122) was written again.
 
 ## 7. Tasks
 

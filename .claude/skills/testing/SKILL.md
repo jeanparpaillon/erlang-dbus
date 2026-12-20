@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, 6.21 for a list), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the conformance to the specification, feature #83 (6.6, 6.7 and 6.23 to 6.26): NaN and infinity in a double, invalid names, paths, strings, signatures, header fields, sizes and nesting refused by send/2 or closing the connection on reception, dbus_valid, an unknown transport in an address list, the client states of dbus_auth_client_mech, dbus_auth_SUITE, the page docs/specification.md and make specification - and for the failure paths and the coverage, feature #84 (6.27 to 6.31): a server that refuses, stalls or closes during authentication, the next mechanism, the next address, connect_failed, ct.coverdata, a skip refused in CI, dbus_cth_no_skip, tools/coverage.escript and make coverage-check - and for what the janitoring audit found, feature #131 (6.32 to 6.36): an array whose items go past its length, array_overrun, guards and clauses that nothing reaches, too_many_fds in dbus_transport, a request that a proxy does not know, unknown_request, the sending tests of dbus_connection, the text of a header checked twice.
+description: Use when working on a workstream 6 task (Testing) in erlang-dbus - the fixes of the wire format in dbus_marshaller (6.13 to 6.18, feature #80), when unmarshal_data/1,2 answers more or an error, framing a message from its fixed header, structs, arrays of dicts (aa{sv}), integer ranges, the type inferred for a bare value in a variant (6.20 for a bare string, 6.21 for a list), marshal_signature/1 and forbidden signatures, a message of an unknown type in dbus_connection, the BUG-n workarounds, ?SLACK and the generators and oracles of dbus_marshaller_gen, prop_dbus_marshaller, prop_dbus_marshaller_wire, dbus_wire_SUITE - and for the conformance to the specification, feature #83 (6.6, 6.7 and 6.23 to 6.26): NaN and infinity in a double, invalid names, paths, strings, signatures, header fields, sizes and nesting refused by send/2 or closing the connection on reception, dbus_valid, an unknown transport in an address list, the client states of dbus_auth_client_mech, dbus_auth_SUITE, the page docs/specification.md and make specification - and for the failure paths and the coverage, feature #84 (6.27 to 6.31): a server that refuses, stalls or closes during authentication, the next mechanism, the next address, connect_failed, ct.coverdata, a skip refused in CI, dbus_cth_no_skip, tools/coverage.escript and make coverage-check - and for what the janitoring audit found, feature #131 (6.32 to 6.36): an array whose items go past its length, array_overrun, guards and clauses that nothing reaches, too_many_fds in dbus_transport, a request that a proxy does not know, unknown_request, the sending tests of dbus_connection, the text of a header checked twice - and for the gaps that docs/specification.md lists (6.37 to 6.40): a message sent in another byte order than its header says, a connection that eavesdrops or monitors and answers the calls of others, a TCP host looked up in IPv4 only, windows_sid_test.
 ---
 
 # Workstream 6: Testing
@@ -20,6 +20,7 @@ or should have found. It touches erlang-dbus only.
    | erlang-dbus | `docs/wire-format.md` | 6.13 to 6.18, for [#80](https://github.com/jeanparpaillon/erlang-dbus/issues/80) |
    | erlang-dbus | `docs/wire-format.md` §3.4, and the task itself | 6.20 and 6.21, for [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86) |
    | erlang-dbus | `docs/conformance.md` | 6.6, 6.7 and 6.23 to 6.26, for [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) |
+   | erlang-dbus | `docs/specification.md`, and the task itself | 6.37 to 6.40: what that page was found to miss |
    | erlang-dbus | `docs/failure-paths.md` | 6.27 to 6.31, for [#84](https://github.com/jeanparpaillon/erlang-dbus/issues/84) |
    | erlang-dbus | `docs/janitoring.md`, and the `janitoring` skill for the method | 6.32 to 6.36, for [#131](https://github.com/jeanparpaillon/erlang-dbus/issues/131) |
 
@@ -53,7 +54,7 @@ From `docs/wire-format.md`, §3.
 - What is *invalid* in content (sizes, paths, names, UTF-8, type 0, serial 0)
   is #83's, not #80's.
 
-From `docs/conformance.md`, §3 and §8.
+From `docs/conformance.md`, §2.
 
 - An invalid message received closes the connection. It is not dropped.
 - Everything is checked on reception: the cost was measured.
@@ -61,7 +62,9 @@ From `docs/conformance.md`, §3 and §8.
   stays a string.
 - The reserved path and interface `org.freedesktop.DBus.Local` are refused on sending only. A key
   given twice in a dict is accepted.
-- `ALLOW_INTERACTIVE_AUTHORIZATION` is not covered in 1.0.0.
+- `ALLOW_INTERACTIVE_AUTHORIZATION` is not covered in 1.0.0. An option of `dbus_method_call:build/4`
+  can come in a minor version.
+- The names of the tests are on the page that users read, `docs/specification.md`.
 
 From `docs/failure-paths.md`, §2.
 
@@ -126,12 +129,14 @@ For #131: 6.32, 6.33 and 6.36 one after the other, since they change `dbus_marsh
 
 Before a task is done: `make checks`, and
 `CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, where a skip is a failure. Then
-`make coverage-check`, which names each function that none of those tests reached.
+`make coverage-check`, which names each function that none of those tests reached, and
+`make specification`: a test that is renamed or removed may be one that `docs/specification.md`
+names.
 
 ## When the workstream is done
 
-- `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go. 6.26 does the same for
-  `docs/conformance.md`.
+- `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go. `docs/conformance.md` is
+  so already.
 - `docs/failure-paths.md` stays too, as it is.
 - `docs/janitoring.md` is removed: nothing in it lasts. The `janitoring` skill stays.
 - This skill is removed once no task of the workstream is open.

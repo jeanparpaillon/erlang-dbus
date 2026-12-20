@@ -328,4 +328,5 @@ passed to `dbus_connection:send/2` are still open here when it returns.
 # Documentation
 
 * [API documentation](doc/README.md)
+* [What is covered of the D-Bus specification](docs/specification.md), section by section
 * [D-Bus Specifications](https://dbus.freedesktop.org/doc/dbus-specification.html)

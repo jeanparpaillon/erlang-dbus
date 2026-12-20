@@ -21,7 +21,7 @@ checked, and this plan changes none of it.
 - A test fails for a fault that no other test of its layer catches.
 
 Out of scope: the public API, which does not change; what is checked on reception, which
-[conformance.md](conformance.md) §3.4 decided; ex_dbus.
+[conformance.md](conformance.md) §2.4 decided; ex_dbus.
 
 ## 2. What was found
 

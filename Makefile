@@ -55,6 +55,11 @@ package:
 rules:
 	tools/check-rules.sh
 
+# What `docs/specification.md' says is covered of the D-Bus specification: each section has its
+# line, and each test that it names exists.
+specification:
+	tools/check-specification.sh
+
 # The version, in each place it is written, and against a tag before it is pushed:
 # `make check-version TAG=v1.0.0'.
 check-version:
@@ -84,4 +89,4 @@ clean:
 .PHONY: all clean
 .PHONY: deps build checks tests props docs
 .PHONY: fmt warnings lint dialyze checks eunit ct example
-.PHONY: package rules check-version installed coverage coverage-check
+.PHONY: package rules specification check-version installed coverage coverage-check

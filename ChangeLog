@@ -44,6 +44,8 @@
 	- Match rules: dbus_bus:add_match/2 and remove_match/2 (#46)
 	- usage-rules.md, in the package: how to use this library, for a coding
 	  agent. The mix tool usage_rules reads it (#113)
+	- docs/specification.md: what is covered of the D-Bus specification,
+	  section by section, with the tests that prove it (#83)
 	- Enable multiple auth mechanisms negotiation
 	- Connection now loop over possible addresses
 	- Support transport nonce-tcp 

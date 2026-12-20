@@ -87,6 +87,11 @@ jobs:
         if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
         run: make rules
 
+      # The tests that it names are those of the steps above.
+      - name: Check what is said to be covered of the specification
+        if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
+        run: make specification
+
       - name: Creates Cobertura coverage report
         run: rebar3 covertool generate
 
