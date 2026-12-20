@@ -21,7 +21,7 @@ message whose type it does not know.
 Out of scope: refusing what is *invalid* in content, which is
 [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) (size limits,
 names, the type `INVALID`, a zero serial, and object paths and UTF-8 in what is
-received). Sending them is §3.5.
+received). Its design is [conformance.md](conformance.md). Sending them is §3.5.
 
 ## 2. What is wrong today
 
@@ -84,7 +84,7 @@ A signature cut short (`a`) is the same error.
   clause loses its test on 8 bytes: a struct is aligned to 8, not 8 bytes long.
 - The fields are decoded once per message, where today they are decoded again
   at each `recv` until the body is complete.
-- The limits of #83 become comparisons on `fields` and `total`, at the one
+- The limits of #83 are comparisons on `fields` and `total`, at the one
   place where nothing has been buffered for them yet.
 
 ### 3.2 A dict is an array
@@ -149,8 +149,9 @@ took them all down. `marshal/3` refuses both, with the error of a value of anoth
 type, wherever the value is: an argument, a variant, the key of a dict, the `PATH`
 of the header.
 
-**On sending only.** What is read is left to #83, and so are the names of the
-header fields, the values of type `signature`, and the limits on sizes.
+What is read has the same checks, in `dbus_valid`, and so do the names of the header
+fields, the values of type `signature` and the limits on sizes:
+[conformance.md](conformance.md), §3.2 to §3.4.
 
 ### 3.6 A message of an unknown type is ignored by the connection
 
@@ -165,7 +166,7 @@ asks for its type:
 - the type of `#dbus_header.type` widens from the five known codes to `byte()`,
   which is what the wire holds.
 
-Type 0, `INVALID`, is not unknown but forbidden: it is left to #83.
+Type 0, `INVALID`, is not unknown but forbidden: it is an error, from the first 16 bytes.
 
 In a check on a session bus, a message of type 5 sent to another connection did
 not reach it. The case is mostly that of a peer connected without a bus.
@@ -180,7 +181,7 @@ not reach it. The case is mostly that of a peer connected without a bus.
 | 4 | Processes and delivery | **Decided:** unchanged. A message refused on sending costs its caller an error, not the connection to everyone. |
 | 5 | Wire | **Decided:** §3. Variants keep decoding to their bare value. Descriptors are still claimed after the bytes are complete. |
 | 6 | The chain | **Decided:** ex_dbus needs no change. It gets the fixes with `mix deps.update dbus`; properties ([ex_dbus#4](https://github.com/jeanparpaillon/ex_dbus/issues/4)) are where `a{sv}` and variants become common. |
-| 7 | Failure | **Decided:** §3.1 and §3.6. **Left to #83:** whether the valid messages that precede an invalid one in the same read are delivered; today they are lost with the connection. |
+| 7 | Failure | **Decided:** §3.1 and §3.6. The valid messages that precede an invalid one in the same read are delivered first. |
 | 8 | Tests and docs | **Decided:** §5. |
 
 ## 5. Tests and checks

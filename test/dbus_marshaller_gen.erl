@@ -71,6 +71,7 @@ defect: a property that fails on a valid value has found something to fix.
     message/0,
     message/1,
     messages/0,
+    broken_message/0,
     decoded/2,
     encoded/3,
     encoded_message/2,
@@ -1053,6 +1054,116 @@ has_variant(_Basic) -> false.
 -doc "A short stream of messages, paired with what they must decode to.".
 messages() ->
     ?LET(N, integer(1, 4), vector(N, message())).
+
+-doc """
+A valid message with one rule of the specification broken, and the name of the rule.
+
+It is for `encoded_message/2', which writes whatever it is given: the marshaller refuses
+to.
+""".
+broken_message() ->
+    ?LET(
+        {{Message, _Decoded}, Rule},
+        {
+            message(),
+            union([
+                type,
+                serial,
+                name,
+                value,
+                depth,
+                missing_field,
+                repeated_field,
+                field_type,
+                field_code
+            ])
+        },
+        {Rule, broken(Rule, Message)}
+    ).
+
+broken(type, Message) ->
+    in_header(Message, fun(Header) -> Header#dbus_header{type = ?TYPE_INVALID} end);
+broken(serial, Message) ->
+    in_header(Message, fun(Header) -> Header#dbus_header{serial = 0} end);
+broken(name, Message) ->
+    ?LET(
+        {Code, Name},
+        union([
+            {?FIELD_INTERFACE, invalid_interface_name()},
+            {?FIELD_ERROR_NAME, invalid_interface_name()},
+            {?FIELD_MEMBER, invalid_member_name()},
+            {?FIELD_DESTINATION, invalid_bus_name()},
+            {?FIELD_SENDER, invalid_bus_name()}
+        ]),
+        with_field({Code, #dbus_variant{type = string, value = Name}}, Message)
+    );
+broken(value, Message) ->
+    ?LET(
+        {Type, Value},
+        union([
+            {string, invalid_string()},
+            {object_path, invalid_object_path()},
+            %% Its length is one byte.
+            {signature, ?SUCHTHAT(Sig, invalid_signature(), byte_size(Sig) < 256)}
+        ]),
+        union([
+            with_body(Type, Value, Message),
+            with_body(variant, #dbus_variant{type = Type, value = Value}, Message),
+            with_body({array, {struct, [byte, Type]}}, [{1, Value}], Message),
+            with_body({dict, Type, byte}, #{Value => 1}, Message),
+            with_body({dict, byte, Type}, #{1 => Value}, Message),
+            with_field({255, #dbus_variant{type = Type, value = Value}}, Message)
+        ])
+    );
+broken(depth, Message) ->
+    ?LET(
+        Count,
+        integer(?MAX_DEPTH + 1, ?MAX_DEPTH + 8),
+        with_body(
+            variant,
+            lists:foldl(
+                fun(_, Value) -> #dbus_variant{type = variant, value = Value} end,
+                #dbus_variant{type = byte, value = 1},
+                lists:seq(2, Count)
+            ),
+            Message
+        )
+    );
+broken(missing_field, #dbus_message{header = #dbus_header{type = Type}} = Message) ->
+    ?LET(
+        Code,
+        union(required_fields(Type)),
+        in_fields(Message, fun(Fields) -> lists:keydelete(Code, 1, Fields) end)
+    );
+broken(repeated_field, #dbus_message{header = #dbus_header{type = Type}} = Message) ->
+    ?LET(
+        Code,
+        union(required_fields(Type)),
+        ?LET(Field, field(Code), in_fields(Message, fun(Fields) -> Fields ++ [Field] end))
+    );
+broken(field_type, Message) ->
+    %% No field is a double.
+    ?LET(
+        Code,
+        integer(?FIELD_PATH, ?FIELD_SENDER),
+        with_field({Code, #dbus_variant{type = double, value = 1.0}}, Message)
+    );
+broken(field_code, Message) ->
+    with_field({?FIELD_INVALID, #dbus_variant{type = byte, value = 1}}, Message).
+
+in_header(#dbus_message{header = Header} = Message, Change) ->
+    Message#dbus_message{header = Change(Header)}.
+
+in_fields(Message, Change) ->
+    in_header(Message, fun(#dbus_header{fields = Fields} = Header) ->
+        Header#dbus_header{fields = Change(Fields)}
+    end).
+
+with_field({Code, _Value} = Field, Message) ->
+    in_fields(Message, fun(Fields) -> lists:keystore(Code, 1, Fields, Field) end).
+
+with_body(Type, Value, Message) ->
+    Message#dbus_message{body_sig = [Type], body = [Value]}.
 
 %% The fields that the type requires, some of the others, and unknown ones.
 fields(Type) ->

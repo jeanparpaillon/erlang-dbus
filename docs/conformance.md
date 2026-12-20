@@ -125,6 +125,12 @@ best of 30 runs, with a prototype of these checks:
 The limits on sizes are compared in `unmarshal_header/1`, before anything is buffered for the
 message.
 
+The depth is counted as libdbus does: an array that is empty, or whose items are all of one
+width, is not a level. A bus lets such a message through, and refusing it would close the
+connection of whoever it is for.
+
+A unique name of one element, as `:1`, is refused, as GLib and sd-bus do. libdbus takes it.
+
 Two things are accepted, on purpose:
 
 - the reserved path and interface `org.freedesktop.DBus.Local`: the specification says that

@@ -75,6 +75,9 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 %% "2 to the 27th power", header included -- Message Format.
 -define(MAX_MESSAGE_LENGTH, 134217728).
 
+%% How much of a value that is not valid is in the reason of the error.
+-define(EXCERPT_LENGTH, 64).
+
 %% "Implementations should not send messages with this path", nor with this interface
 %% -- Header Fields. They are for what a library tells its own process.
 -define(RESERVED_PATH, <<"/org/freedesktop/DBus/Local">>).
@@ -105,6 +108,8 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     | {message_too_long, pos_integer()}
     | {marshaling, dbus_type(), binary()}
     | {unmarshaling, dbus_type(), binary()}
+    | {array_too_long, pos_integer()}
+    | too_deep
     | {dbus_parse_error, term()}
     | {bad_type_code, integer()}
     | {bad_signature, signature_error()}
@@ -225,9 +230,20 @@ Returns:
 - `more`: not one message is complete yet. The length of a message is in its
   first 16 bytes, so this is said of bytes that are missing from it, and never of
   a message that is all here.
-- `{error, error()}`: a message that does not decode. One whose body is not what
-  its signature says is `body_parse_error`, and waiting for more bytes would not
-  mend it.
+- `{error, error()}`: the first message is not valid, or does not decode. Waiting
+  for more bytes would not mend it.
+
+When valid messages come before one that is not, they are returned, and the bytes
+after them start with the one that is not. Decoding those gives the error.
+
+What the specification does not allow in a message is refused, as it is by
+`marshal_message/1`: a type or a serial of 0, a string, a path, a signature or a name
+that is not valid, a header field missing, given twice or of the wrong type, containers
+nested deeper than 64, an array over 64 MiB and a message over 128 MiB. The sizes of the
+message are read in its first 16 bytes, so that one too long is never waited for.
+
+Two things are accepted that are not sent: the path and the interface
+`org.freedesktop.DBus.Local`, and a key given twice in a dict, whose last value is kept.
 """.
 -spec unmarshal_data(binary()) ->
     {ok, Msgs :: [dbus_message()], Rest :: binary()}
@@ -261,12 +277,7 @@ the queue for it.
     | {error, error()}
     | more.
 unmarshal_data(Data, Fds) ->
-    try
-        unmarshal_data(Data, Fds, [])
-    catch
-        error:Err ->
-            {error, Err}
-    end.
+    unmarshal_data(Data, Fds, []).
 
 -doc """
 Decode the arguments of a body a second time, with the type of each variant.
@@ -770,22 +781,31 @@ check_depth(_ADepth, _PDepth) ->
 %%%
 %%% Private unmarshaling
 %%%
-unmarshal_data(<<>>, _Fds, []) ->
-    more;
-unmarshal_data(<<>>, Fds, Acc) ->
-    {ok, lists:reverse(Acc), <<>>, Fds};
+%% What comes before an invalid message is delivered: it was valid when it was sent, and
+%% nothing after it changes that. So the invalid one is left in the rest, to be the error
+%% of the next call.
 unmarshal_data(Data, Fds, Acc) ->
     try unmarshal_message(Data, Fds) of
         {ok, #dbus_message{} = Msg, Rest, Fds1} ->
             unmarshal_data(Rest, Fds1, [Msg | Acc]);
-        more when [] =:= Acc ->
+        more when Acc =:= [] ->
             more;
         more ->
             {ok, lists:reverse(Acc), Data, Fds}
     catch
-        {'EXIT', Err} ->
-            error({dbus_parse_error, Err})
+        error:Reason when Acc =:= [] ->
+            {error, parse_error(Reason)};
+        error:_Reason ->
+            {ok, lists:reverse(Acc), Data, Fds}
     end.
+
+%% Padding that is not zero, or a string without its nul byte, is a match that fails, and
+%% its reason has all the bytes that are left. It is logged when the connection stops,
+%% where a few megabytes take all the memory there is: a peer must not choose that.
+parse_error({Failed, _Data}) when Failed =:= badmatch; Failed =:= case_clause ->
+    dbus_parse_error;
+parse_error(Reason) ->
+    Reason.
 
 unmarshal_message(<<>>, _Fds) ->
     more;
@@ -793,17 +813,17 @@ unmarshal_message(Data, Fds) when is_binary(Data) ->
     case unmarshal_header(Data) of
         more ->
             more;
-        {ok, #dbus_header{endian = Endian, type = MsgType} = Header, BodyBin, Rest} ->
+        {ok, #dbus_header{endian = Endian} = Header, BodyBin, Rest} ->
             case take_fds(Header, Fds) of
                 more ->
                     more;
                 {MsgFds, Fds1} ->
                     Msg = #dbus_message{header = Header, fds = MsgFds},
-                    unmarshal_message_body(Msg, MsgType, BodyBin, Endian, Rest, Fds1)
+                    unmarshal_message_body(Msg, BodyBin, Endian, Rest, Fds1)
             end
     end.
 
-unmarshal_message_body(#dbus_message{header = Header} = Msg, MsgType, BodyBin, Endian, Rest, Fds) ->
+unmarshal_message_body(#dbus_message{header = Header} = Msg, BodyBin, Endian, Rest, Fds) ->
     case dbus_message:find_field(?FIELD_SIGNATURE, Header) of
         undefined ->
             case BodyBin of
@@ -811,13 +831,9 @@ unmarshal_message_body(#dbus_message{header = Header} = Msg, MsgType, BodyBin, E
                 _ -> error(body_parse_error)
             end;
         Signature ->
-            case unmarshal_body(MsgType, Signature, BodyBin, Endian) of
-                {ok, Body} ->
-                    BodyBin1 = typed_bytes(Body, Signature, BodyBin),
-                    {ok, Msg#dbus_message{body = Body, body_bin = BodyBin1}, Rest, Fds};
-                {error, Err} ->
-                    error(Err)
-            end
+            Body = unmarshal_body(Signature, BodyBin, Endian),
+            BodyBin1 = typed_bytes(Body, Signature, BodyBin),
+            {ok, Msg#dbus_message{body = Body, body_bin = BodyBin1}, Rest, Fds}
     end.
 
 %% The bytes to keep for `unmarshal_typed_args/3'. `v' is the type code of a
@@ -839,16 +855,14 @@ take_fds(Header, Fds) ->
     case dbus_message:find_field(?FIELD_UNIX_FDS, Header) of
         undefined ->
             {[], Fds};
-        N when is_integer(N), N > ?MAX_UNIX_FDS ->
+        N when N > ?MAX_UNIX_FDS ->
             error({too_many_fds, N});
-        N when is_integer(N), N >= 0 ->
+        N ->
             case length(Fds) >= N of
                 true -> lists:split(N, Fds);
                 %% Byte-complete, descriptors still in flight.
                 false -> more
-            end;
-        N ->
-            error({unmarshaling, unix_fd, N})
+            end
     end.
 
 %% `UNIX_FDS' is synthesised from `#dbus_message.fds', the way `SIGNATURE' is
@@ -860,25 +874,16 @@ unix_fds_field(#dbus_header{fields = Fields} = Header, Fds) ->
     Field = {?FIELD_UNIX_FDS, #dbus_variant{type = uint32, value = length(Fds)}},
     Header#dbus_header{fields = [Field | Fields]}.
 
-%% `BodyBin' is the whole body, so neither `more' below is the caller's to see:
-%% a signature that is cut short stays so, and a value that wants more bytes than
-%% the body has does not fit it.
-unmarshal_body(?TYPE_INVALID, _, _, _) ->
-    {ok, undefined};
-unmarshal_body(_, SigBin, BodyBin, Endian) ->
-    case unmarshal_signature(SigBin) of
-        {error, _} = Err ->
-            Err;
-        {ok, Sig} ->
-            case unmarshal_tuple(Sig, BodyBin, Endian) of
-                more -> {error, body_parse_error};
-                {ok, {}, <<>>, _Pos} -> {ok, undefined};
-                {ok, {Body}, <<>>, _Pos} -> {ok, Body};
-                {ok, Body, <<>>, _Pos} -> {ok, Body};
-                {ok, _Body, _, _} -> {error, body_parse_error}
-            end;
-        more ->
-            {error, body_parse_error}
+%% `BodyBin' is the whole body, so `more' is not the caller's to see: a value that wants
+%% more bytes than the body has does not fit it. The signature is that of a header which
+%% was checked.
+unmarshal_body(SigBin, BodyBin, Endian) ->
+    {ok, Sig} = unmarshal_signature(SigBin),
+    case unmarshal_tuple(Sig, BodyBin, Endian) of
+        {ok, {}, <<>>, _Pos} -> undefined;
+        {ok, {Body}, <<>>, _Pos} -> Body;
+        {ok, Body, <<>>, _Pos} -> Body;
+        _ShortOrLong -> error(body_parse_error)
     end.
 
 %% Whether a message is complete is decided here and nowhere else, from its
@@ -916,21 +921,41 @@ unmarshal_header(_Data) ->
 %% `Len' does not count the padding that takes the header to a multiple of 8.
 %% The fields are cut out with their length word, which is where their array
 %% starts: at 12, the position their alignment is counted from.
-unmarshal_header_fields(Bin, Len, #dbus_header{endian = Endian, size = Size} = Header) ->
+unmarshal_header_fields(_Bin, _Len, #dbus_header{type = ?TYPE_INVALID}) ->
+    error(invalid_type);
+unmarshal_header_fields(_Bin, _Len, #dbus_header{serial = 0}) ->
+    error(invalid_serial);
+unmarshal_header_fields(_Bin, Len, _Header) when Len > ?MAX_ARRAY_LENGTH ->
+    error({array_too_long, Len});
+unmarshal_header_fields(Bin, Len, #dbus_header{size = Size} = Header) ->
     Pad = pad(8, 16 + Len),
+    case 16 + Len + Pad div 8 + Size of
+        Total when Total > ?MAX_MESSAGE_LENGTH -> error({message_too_long, Total});
+        Total when byte_size(Bin) < Total -> more;
+        _Total -> unmarshal_header_fields(Bin, Len, Pad, Header)
+    end.
+
+unmarshal_header_fields(Bin, Len, Pad, #dbus_header{endian = Endian, size = Size} = Header) ->
     ArraySize = 4 + Len,
     case Bin of
-        _ when byte_size(Bin) < 16 + Len + Pad div 8 + Size ->
-            more;
         <<_:12/binary, Array:ArraySize/binary, 0:Pad, Body:Size/binary, Rest/binary>> ->
-            case unmarshal({array, {struct, [byte, variant]}}, Array, 12, Endian) of
+            case unmarshal({array, {struct, [byte, variant]}}, Array, 12, Endian, outer, 0) of
                 {ok, Fields, <<>>, _Pos} ->
-                    {ok, Header#dbus_header{fields = Fields}, Body, Rest};
+                    Fields1 = received_fields(Header#dbus_header.type, Fields),
+                    {ok, Header#dbus_header{fields = Fields1}, Body, Rest};
                 more ->
                     error(bad_header)
             end;
         _ ->
             error(bad_header)
+    end.
+
+%% The fields as the rest of the library reads them, without the types that they were
+%% checked with.
+received_fields(Type, Fields) ->
+    case dbus_valid:header(Type, Fields) of
+        ok -> [{Code, Value} || {Code, #dbus_variant{value = Value}} <- Fields];
+        {error, Reason} -> error(Reason)
     end.
 
 %% The signature of a variant, which the specification restricts to a single
@@ -947,85 +972,87 @@ unmarshal_single_type(Bin) when is_binary(Bin) ->
         {error, Err} -> error(Err)
     end.
 
-%% What a variant decodes to is the last argument of `unmarshal/5': its bare
-%% value, or the `#dbus_variant{}' that says its type too. Only the containers
-%% pass it on, since nothing else holds a variant.
+%% `Variants' is what a variant decodes to: its `bare' value, or the `#dbus_variant{}'
+%% that says its type too when they are `typed'. With `outer' only those that are in no
+%% other are typed: the fields of a header are checked with their types, and what they
+%% hold is given as it is in a body.
+%%
+%% `Depth' is how many containers the value is in, as it is for `marshal/4'. Only the
+%% containers pass the two on.
 unmarshal(Type, Data, Pos, Endian) ->
-    unmarshal(Type, Data, Pos, Endian, bare).
+    unmarshal(Type, Data, Pos, Endian, bare, 0).
 
-unmarshal(_, <<>>, _, _, _Variants) ->
+unmarshal(_, <<>>, _, _, _Variants, _Depth) ->
     more;
-unmarshal(byte, Data, Pos, _, _Variants) ->
+unmarshal(byte, Data, Pos, _, _Variants, _Depth) ->
     <<Value:8, Data1/binary>> = Data,
     {ok, Value, Data1, Pos + 1};
-unmarshal(boolean, Data, Pos, Endian, _Variants) ->
+unmarshal(boolean, Data, Pos, Endian, _Variants, _Depth) ->
     case unmarshal(uint32, Data, Pos, Endian) of
         more -> more;
         {ok, 1, Data1, Pos1} -> {ok, true, Data1, Pos1};
         {ok, 0, Data1, Pos1} -> {ok, false, Data1, Pos1};
-        {ok, _, _, _} -> error({unmarshaling, boolean, Data})
+        {ok, _, _, _} -> error({unmarshaling, boolean, excerpt(Data)})
     end;
-unmarshal(uint16, Data, Pos, Endian, _Variants) ->
+unmarshal(uint16, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_uint(2, Data, Pos, Endian);
-unmarshal(uint32, Data, Pos, Endian, _Variants) ->
+unmarshal(uint32, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_uint(4, Data, Pos, Endian);
-unmarshal(uint64, Data, Pos, Endian, _Variants) ->
+unmarshal(uint64, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_uint(8, Data, Pos, Endian);
-unmarshal(int16, Data, Pos, Endian, _Variants) ->
+unmarshal(int16, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_int(2, Data, Pos, Endian);
-unmarshal(int32, Data, Pos, Endian, _Variants) ->
+unmarshal(int32, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_int(4, Data, Pos, Endian);
-unmarshal(int64, Data, Pos, Endian, _Variants) ->
+unmarshal(int64, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_int(8, Data, Pos, Endian);
-unmarshal(double, Data, Pos, Endian, _Variants) ->
+unmarshal(double, Data, Pos, Endian, _Variants, _Depth) ->
     case unmarshal_uint(8, Data, Pos, Endian) of
         more -> more;
         {ok, Bits, Data1, Pos1} -> {ok, unmarshal_double(Bits), Data1, Pos1}
     end;
-unmarshal(unix_fd, Data, Pos, Endian, _Variants) ->
+unmarshal(unix_fd, Data, Pos, Endian, _Variants, _Depth) ->
     unmarshal_uint(4, Data, Pos, Endian);
-unmarshal(signature, Data, Pos, Endian, _Variants) ->
-    unmarshal_string(byte, Data, Pos, Endian);
-unmarshal(string, Data, Pos, Endian, _Variants) ->
-    unmarshal_string(uint32, Data, Pos, Endian);
-unmarshal(object_path, Data, Pos, Endian, _Variants) ->
-    unmarshal_string(uint32, Data, Pos, Endian);
-unmarshal({array, SubType}, Data, Pos, Endian, Variants) ->
+unmarshal(signature, Data, Pos, Endian, _Variants, _Depth) ->
+    valid(signature, unmarshal_string(byte, Data, Pos, Endian));
+unmarshal(string, Data, Pos, Endian, _Variants, _Depth) ->
+    valid(string, unmarshal_string(uint32, Data, Pos, Endian));
+unmarshal(object_path, Data, Pos, Endian, _Variants, _Depth) ->
+    valid(object_path, unmarshal_string(uint32, Data, Pos, Endian));
+unmarshal({array, SubType}, Data, Pos, Endian, Variants, Depth) ->
     case unmarshal(uint32, Data, Pos, Endian) of
         more ->
             more;
         {ok, Length, Rest, NewPos} ->
-            unmarshal_array(SubType, Length, Rest, NewPos, Endian, Variants)
+            unmarshal_array(SubType, Length, Rest, NewPos, Endian, Variants, Depth)
     end;
 %% Aligned to 8, which says where a struct starts and not how long it is: one
 %% byte is a whole `(y)'.
-unmarshal({struct, SubTypes}, Data, Pos, Endian, Variants) ->
+unmarshal({struct, SubTypes}, Data, Pos, Endian, Variants, Depth) ->
     Pad = pad(8, Pos),
     case Data of
         _ when byte_size(Data) < Pad div 8 ->
             more;
         <<0:Pad, Data1/binary>> ->
-            case unmarshal_struct(SubTypes, Data1, Pos + Pad div 8, Endian, Variants) of
+            Pos1 = Pos + Pad div 8,
+            case unmarshal_struct(SubTypes, Data1, [], Pos1, Endian, Variants, inside(Depth)) of
                 more ->
                     more;
                 {ok, Res, Data2, Pos2} ->
                     {ok, list_to_tuple(Res), Data2, Pos2}
             end
     end;
-unmarshal({dict, KeyType, ValueType}, Data, Pos, Endian, Variants) ->
-    case unmarshal(uint32, Data, Pos, Endian) of
-        more ->
-            more;
-        {ok, Length, Data1, Pos1} ->
-            case unmarshal_dict(KeyType, ValueType, Length, Data1, Pos1, Endian, Variants) of
-                more ->
-                    more;
-                {ok, Res, Data2, Pos2} ->
-                    {ok, Res, Data2, Pos2}
-            end
+%% An array of entries, which nest as structs do. The last value of a key given twice is
+%% kept: an implementation is "not required to reject" it.
+unmarshal({dict, KeyType, ValueType}, Data, Pos, Endian, Variants, Depth) ->
+    Entries = {array, {struct, [KeyType, ValueType]}},
+    case unmarshal(Entries, Data, Pos, Endian, Variants, Depth) of
+        more -> more;
+        {ok, KVs, Data1, Pos1} -> {ok, maps:from_list(KVs), Data1, Pos1}
     end;
-unmarshal(variant, Data, Pos, Endian, Variants) ->
-    case unmarshal(signature, Data, Pos, Endian) of
+unmarshal(variant, Data, Pos, Endian, Variants, Depth) ->
+    %% Not checked as a value of type `signature' is: this one is a single type.
+    case unmarshal_string(byte, Data, Pos, Endian) of
         more ->
             more;
         {ok, _, <<>>, _} ->
@@ -1035,7 +1062,7 @@ unmarshal(variant, Data, Pos, Endian, Variants) ->
                 more ->
                     more;
                 {ok, Type} ->
-                    case unmarshal(Type, Data1, Pos1, Endian, Variants) of
+                    case unmarshal(Type, Data1, Pos1, Endian, inner(Variants), inside(Depth)) of
                         more ->
                             more;
                         {ok, Value, Data2, Pos2} ->
@@ -1045,7 +1072,48 @@ unmarshal(variant, Data, Pos, Endian, Variants) ->
     end.
 
 variant(bare, _Type, Value) -> Value;
-variant(typed, Type, Value) -> #dbus_variant{type = Type, value = Value}.
+variant(_Typed, Type, Value) -> #dbus_variant{type = Type, value = Value}.
+
+inner(outer) -> bare;
+inner(Variants) -> Variants.
+
+%% One container more, for the values that are in it. A value may be in 64 ("Marshalling
+%% containers"), and is refused in one more.
+inside(Depth) when Depth < ?MAX_DEPTH -> Depth + 1;
+inside(_Depth) -> error(too_deep).
+
+%% An array that is empty, or whose items are all of one width, is not counted, though
+%% `marshal/4' counts it: libdbus does not look into it, so a bus lets such a message
+%% through, and to refuse it would close the connection of whoever the bus sends it to.
+inside_array(_SubType, 0, Depth) ->
+    Depth;
+inside_array(SubType, _Length, Depth) when
+    is_atom(SubType),
+    SubType =/= string,
+    SubType =/= object_path,
+    SubType =/= signature,
+    SubType =/= variant
+->
+    Depth;
+inside_array(_SubType, _Length, Depth) ->
+    inside(Depth).
+
+%% The reason has the start of the value only: the connection stops with it, which is
+%% logged, and the peer chooses how long the value is.
+valid(Type, {ok, Value, _Data, _Pos} = Decoded) ->
+    case is_valid(Type, Value) of
+        true -> Decoded;
+        false -> error({unmarshaling, Type, excerpt(Value)})
+    end;
+valid(_Type, more) ->
+    more.
+
+excerpt(Value) ->
+    binary:copy(binary:part(Value, 0, min(byte_size(Value), ?EXCERPT_LENGTH))).
+
+is_valid(string, Value) -> dbus_valid:string(Value);
+is_valid(object_path, Value) -> dbus_valid:object_path(Value);
+is_valid(signature, Value) -> dbus_valid:signature(Value).
 
 unmarshal_uint(Len, Data, _, _) when is_integer(Len) andalso byte_size(Data) < Len ->
     more;
@@ -1236,69 +1304,41 @@ type_code(_C) -> error.
 basic_type_code($v) -> error;
 basic_type_code(C) -> type_code(C).
 
-unmarshal_struct(SubTypes, Data, Pos, Endian, Variants) ->
-    unmarshal_struct(SubTypes, Data, [], Pos, Endian, Variants).
-
-unmarshal_struct([], Data, Acc, Pos, _, _) ->
+unmarshal_struct([], Data, Acc, Pos, _, _, _) ->
     {ok, lists:reverse(Acc), Data, Pos};
-unmarshal_struct([SubType | S], Data, Acc, Pos, Endian, Variants) ->
-    case unmarshal(SubType, Data, Pos, Endian, Variants) of
+unmarshal_struct([SubType | S], Data, Acc, Pos, Endian, Variants, Depth) ->
+    case unmarshal(SubType, Data, Pos, Endian, Variants, Depth) of
         more ->
             more;
         {ok, Value, Data1, Pos1} ->
-            unmarshal_struct(S, Data1, [Value | Acc], Pos1, Endian, Variants)
+            unmarshal_struct(S, Data1, [Value | Acc], Pos1, Endian, Variants, Depth)
     end.
 
-unmarshal_dict(KeyType, ValueType, Length, Data, Pos, Endian, Variants) ->
-    SubType = {struct, [KeyType, ValueType]},
+unmarshal_array(_SubType, Length, _Data, _Pos, _, _, _) when Length > ?MAX_ARRAY_LENGTH ->
+    error({array_too_long, Length});
+unmarshal_array(SubType, Length, Data, Pos, Endian, Variants, Depth) ->
     Pad = pad(padding(SubType), Pos),
     case byte_size(Data) < Pad / 8 of
         true ->
             more;
         false ->
             <<0:Pad, Rest/binary>> = Data,
-            NewPos = Pos + Pad div 8,
-            unmarshal_dict(KeyType, ValueType, Length, Rest, #{}, NewPos, Endian, Variants)
+            First = Pos + Pad div 8,
+            Depth1 = inside_array(SubType, Length, Depth),
+            unmarshal_items(SubType, Length, Rest, [], First, Endian, Variants, Depth1)
     end.
 
-unmarshal_dict(_KeyType, _ValueType, 0, Data, Acc, Pos, _, _) ->
-    {ok, Acc, Data, Pos};
-unmarshal_dict(KeyType, ValueType, Length, Data, Acc, Pos, Endian, Variants) when
-    is_integer(Length), Length > 0
-->
-    SubType = {struct, [KeyType, ValueType]},
-    case unmarshal(SubType, Data, Pos, Endian, Variants) of
-        more ->
-            more;
-        {ok, {Key, Value}, Data1, Pos1} ->
-            Size = Pos1 - Pos,
-            unmarshal_dict(
-                KeyType, ValueType, Length - Size, Data1, Acc#{Key => Value}, Pos1, Endian, Variants
-            )
-    end.
-
-unmarshal_array(SubType, Length, Data, Pos, Endian, Variants) ->
-    Pad = pad(padding(SubType), Pos),
-    case byte_size(Data) < Pad / 8 of
-        true ->
-            more;
-        false ->
-            <<0:Pad, Rest/binary>> = Data,
-            NewPos = Pos + Pad div 8,
-            unmarshal_array(SubType, Length, Rest, [], NewPos, Endian, Variants)
-    end.
-
-unmarshal_array(_SubType, 0, Data, Acc, Pos, _, _) ->
+unmarshal_items(_SubType, 0, Data, Acc, Pos, _, _, _) ->
     {ok, lists:reverse(Acc), Data, Pos};
-unmarshal_array(SubType, Length, Data, Acc, Pos, Endian, Variants) when
+unmarshal_items(SubType, Length, Data, Acc, Pos, Endian, Variants, Depth) when
     is_integer(Length), Length > 0
 ->
-    case unmarshal(SubType, Data, Pos, Endian, Variants) of
+    case unmarshal(SubType, Data, Pos, Endian, Variants, Depth) of
         more ->
             more;
         {ok, Value, Data1, Pos1} ->
-            Size = Pos1 - Pos,
-            unmarshal_array(SubType, Length - Size, Data1, [Value | Acc], Pos1, Endian, Variants)
+            Left = Length - (Pos1 - Pos),
+            unmarshal_items(SubType, Left, Data1, [Value | Acc], Pos1, Endian, Variants, Depth)
     end.
 
 unmarshal_tuple(Types, Data, Endian) ->
@@ -1310,7 +1350,7 @@ unmarshal_tuple(Types, Data, Endian, Variants) when is_list(Types), is_binary(Da
 unmarshal_tuple([], Rest, Acc, Pos, _, _) ->
     {ok, list_to_tuple(lists:reverse(Acc)), Rest, Pos};
 unmarshal_tuple([Type | T], Data, Acc, Pos, Endian, Variants) ->
-    case unmarshal(Type, Data, Pos, Endian, Variants) of
+    case unmarshal(Type, Data, Pos, Endian, Variants, 0) of
         more ->
             more;
         {ok, Value, Rest, Pos1} ->
@@ -1762,7 +1802,6 @@ body_off_its_signature_test_() ->
             {"a string longer than the body", <<"s">>, <<100:32/little, "abc", 0>>},
             {"an array longer than the body", <<"ay">>, <<100:32/little, 1, 2>>},
             {"padding and no struct", <<"y(y)">>, <<1, 0:8>>},
-            {"a signature cut short", <<"a">>, <<0:32>>},
             {"a variant whose signature is cut short", <<"v">>, <<1, "a", 0, 0:8, 0:32>>},
             {"bytes left over", <<"y">>, <<1, 2>>}
         ]
@@ -2047,6 +2086,812 @@ forbidden_type_test_() ->
             {{dict, {array, byte}, string}, {bad_dict_key, {array, byte}}},
             {{struct, [{dict, {struct, [byte]}, byte}]}, {bad_dict_key, {struct, [byte]}}}
         ]
+    ].
+
+%%% What is not accepted.
+%%%
+%%% The messages were made from the specification, one rule broken in each, and the
+%%% verdict is that of `dbus_message_demarshal' of libdbus 1.16, the reference
+%%% implementation. It is not needed to run the tests.
+
+%% Where the answer is another one, on purpose.
+%%
+%% The reserved path and interface are not to be sent, which says nothing of who
+%% receives them. And "bus names must contain at least one '.'", the unique ones too:
+%% GLib and sd-bus refuse `:1' as well.
+-define(UNLIKE_LIBDBUS, [
+    {"the reserved path", accepted},
+    {"the reserved interface", accepted},
+    {"destination: :1", refused}
+]).
+
+verdict_of_libdbus_test_() ->
+    [
+        {Name, fun() ->
+            Bin = iolist_to_binary([piece(Piece) || Piece <- Pieces]),
+            Expected = proplists:get_value(Name, ?UNLIKE_LIBDBUS, Verdict),
+            ?assertEqual(Expected, verdict(unmarshal_data(Bin))),
+            %% Alone or not, it is never waited for, and takes nothing from the others.
+            Before = wire_message(<<>>, <<>>, <<>>),
+            case {Expected, unmarshal_data(<<Before/binary, Bin/binary>>)} of
+                {accepted, Answer} -> ?assertMatch({ok, [_, _], <<>>}, Answer);
+                {refused, Answer} -> ?assertMatch({ok, [_], Bin}, Answer)
+            end
+        end}
+     || {Name, Verdict, Pieces} <- libdbus_messages()
+    ].
+
+verdict({ok, [_], <<>>}) -> accepted;
+verdict({error, _Reason}) -> refused.
+
+piece({Times, Hex}) -> binary:copy(binary:decode_hex(Hex), Times);
+piece(Hex) -> binary:decode_hex(Hex).
+
+%% The sizes are read in the first 16 bytes, which are all there is here. libdbus says the
+%% same of the size of a message (`dbus_message_demarshal_bytes_needed'), and waits for
+%% the fields.
+size_of_a_message_test_() ->
+    MaxFields = 1 bsl 26,
+    MaxTotal = 1 bsl 27,
+    Fixed = fun
+        ($l, Fields, Body) ->
+            <<$l, 4, 0, 1, Body:32/little, 1:32/little, Fields:32/little>>;
+        ($B, Fields, Body) ->
+            <<$B, 4, 0, 1, Body:32/big, 1:32/big, Fields:32/big>>
+    end,
+    [
+        [
+            ?_assertEqual(more, unmarshal_data(Fixed(Endian, MaxFields, 0))),
+            ?_assertEqual(
+                {error, {array_too_long, MaxFields + 1}},
+                unmarshal_data(Fixed(Endian, MaxFields + 1, 0))
+            ),
+            ?_assertEqual(more, unmarshal_data(Fixed(Endian, 0, MaxTotal - 16))),
+            ?_assertEqual(
+                {error, {message_too_long, MaxTotal + 1}},
+                unmarshal_data(Fixed(Endian, 0, MaxTotal - 15))
+            ),
+            ?_assertMatch(
+                {error, {message_too_long, _}}, unmarshal_data(Fixed(Endian, 0, MaxTotal))
+            ),
+            %% The padding after the fields is of the header, and counts.
+            ?_assertEqual(more, unmarshal_data(Fixed(Endian, 1, MaxTotal - 24))),
+            ?_assertEqual(
+                {error, {message_too_long, MaxTotal + 1}},
+                unmarshal_data(Fixed(Endian, 1, MaxTotal - 23))
+            )
+        ]
+     || Endian <- [$l, $B]
+    ].
+
+%% Neither is worth waiting for either.
+fixed_header_that_is_not_valid_test_() ->
+    [
+        ?_assertEqual({error, invalid_type}, unmarshal_data(<<$l, 0, 0, 1, 0:32, 1:32, 8:32>>)),
+        ?_assertEqual({error, invalid_serial}, unmarshal_data(<<$l, 4, 0, 1, 0:32, 0:32, 8:32>>))
+    ].
+
+%% An array says how long it is before its items, and is refused there.
+length_of_an_array_test_() ->
+    Max = 1 bsl 26,
+    [
+        ?_assertEqual(
+            {error, Reason}, unmarshal_data(wire_message(<<"ay">>, <<Length:32/little, 1>>, <<>>))
+        )
+     || {Length, Reason} <- [{Max, body_parse_error}, {Max + 1, {array_too_long, Max + 1}}]
+    ].
+
+%% The peer chooses how long a message is, and the reason of the error is logged. With the
+%% bytes that are left in it, 4 MiB took the VM down.
+reason_is_short_test_() ->
+    Long = binary:copy(<<255>>, 10000),
+    [
+        {Name, fun() ->
+            {error, Reason} = unmarshal_data(wire_message(SigBin, Body, <<>>)),
+            ?assertEqual(Expected, Reason)
+        end}
+     || {Name, SigBin, Body, Expected} <- [
+            {"a string that is not valid", <<"s">>, <<10000:32/little, Long/binary, 0>>,
+                {unmarshaling, string, binary:part(Long, 0, ?EXCERPT_LENGTH)}},
+            {"a boolean that is not one", <<"bay">>, <<2:32/little, Long/binary>>,
+                {unmarshaling, boolean, <<2:32/little, (binary:part(Long, 4, 60))/binary>>}},
+            {"a string without its nul byte", <<"say">>, <<1:32/little, "a", Long/binary>>,
+                dbus_parse_error},
+            {"padding before an integer", <<"yu">>, <<1, Long/binary>>, dbus_parse_error},
+            {"padding before a struct", <<"y(y)">>, <<1, Long/binary>>, dbus_parse_error}
+        ]
+    ].
+
+%% What a field holds is the same in a header as in a body: `find_field/2' gives no type,
+%% however deep.
+variant_in_a_header_field_test() ->
+    Field = <<200, 1, "v", 0, 1, "v", 0, 1, "y", 0, 7>>,
+    {ok, [Msg], <<>>} = unmarshal_data(wire_message(<<>>, <<>>, Field)),
+    ?assertEqual(7, dbus_message:find_field(200, Msg)).
+
+%% The name, the verdict, and the bytes. `{N, Bytes}' is N times the same ones.
+libdbus_messages() ->
+    [
+        {"a signal", accepted, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"type 0", refused, [
+            <<
+                "6c00000100000000010000002a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"an unknown type, without a field", accepted, [<<"6c050001000000000100000000000000">>]},
+        {"the last unknown type", accepted, [<<"6cff0001000000000100000000000000">>]},
+        {"serial 0", refused, [
+            <<
+                "6c04000100000000000000002a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"string: empty", accepted, [
+            <<
+                "6c04000105000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000000000000"
+                "00"
+            >>
+        ]},
+        {"string: two-byte character", accepted, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000003000000"
+                "68c3a900"
+            >>
+        ]},
+        {"string: noncharacter", accepted, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000003000000"
+                "efbfbf00"
+            >>
+        ]},
+        {"string: nul byte", refused, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000003000000"
+                "61006200"
+            >>
+        ]},
+        {"string: byte that begins no character", refused, [
+            <<
+                "6c04000106000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000001000000"
+                "ff00"
+            >>
+        ]},
+        {"string: character cut short", refused, [
+            <<
+                "6c04000107000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000002000000"
+                "68c300"
+            >>
+        ]},
+        {"string: surrogate", refused, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000003000000"
+                "eda08000"
+            >>
+        ]},
+        {"string: overlong form", refused, [
+            <<
+                "6c04000107000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000173000002000000"
+                "c0af00"
+            >>
+        ]},
+        {"path: /", accepted, [
+            <<
+                "6c04000106000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000001000000"
+                "2f00"
+            >>
+        ]},
+        {"path: /a_1/B", accepted, [
+            <<
+                "6c0400010b000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000006000000"
+                "2f615f312f4200"
+            >>
+        ]},
+        {"path: ", refused, [
+            <<
+                "6c04000105000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000000000000"
+                "00"
+            >>
+        ]},
+        {"path: a", refused, [
+            <<
+                "6c04000106000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000001000000"
+                "6100"
+            >>
+        ]},
+        {"path: /a/", refused, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000003000000"
+                "2f612f00"
+            >>
+        ]},
+        {"path: //a", refused, [
+            <<
+                "6c04000108000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000003000000"
+                "2f2f6100"
+            >>
+        ]},
+        {"path: /a-b", refused, [
+            <<
+                "6c04000109000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016f000004000000"
+                "2f612d6200"
+            >>
+        ]},
+        {"signature: ", accepted, [
+            <<
+                "6c04000102000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700016700000000"
+            >>
+        ]},
+        {"signature: a{sv}(ih)", accepted, [
+            <<
+                "6c0400010b000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000167000009617b73"
+                "767d2869682900"
+            >>
+        ]},
+        {"signature: a", refused, [
+            <<
+                "6c04000103000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670001670000016100"
+            >>
+        ]},
+        {"signature: ()", refused, [
+            <<
+                "6c04000104000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000167000002282900"
+            >>
+        ]},
+        {"signature: {sv}", refused, [
+            <<
+                "6c04000106000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670001670000047b7376"
+                "7d00"
+            >>
+        ]},
+        {"signature: z", refused, [
+            <<
+                "6c04000103000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670001670000017a00"
+            >>
+        ]},
+        {"a string that is not valid in a variant", refused, [
+            <<
+                "6c0400010a000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000176000001730000"
+                "01000000ff00"
+            >>
+        ]},
+        {"a string that is not valid as a key", refused, [
+            <<
+                "6c0400010f000000010000003b00000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670005617b73797d0000"
+                "00000000070000000000000001000000ff0001"
+            >>
+        ]},
+        {"a key given twice", accepted, [
+            <<
+                "6c04000112000000010000003b00000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670005617b79797d0000"
+                "000000000a0000000000000001010000000000000102"
+            >>
+        ]},
+        {"field code 0", refused, [
+            <<
+                "6c04000100000000010000003500000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000001790001000000"
+            >>
+        ]},
+        {"an unknown field, twice", accepted, [
+            <<
+                "6c04000100000000010000003d00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000c801790001000000c8017900"
+                "01000000"
+            >>
+        ]},
+        {"an unknown field that is not valid", refused, [
+            <<
+                "6c04000100000000010000003a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000c801730001000000ff000000"
+                "00000000"
+            >>
+        ]},
+        {"a field with no use for the type", accepted, [
+            <<
+                "6c04000100000000010000003800000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000501750001000000"
+            >>
+        ]},
+        {"a path of type STRING", refused, [
+            <<
+                "6c04000100000000010000002a00000001017300020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"an interface of type UINT32", refused, [
+            <<
+                "6c04000100000000010000002200000001016f00020000002f61000000000000020175000100"
+                "000003017300010000004300000000000000"
+            >>
+        ]},
+        {"a reply serial of type STRING", refused, [
+            <<"6c02000100000000010000000a00000005017300010000003100000000000000">>
+        ]},
+        {"a reply serial of type INT32", refused, [
+            <<"6c0200010000000001000000080000000501690001000000">>
+        ]},
+        {"a signature of type STRING", refused, [
+            <<
+                "6c04000100000000010000003900000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080173000000000000000000"
+                "00000000"
+            >>
+        ]},
+        {"a number of descriptors of type BYTE", refused, [
+            <<
+                "6c04000100000000010000003500000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000901790000000000"
+            >>
+        ]},
+        {"a member twice", refused, [
+            <<
+                "6c04000100000000010000003a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000030173000100000043000000"
+                "00000000"
+            >>
+        ]},
+        {"a destination twice", refused, [
+            <<
+                "6c04000100000000010000004d00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300040000003a312e31"
+                "0000000006017300040000003a312e3100000000"
+            >>
+        ]},
+        {"a call", accepted, [
+            <<
+                "6c01000100000000010000001a00000001016f00020000002f61000000000000030173000100"
+                "00004300000000000000"
+            >>
+        ]},
+        {"a call without a path", refused, [
+            <<"6c01000100000000010000000a00000003017300010000004300000000000000">>
+        ]},
+        {"a call without a member", refused, [
+            <<"6c01000100000000010000000b00000001016f00020000002f61000000000000">>
+        ]},
+        {"a signal without a path", refused, [
+            <<
+                "6c04000100000000010000001a0000000201730003000000612e620000000000030173000100"
+                "00004300000000000000"
+            >>
+        ]},
+        {"a signal without an interface", refused, [
+            <<
+                "6c04000100000000010000001a00000001016f00020000002f61000000000000030173000100"
+                "00004300000000000000"
+            >>
+        ]},
+        {"a signal without a member", refused, [
+            <<
+                "6c04000100000000010000001c00000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000"
+            >>
+        ]},
+        {"an error", accepted, [
+            <<
+                "6c0300010000000001000000180000000401730003000000612e620000000000050175000100"
+                "0000"
+            >>
+        ]},
+        {"an error without a name", refused, [
+            <<"6c0300010000000001000000080000000501750001000000">>
+        ]},
+        {"an error without a reply serial", refused, [
+            <<"6c03000100000000010000000c0000000401730003000000612e620000000000">>
+        ]},
+        {"a return", accepted, [<<"6c0200010000000001000000080000000501750001000000">>]},
+        {"a return without a reply serial", refused, [<<"6c020001000000000100000000000000">>]},
+        {"a reply to serial 0", refused, [<<"6c0200010000000001000000080000000501750000000000">>]},
+        {"a body without a signature", refused, [
+            <<
+                "6c04000101000000010000002a00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000001"
+            >>
+        ]},
+        {"a signature without a body", refused, [
+            <<
+                "6c04000100000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000801670001790000"
+            >>
+        ]},
+        {"a signature that is not valid", refused, [
+            <<
+                "6c04000104000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000080167000161000000000000"
+            >>
+        ]},
+        {"path of the header", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00030000002f612f0000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a_1.B", accepted, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000500"
+                "0000615f312e4200000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000100"
+                "0000610000000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a.1b", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000400"
+                "0000612e31620000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a-b.c", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000500"
+                "0000612d622e6300000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a..b", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000400"
+                "0000612e2e620000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: .a.b", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000400"
+                "00002e612e620000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: a.b.", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000400"
+                "0000612e622e0000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"interface: ", refused, [
+            <<
+                "6c04000100000000010000002a00000001016f00020000002f61000000000000020173000000"
+                "0000000000000000000003017300010000004300000000000000"
+            >>
+        ]},
+        {"member: a_1", accepted, [
+            <<
+                "6c04000100000000010000002c00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730003000000615f310000000000"
+            >>
+        ]},
+        {"member: 1a", refused, [
+            <<
+                "6c04000100000000010000002b00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300020000003161000000000000"
+            >>
+        ]},
+        {"member: a.b", refused, [
+            <<
+                "6c04000100000000010000002c00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730003000000612e620000000000"
+            >>
+        ]},
+        {"member: a-b", refused, [
+            <<
+                "6c04000100000000010000002c00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730003000000612d620000000000"
+            >>
+        ]},
+        {"member: ", refused, [
+            <<
+                "6c04000100000000010000002900000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300000000000000000000000000"
+            >>
+        ]},
+        {"error name: a.b_1", accepted, [
+            <<
+                "6c0300010000000001000000180000000401730005000000612e625f31000000050175000100"
+                "0000"
+            >>
+        ]},
+        {"error name: a", refused, [
+            <<
+                "6c03000100000000010000001800000004017300010000006100000000000000050175000100"
+                "0000"
+            >>
+        ]},
+        {"error name: a.1b", refused, [
+            <<
+                "6c0300010000000001000000180000000401730004000000612e316200000000050175000100"
+                "0000"
+            >>
+        ]},
+        {"error name: a-b.c", refused, [
+            <<
+                "6c0300010000000001000000180000000401730005000000612d622e63000000050175000100"
+                "0000"
+            >>
+        ]},
+        {"destination: a-b.c", accepted, [
+            <<
+                "6c04000100000000010000003e00000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000601730005000000612d622e"
+                "63000000"
+            >>
+        ]},
+        {"destination: :1.2", accepted, [
+            <<
+                "6c04000100000000010000003d00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300040000003a312e32"
+                "00000000"
+            >>
+        ]},
+        {"destination: :a.1b", accepted, [
+            <<
+                "6c04000100000000010000003e00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300050000003a612e31"
+                "62000000"
+            >>
+        ]},
+        {"destination: a", refused, [
+            <<
+                "6c04000100000000010000003a00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000060173000100000061000000"
+                "00000000"
+            >>
+        ]},
+        {"destination: a.1b", refused, [
+            <<
+                "6c04000100000000010000003d00000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000601730004000000612e3162"
+                "00000000"
+            >>
+        ]},
+        {"destination: :1.", refused, [
+            <<
+                "6c04000100000000010000003c00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300030000003a312e00"
+                "00000000"
+            >>
+        ]},
+        {"destination: ", refused, [
+            <<
+                "6c04000100000000010000003900000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000060173000000000000000000"
+                "00000000"
+            >>
+        ]},
+        {"destination: :1", accepted, [
+            <<
+                "6c04000100000000010000003b00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300020000003a310000"
+                "00000000"
+            >>
+        ]},
+        {"sender: org.freedesktop.DBus", accepted, [
+            <<
+                "6c04000100000000010000004d00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000007017300140000006f72672e"
+                "667265656465736b746f702e4442757300000000"
+            >>
+        ]},
+        {"sender: a b.c", refused, [
+            <<
+                "6c04000100000000010000003e00000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000007017300050000006120622e"
+                "63000000"
+            >>
+        ]},
+        {"an interface of 255 bytes", accepted, [
+            <<
+                "6c04000100000000010000002201000001016f00020000002f6100000000000002017300ff00"
+                "0000612e"
+            >>,
+            {253, <<"62">>},
+            <<"0003017300010000004300000000000000">>
+        ]},
+        {"a member of 255 bytes", accepted, [
+            <<
+                "6c04000100000000010000002801000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300ff000000"
+            >>,
+            {255, <<"61">>},
+            <<"00">>
+        ]},
+        {"an error name of 255 bytes", accepted, [
+            <<"6c03000100000000010000001001000004017300ff000000612e">>,
+            {253, <<"62">>},
+            <<"000501750001000000">>
+        ]},
+        {"a destination of 255 bytes", accepted, [
+            <<
+                "6c04000100000000010000003801000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000006017300ff000000612e"
+            >>,
+            {253, <<"62">>},
+            <<"00">>
+        ]},
+        {"an interface of 256 bytes", refused, [
+            <<
+                "6c04000100000000010000002a01000001016f00020000002f61000000000000020173000001"
+                "0000612e"
+            >>,
+            {254, <<"62">>},
+            <<"000000000000000003017300010000004300000000000000">>
+        ]},
+        {"a member of 256 bytes", refused, [
+            <<
+                "6c04000100000000010000002901000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730000010000"
+            >>,
+            {256, <<"61">>},
+            <<"0000000000000000">>
+        ]},
+        {"an error name of 256 bytes", refused, [
+            <<"6c0300010000000001000000180100000401730000010000612e">>,
+            {254, <<"62">>},
+            <<"00000000000000000501750001000000">>
+        ]},
+        {"a destination of 256 bytes", refused, [
+            <<
+                "6c04000100000000010000003901000001016f00020000002f61000000000000020173000300"
+                "0000612e620000000000030173000100000043000000000000000601730000010000612e"
+            >>,
+            {254, <<"62">>},
+            <<"0000000000000000">>
+        ]},
+        {"the reserved path", refused, [
+            <<
+                "6c04000100000000010000004200000001016f001b0000002f6f72672f667265656465736b74"
+                "6f702f444275732f4c6f63616c00000000000201730003000000612e62000000000003017300"
+                "010000004300000000000000"
+            >>
+        ]},
+        {"the reserved interface", refused, [
+            <<
+                "6c04000100000000010000004200000001016f00020000002f61000000000000020173001a00"
+                "00006f72672e667265656465736b746f702e444275732e4c6f63616c00000000000003017300"
+                "010000004300000000000000"
+            >>
+        ]},
+        {"64 variants", accepted, [
+            <<
+                "6c040001c1000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {63, <<"000176">>},
+            <<"0001790001">>
+        ]},
+        {"an empty array in 64 variants", accepted, [
+            <<
+                "6c040001c8000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {63, <<"000176">>},
+            <<"000261730000000000000000">>
+        ]},
+        {"an array of bytes in 64 variants", accepted, [
+            <<
+                "6c040001c9000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {63, <<"000176">>},
+            <<"00026179000000000100000001">>
+        ]},
+        {"65 variants", refused, [
+            <<
+                "6c040001c4000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {64, <<"000176">>},
+            <<"0001790001">>
+        ]},
+        {"an empty array in 65 variants", refused, [
+            <<
+                "6c040001c8000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {64, <<"000176">>},
+            <<"000261730000000000">>
+        ]},
+        {"an array of bytes in 65 variants", refused, [
+            <<
+                "6c040001c9000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {64, <<"000176">>},
+            <<"00026179000100000001">>
+        ]},
+        {"an array of strings in 63 variants", accepted, [
+            <<
+                "6c040001c9000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {62, <<"000176">>},
+            <<"00026173000000050000000000000000">>
+        ]},
+        {"a struct in 63 variants", accepted, [
+            <<
+                "6c040001c1000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {62, <<"000176">>},
+            <<"0003287929000001">>
+        ]},
+        {"an array of strings in 64 variants", refused, [
+            <<
+                "6c040001cd000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {63, <<"000176">>},
+            <<"0002617300000000050000000000000000">>
+        ]},
+        {"a struct in 64 variants", refused, [
+            <<
+                "6c040001c9000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {63, <<"000176">>},
+            <<"00032879290000000000000001">>
+        ]},
+        {"a dict in 62 variants", accepted, [
+            <<
+                "6c040001ca000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {61, <<"000176">>},
+            <<"0005617b79797d00000002000000000000000101">>
+        ]},
+        {"a header field of 62 variants", accepted, [
+            <<
+                "6c0400010000000001000000ec00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000c8"
+            >>,
+            {61, <<"017600">>},
+            <<"0179000100000000">>
+        ]},
+        {"a dict in 63 variants", refused, [
+            <<
+                "6c040001ca000000010000003700000001016f00020000002f61000000000000020173000300"
+                "0000612e6200000000000301730001000000430000000000000008016700017600"
+            >>,
+            {62, <<"000176">>},
+            <<"0005617b79797d00000000020000000101">>
+        ]},
+        {"a header field of 63 variants", refused, [
+            <<
+                "6c0400010000000001000000ef00000001016f00020000002f61000000000000020173000300"
+                "0000612e62000000000003017300010000004300000000000000c8"
+            >>,
+            {62, <<"017600">>},
+            <<"0179000100">>
+        ]}
     ].
 
 %%% Messages that GLib wrote, kept as bytes: the one oracle of whole messages that

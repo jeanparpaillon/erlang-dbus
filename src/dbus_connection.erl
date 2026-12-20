@@ -27,6 +27,11 @@ process's to send, with `reply/3` -- `dbus_method_return:build/3` for a result,
 A message of a type this library does not know is ignored, as the specification
 requires: nobody receives it, and the connection goes on.
 
+A message that breaks the specification ends the connection, which stops with
+`{unmarshal_error, Reason}`: a name, a path or a string that is not valid, a header field
+that is missing or is not of its type, a size or a depth over its limit. The messages
+received before it are delivered first. A bus lets no such message through.
+
 ## File descriptors
 
 A message received with `UNIX_FDS` descriptors carries them on
@@ -472,22 +477,7 @@ handle_info(
     {data, Data, Fds, From},
     #state{reader = From, acc = Acc, fds = Queue} = State
 ) ->
-    Bin = <<Acc/binary, Data/binary>>,
-    Queue1 = Queue ++ Fds,
-    case dbus_marshaller:unmarshal_data(Bin, Queue1) of
-        {ok, Messages, Rest, Queue2} ->
-            State1 = dispatch_messages(Messages, State),
-            {noreply, State1#state{acc = Rest, fds = Queue2}};
-        %% Either the bytes are short or the descriptors are: both are in
-        %% flight and the next `recv' completes the message.
-        more ->
-            {noreply, State#state{acc = Bin, fds = Queue1}};
-        {error, Reason} ->
-            %% Nothing was framed, so nothing claimed a descriptor: the whole
-            %% queue is undeliverable.
-            discard_fds(Queue1, {unmarshal_error, Reason}),
-            {stop, {unmarshal_error, Reason}, State#state{fds = []}}
-    end;
+    decode(<<Acc/binary, Data/binary>>, Queue ++ Fds, State);
 handle_info({'EXIT', Reader, Reason}, #state{reader = Reader} = State) ->
     {stop, {reader_exit, Reason}, State};
 %% An exporting process is gone, and what it served with it: its paths answer
@@ -618,6 +608,26 @@ handle_begin(
     },
     {ok, State1}.
 
+%% Every message that came, until what is left is the start of one, or no message. The
+%% valid ones before an invalid one come first, and are dispatched before its error is
+%% seen. "Any invalid protocol or spec violations should result in immediately dropping
+%% the connection" -- Invalid Protocol and Spec Extensions.
+decode(Bin, Queue, State) ->
+    case dbus_marshaller:unmarshal_data(Bin, Queue) of
+        {ok, Messages, Rest, Queue1} ->
+            decode(Rest, Queue1, dispatch_messages(Messages, State));
+        %% Either the bytes are short or the descriptors are: both are in
+        %% flight and the next `recv' completes the message.
+        more ->
+            {noreply, State#state{acc = Bin, fds = Queue}};
+        {error, Reason} ->
+            %% Nothing was framed, so nothing claimed a descriptor: what is in the
+            %% queue is undeliverable. The bytes are not kept in the state, which is
+            %% logged with the reason.
+            discard_fds(Queue, {unmarshal_error, Reason}),
+            {stop, {unmarshal_error, Reason}, State#state{acc = <<>>, fds = []}}
+    end.
+
 %% The state is threaded because dispatching may send: the reply to a call
 %% nobody serves takes a serial like any other message.
 dispatch_messages(Messages, State) ->
@@ -647,17 +657,8 @@ dispatch_message(#dbus_message{} = Message, State) ->
             State
     end.
 
-dispatch_return(Type, Message, State) ->
-    case dbus_message:find_field(?FIELD_REPLY_SERIAL, Message) of
-        undefined ->
-            ?LOG_WARNING("Received ~p carrying no reply serial: ~p", [Type, Message]),
-            discard_fds(Message#dbus_message.fds, no_reply_serial),
-            State;
-        Serial ->
-            dispatch_return(Type, Message, Serial, State)
-    end.
-
-dispatch_return(Type, Message, Serial, #state{callers = Callers} = State) ->
+dispatch_return(Type, Message, #state{callers = Callers} = State) ->
+    Serial = dbus_message:find_field(?FIELD_REPLY_SERIAL, Message),
     case ets:lookup(Callers, Serial) of
         [{Serial, {Pid, _Tag}}] ->
             ets:delete(Callers, Serial),
@@ -988,13 +989,14 @@ framing_test_() ->
         fun unclaimed_descriptors_stay_queued/0,
         fun short_struct_is_not_awaited/0,
         fun short_body_stops_the_connection/0,
+        fun valid_messages_come_before_the_error/0,
+        fun invalid_message_is_not_kept/0,
         fun unknown_type_is_ignored/0,
         fun unknown_type_closes_its_descriptors/0,
         fun late_reply_is_dropped/0,
         fun reply_to_a_caller_that_ended_closes_its_descriptors/0,
         fun reply_to_a_caller_that_ended_is_not_published/0,
         fun reply_to_a_caller_of_another_node/0,
-        fun reply_without_a_serial_closes_its_descriptors/0,
         fun each_subscriber_has_its_own_descriptors/0,
         fun descriptors_are_copied_together_or_not_at_all/0,
         fun signal_without_a_subscriber_closes_its_descriptors/0,
@@ -1135,6 +1137,37 @@ short_body_stops_the_connection() ->
     ),
     ?assertEqual([], delivered()).
 
+%% A signal with a descriptor, a message that is not valid, and one more that nobody reads.
+%% The first has its own descriptor, and the connection closes the others.
+valid_messages_come_before_the_error() ->
+    Valid = dbus_marshaller:marshal_message(fd_message([3])),
+    Bin = <<Valid/binary, (invalid_bytes())/binary, Valid/binary>>,
+    with_fds(3, fun([First | Others] = Fds) ->
+        {stop, Reason, State} = handle_info(data(Bin, Fds), negotiated_state()),
+        ?assertEqual({unmarshal_error, {bad_header_field, ?FIELD_MEMBER}}, Reason),
+        ?assertMatch([#dbus_message{fds = [First]}], delivered()),
+        ?assertEqual([], State#state.fds),
+        assert_closed(Others),
+        close_open([First])
+    end).
+
+%% The second half of a message that the first did not condemn. What came of it is not in
+%% the state: that is logged when the connection stops, and may be 128 MiB.
+invalid_message_is_not_kept() ->
+    Bin = invalid_bytes(),
+    Cut = byte_size(Bin) - 1,
+    <<Head:Cut/binary, Tail/binary>> = Bin,
+    {noreply, State1} = handle_info(data(Head, []), negotiated_state()),
+    ?assertEqual(Head, State1#state.acc),
+    {stop, {unmarshal_error, _}, State2} = handle_info(data(Tail, []), State1),
+    ?assertEqual(<<>>, State2#state.acc),
+    ?assertEqual([], delivered()).
+
+%% A signal whose member, `C', is a digit.
+invalid_bytes() ->
+    Valid = dbus_marshaller:marshal_message(fd_message([])),
+    binary:replace(Valid, <<1:32/little, "C", 0>>, <<1:32/little, "1", 0>>).
+
 of_type(Type, #dbus_message{header = Header} = Message) ->
     dbus_marshaller:marshal_message(Message#dbus_message{header = Header#dbus_header{type = Type}}).
 
@@ -1237,14 +1270,6 @@ ended() ->
         {'DOWN', Monitor, process, Pid, _} -> Pid
     after 1000 -> error(timeout)
     end.
-
-reply_without_a_serial_closes_its_descriptors() ->
-    with_fds(1, fun(Fds) ->
-        Reply = (fd_message(Fds))#dbus_message{header = #dbus_header{type = ?TYPE_METHOD_RETURN}},
-        _ = dispatch_message(Reply, negotiated_state()),
-        assert_closed(Fds),
-        ?assertEqual([], delivered())
-    end).
 
 %% Each closes what it got, and neither finds it closed by the other.
 each_subscriber_has_its_own_descriptors() ->
@@ -1570,17 +1595,6 @@ route_peer_test_() ->
         ?_assertEqual({deliver, object}, route(Ping([]), #{{exact, ?OBJECT} => object})),
         ?_assertEqual(unknown_object, route(Ping([]), #{}))
     ].
-
-%% Nothing checks that a call received has the fields the specification requires of
-%% it, and one without a path is still a call: it is answered, not crashed on. This
-%% library does not send one, so it is written as it would be decoded.
-route_call_without_path_test() ->
-    Call = #dbus_message{
-        header = #dbus_header{
-            type = ?TYPE_METHOD_CALL, serial = 5, fields = [{?FIELD_MEMBER, <<"Frob">>}]
-        }
-    },
-    ?assertEqual(unknown_object, route(Call, #{{exact, ?OBJECT} => self()})).
 
 export_test() ->
     Other = spawn_idle(),

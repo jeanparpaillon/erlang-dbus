@@ -118,6 +118,17 @@
 	  of the wrong type, the reserved path or interface
 	  org.freedesktop.DBus.Local, variants nested deeper than 64, an array
 	  over 64 MiB and a message over 128 MiB (#122)
+	- A message that breaks the specification was delivered as a valid one.
+	  It ends the connection, as one that does not decode: the type or the
+	  serial 0, a string, a path, a signature or a name that is not valid,
+	  a header field missing, given twice or of the wrong type, variants
+	  nested deeper than 64, and a size over its limit, which was waited
+	  for (#123)
+	- The valid messages that came before an invalid one, in the same read,
+	  were lost: they are delivered, then the connection stops (#123)
+	- A message of a few megabytes with a string that does not end, or with
+	  padding that is not zero, took all the memory of the VM: the rest of
+	  it was in the reason of the error, which is logged (#123)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- A connection that cannot be made is {connect_failed, [{Address,

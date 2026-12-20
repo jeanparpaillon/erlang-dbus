@@ -19,7 +19,9 @@ a byte stream off a socket behaves:
    8-byte boundary;
 6. a message in big-endian, header included, decodes to what the same one in
    little-endian does. `dbus_marshaller' only writes the latter: the bytes are
-   those of `dbus_marshaller_gen:encoded_message/2'.
+   those of `dbus_marshaller_gen:encoded_message/2';
+7. a message that breaks one rule of the specification is an error, in either byte
+   order, and the valid ones before it are decoded all the same.
 
 Law 5 is the one thing here that law 1 does not already imply: `marshal_header/1'
 and `unmarshal_header/1' agree with each other about the padding that ends the
@@ -35,7 +37,8 @@ header, and a round trip is satisfied by any amount of it they agree on.
     prop_never_crashes/0,
     prop_complete_is_never_more/0,
     prop_header_is_multiple_of_8/0,
-    prop_big_endian_message/0
+    prop_big_endian_message/0,
+    prop_broken_message_is_an_error/0
 ]).
 
 %%%
@@ -190,3 +193,29 @@ prop_big_endian_message() ->
                 {ok, [dbus_marshaller_gen:decoded($B, Msg)], <<>>}
         end
     ).
+
+%%%
+%%% 7. What is not accepted
+%%%
+
+%% The valid ones are returned with the bytes of the other after them, which are then an
+%% error, and not `more': nothing that may follow would make them valid.
+prop_broken_message_is_an_error() ->
+    ?FORALL(
+        {{Rule, Broken}, {Valid, Decoded}, Endian},
+        {dbus_marshaller_gen:broken_message(), dbus_marshaller_gen:message(), union([$l, $B])},
+        aggregate(
+            with_title("rule"),
+            [Rule],
+            begin
+                Bad = dbus_marshaller_gen:encoded_message(Endian, Broken),
+                Good = dbus_marshaller:marshal_message(Valid),
+                Stream = <<Good/binary, Bad/binary>>,
+                dbus_marshaller:unmarshal_data(Stream) =:= {ok, [Decoded], Bad} andalso
+                    is_error(dbus_marshaller:unmarshal_data(Bad))
+            end
+        )
+    ).
+
+is_error({error, _Reason}) -> true;
+is_error(_Answer) -> false.
