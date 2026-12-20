@@ -89,6 +89,9 @@
 	- Authentication left the diagram of the specification after an unknown
 	  command: it went on waiting for another answer than before, and did
 	  not disconnect after NEGOTIATE_UNIX_FD (#124)
+	- A double that is a NaN or an infinity stopped the connection that
+	  received it, and could not be sent: it is the atom nan, infinity or
+	  neg_infinity, in both directions (#120)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- dbus_address:parse/1 gives a key that the specification does not name

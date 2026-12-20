@@ -30,6 +30,9 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
 - State the type of a variant: `#dbus_variant{type = uint32, value = 1}`. Without it, a binary is sent as a string,
   an integer with the type its size suggests, and a map or a list is refused, `"text"` included. Bytes need
   `{array, byte}`. A received variant is its bare value; `dbus_message:get_typed_args/1` keeps the type.
+- A `double` is a float, or the atom `nan`, `infinity` or `neg_infinity`: check before any arithmetic. In a variant,
+  a bare `nan` is sent as a string: write `#dbus_variant{type = double, value = nan}`. To send back a variant that
+  was received, take it from `dbus_message:get_typed_args/1`, not from `get_args/1`.
 - Read the arguments of any message with `dbus_message:get_args/1`, always a list, their types with
   `dbus_message:get_signature/1`, always a binary, and its header with `dbus_message:find_field/2` and the `?FIELD_*`
   macros of `dbus/include/dbus.hrl`.

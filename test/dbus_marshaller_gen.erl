@@ -190,8 +190,8 @@ sig_bin(Sig) ->
 A canonical value of the given type.
 
 Canonical means: the shape `unmarshal/4' produces, modulo the shape changes
-`canon/2' describes. Binaries for the string-like types, floats for `double',
-tuples for structs, maps for dicts, `#dbus_variant{}' for variants.
+`canon/2' describes. Binaries for the string-like types, floats for `double', or
+the atom of a value that Erlang has no float for, tuples for structs, maps for dicts, `#dbus_variant{}' for variants.
 """.
 value(byte) ->
     in_range(byte);
@@ -210,7 +210,7 @@ value(int64) ->
 value(uint64) ->
     in_range(uint64);
 value(double) ->
-    float();
+    weighted_union([{5, float()}, {1, nan}, {1, infinity}, {1, neg_infinity}]);
 value(unix_fd) ->
     %% An index into the message's descriptor array, encoded as a `uint32'. No
     %% descriptor is involved, so the whole range is generated.
@@ -430,7 +430,7 @@ probe_value(boolean) ->
     %% tell from padding.
     exactly(true);
 probe_value(double) ->
-    ?SUCHTHAT(V, value(double), first_byte(<<V:64/little-float>>) =/= 0);
+    ?SUCHTHAT(V, value(double), first_byte(ordered($l, double_bits(V))) =/= 0);
 probe_value(Type) when
     Type =:= int16;
     Type =:= uint16;
@@ -932,10 +932,18 @@ encode(Endian, {array, Type}, Vs, Acc) ->
     <<_:LengthAt/binary, _:32, Rest/binary>> = All,
     <<(encode(Endian, uint32, byte_size(All) - byte_size(First), Before))/binary, Rest/binary>>;
 encode(Endian, double, V, Acc) ->
-    <<(padded(double, Acc))/binary, (ordered(Endian, <<V:64/float-big>>))/binary>>;
+    <<(padded(double, Acc))/binary, (ordered(Endian, double_bits(V)))/binary>>;
 encode(Endian, Integer, V, Acc) ->
     Bits = fixed_width(Integer) * 8,
     <<(padded(Integer, Acc))/binary, (ordered(Endian, <<V:Bits/big>>))/binary>>.
+
+%% IEEE 754, in big-endian: the sign, 11 bits of exponent and 52 of fraction. An exponent
+%% of ones is an infinity with a fraction of zero, and a NaN with any other. The first bit
+%% of the fraction makes a NaN quiet.
+double_bits(nan) -> <<0:1, 2047:11, 1:1, 0:51>>;
+double_bits(infinity) -> <<0:1, 2047:11, 0:52>>;
+double_bits(neg_infinity) -> <<1:1, 2047:11, 0:52>>;
+double_bits(V) -> <<V:64/float-big>>.
 
 padded(Type, Acc) ->
     Size = byte_size(Acc),

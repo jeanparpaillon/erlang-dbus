@@ -10,13 +10,15 @@ neither judges the other here:
   this library reads it. A message taken for one that is not complete shows no
   error, it is only that nothing arrives any more. So each case then has `busctl`
   emit a plain signal, and waits for that one too.
+- **received_from_libdbus**: the same with `dbus-send`, for what `busctl` is not asked
+  to write.
 - **sent**: one connection of this library writes to another. What is tested is
   the bus between them: it checks every message, and closes the connection of
   whoever sends one that is not valid. So each case ends with a call from the
   sender, which the bus answers.
 
-The suite skips rather than fails without a `unix:` session bus, and the group
-`received` skips without `busctl`.
+The suite skips rather than fails without a `unix:` session bus, the group
+`received` skips without `busctl`, and `received_from_libdbus` without `dbus-send`.
 """.
 
 -include_lib("common_test/include/ct.hrl").
@@ -39,8 +41,10 @@ The suite skips rather than fails without a `unix:` session bus, and the group
     short_struct_is_received/1,
     array_of_dicts_is_received/1,
     nested_mix_is_received/1,
+    special_doubles_are_received/1,
     shapes_are_sent/1,
     integer_ends_are_sent/1,
+    special_doubles_are_sent/1,
     bare_string_in_a_variant_is_sent/1
 ]).
 
@@ -55,7 +59,7 @@ suite() ->
     [{timetrap, {seconds, 60}}].
 
 all() ->
-    [{group, received}, {group, sent}].
+    [{group, received}, {group, received_from_libdbus}, {group, sent}].
 
 groups() ->
     [
@@ -64,9 +68,13 @@ groups() ->
             array_of_dicts_is_received,
             nested_mix_is_received
         ]},
+        {received_from_libdbus, [], [
+            special_doubles_are_received
+        ]},
         {sent, [], [
             shapes_are_sent,
             integer_ends_are_sent,
+            special_doubles_are_sent,
             bare_string_in_a_variant_is_sent
         ]}
     ].
@@ -84,6 +92,11 @@ init_per_group(received, Config) ->
     case os:find_executable("busctl") of
         false -> {skip, "no busctl on PATH"};
         Busctl -> [{busctl, Busctl} | Config]
+    end;
+init_per_group(received_from_libdbus, Config) ->
+    case os:find_executable("dbus-send") of
+        false -> {skip, "no dbus-send on PATH"};
+        DbusSend -> [{dbus_send, DbusSend} | Config]
     end;
 init_per_group(sent, Config) ->
     Config.
@@ -126,32 +139,50 @@ receives(Config, #{busctl := Args, decoded := Decoded}) ->
 
 %% `--' ends the options: an argument may be a negative number.
 busctl_emit(Config, Member, Args) ->
-    Port = open_port(
-        {spawn_executable, ?config(busctl, Config)},
-        [
-            {args, [
-                "--address=" ++ os:getenv("DBUS_SESSION_BUS_ADDRESS"),
-                "--",
-                "emit",
-                ?PATH,
-                ?IFACE,
-                Member
-                | Args
-            ]},
-            binary,
-            exit_status,
-            stderr_to_stdout
-        ]
-    ),
-    busctl_exit(Port, <<>>).
+    run(?config(busctl, Config), [
+        "--address=" ++ os:getenv("DBUS_SESSION_BUS_ADDRESS"),
+        "--",
+        "emit",
+        ?PATH,
+        ?IFACE,
+        Member
+        | Args
+    ]).
 
-busctl_exit(Port, Output) ->
+%% A NaN and the infinities are valid, and any process of the bus may send them. One
+%% that is refused ends the connection, and the plain signal does not arrive.
+special_doubles_are_received(Config) ->
+    {Conn, _Bus} = ?config(receiver, Config),
+    lists:foreach(
+        fun({Arg, Decoded}) ->
+            dbus_send_emit(Config, ?MEMBER, [Arg]),
+            ?assertEqual(Decoded, recv_body(Conn, ?MEMBER))
+        end,
+        [{"double:nan", nan}, {"double:inf", infinity}, {"double:-inf", neg_infinity}]
+    ),
+    dbus_send_emit(Config, ?AFTER, []),
+    ?assertEqual(undefined, recv_body(Conn, ?AFTER)).
+
+%% The bus of the environment is where the suite took its address from.
+dbus_send_emit(Config, Member, Args) ->
+    run(?config(dbus_send, Config), [
+        "--session", "--type=signal", ?PATH, <<?IFACE/binary, ".", Member/binary>> | Args
+    ]).
+
+run(Executable, Args) ->
+    Port = open_port(
+        {spawn_executable, Executable},
+        [{args, Args}, binary, exit_status, stderr_to_stdout]
+    ),
+    wait_exit(Executable, Port, <<>>).
+
+wait_exit(Executable, Port, Output) ->
     receive
-        {Port, {data, Data}} -> busctl_exit(Port, <<Output/binary, Data/binary>>);
+        {Port, {data, Data}} -> wait_exit(Executable, Port, <<Output/binary, Data/binary>>);
         {Port, {exit_status, 0}} -> ok;
-        {Port, {exit_status, Status}} -> ct:fail({busctl, Status, Output})
+        {Port, {exit_status, Status}} -> ct:fail({Executable, Status, Output})
     after ?RECV_TIMEOUT ->
-        ct:fail({busctl, no_exit, Output})
+        ct:fail({Executable, no_exit, Output})
     end.
 
 %%%
@@ -180,6 +211,15 @@ integer_ends_are_sent(Config) ->
             {int64, -9223372036854775808, 9223372036854775807},
             {uint64, 0, 18446744073709551615}
         ]
+    ),
+    still_connected(Config).
+
+special_doubles_are_sent(Config) ->
+    sends(
+        Config,
+        [double, double, double],
+        [nan, infinity, neg_infinity],
+        {nan, infinity, neg_infinity}
     ),
     still_connected(Config).
 

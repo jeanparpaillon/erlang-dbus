@@ -66,6 +66,12 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 -define(SIGNATURE_MAX_STRUCT_DEPTH, 32).
 -define(SIGNATURE_MAX_DEPTH, 64).
 
+%% The bits of the doubles that are no Erlang float: an exponent of ones, and a
+%% fraction that is zero for an infinity. The NaN is the quiet one.
+-define(DOUBLE_NAN, 16#7FF8000000000000).
+-define(DOUBLE_INFINITY, 16#7FF0000000000000).
+-define(DOUBLE_NEG_INFINITY, 16#FFF0000000000000).
+
 -type signature_error() ::
     too_long
     | {too_deep, array | struct | total}
@@ -140,6 +146,14 @@ of a list, and write text as a binary:
 ```erlang
 #dbus_variant{type = {dict, string, variant}, value = #{<<"k">> => 1}}
 #dbus_variant{type = {array, string}, value = [<<"a">>, <<"b">>]}
+```
+
+A `double` is a float, an integer, or one of the atoms `nan`, `infinity` and
+`neg_infinity`, for the values Erlang has no float for. They need their type in a
+variant, where a bare atom is a string:
+
+```erlang
+#dbus_variant{type = double, value = nan}
 ```
 """.
 -spec marshal_message(dbus_message()) -> binary().
@@ -350,6 +364,14 @@ marshal(double, Value, Pos) when is_integer(Value) ->
 marshal(double, Value, Pos) when is_float(Value) ->
     Pad = pad(8, Pos),
     {<<0:Pad, Value:64/little-float>>, Pos + Pad div 8 + 8};
+%% IEEE 754 values that the bit syntax does not write. `unmarshal_double/1' is the
+%% other direction.
+marshal(double, nan, Pos) ->
+    marshal_uint(8, ?DOUBLE_NAN, Pos);
+marshal(double, infinity, Pos) ->
+    marshal_uint(8, ?DOUBLE_INFINITY, Pos);
+marshal(double, neg_infinity, Pos) ->
+    marshal_uint(8, ?DOUBLE_NEG_INFINITY, Pos);
 %% "32-bit unsigned integer ... the index to the file descriptor in the array of
 %% file descriptors that accompany the message" -- Summary of types. It is an
 %% index and not a descriptor, which is what lets `marshal/3' stay stateless:
@@ -885,21 +907,11 @@ unmarshal(int32, Data, Pos, Endian, _Variants) ->
     unmarshal_int(4, Data, Pos, Endian);
 unmarshal(int64, Data, Pos, Endian, _Variants) ->
     unmarshal_int(8, Data, Pos, Endian);
-unmarshal(double, Data, _, _, _Variants) when byte_size(Data) < 8 ->
-    more;
 unmarshal(double, Data, Pos, Endian, _Variants) ->
-    Pad = pad(8, Pos),
-    {Value, Data1} =
-        case Endian of
-            $l ->
-                <<0:Pad, V:64/little-float, D/binary>> = Data,
-                {V, D};
-            $B ->
-                <<0:Pad, V:64/big-float, D/binary>> = Data,
-                {V, D}
-        end,
-    Pos1 = Pos + Pad div 8 + 8,
-    {ok, Value, Data1, Pos1};
+    case unmarshal_uint(8, Data, Pos, Endian) of
+        more -> more;
+        {ok, Bits, Data1, Pos1} -> {ok, unmarshal_double(Bits), Data1, Pos1}
+    end;
 unmarshal(unix_fd, Data, Pos, Endian, _Variants) ->
     unmarshal_uint(4, Data, Pos, Endian);
 unmarshal(signature, Data, Pos, Endian, _Variants) ->
@@ -981,6 +993,19 @@ unmarshal_uint(Len, Data, Pos, Endian) when is_integer(Len) ->
         end,
     Pos1 = Pos + Pad div 8 + Len,
     {ok, Value, Data1, Pos1}.
+
+%% `float' matches neither a NaN nor an infinity. Both are valid, so that an error here
+%% would let any process of the bus stop the connection. A NaN has many encodings: the
+%% sign and the payload are not kept.
+unmarshal_double(?DOUBLE_INFINITY) ->
+    infinity;
+unmarshal_double(?DOUBLE_NEG_INFINITY) ->
+    neg_infinity;
+unmarshal_double(Bits) ->
+    case <<Bits:64>> of
+        <<Value:64/float>> -> Value;
+        _ -> nan
+    end.
 
 unmarshal_int(Len, Data, _, _) when is_integer(Len) andalso byte_size(Data) < Len ->
     more;
@@ -1638,6 +1663,52 @@ inferred_integer_test_() ->
             {18446744073709551615, $t}
         ]
     ].
+
+%% The bits are those of IEEE 754, written out: the sign, the exponent and the fraction.
+special_double_test_() ->
+    [
+        {Name, [
+            ?_assertEqual({ok, {Value}, <<>>, 8}, unmarshal_tuple([double], Big, $B)),
+            ?_assertEqual({ok, {Value}, <<>>, 8}, unmarshal_tuple([double], reversed(Big), $l)),
+            ?_assertMatch(
+                {ok, [#dbus_message{body = Value}], <<>>},
+                unmarshal_data(wire_message(<<"d">>, reversed(Big), <<>>))
+            )
+        ]}
+     || {Name, Value, Big} <- [
+            {"quiet NaN", nan, <<0:1, 2047:11, 1:1, 0:51>>},
+            {"signalling NaN", nan, <<0:1, 2047:11, 1:52>>},
+            {"NaN with a sign and a payload", nan, <<1:1, 2047:11, 1:1, 16#ABCDEF:51>>},
+            {"infinity", infinity, <<0:1, 2047:11, 0:52>>},
+            {"negative infinity", neg_infinity, <<1:1, 2047:11, 0:52>>},
+            %% The neighbours of the infinities are floats.
+            {"the greatest", 1.7976931348623157e308, <<0:1, 2046:11, -1:52>>},
+            {"the least", -1.7976931348623157e308, <<1:1, 2046:11, -1:52>>}
+        ]
+    ].
+
+special_double_is_written_test_() ->
+    [
+        ?_assertEqual(reversed(Big), iolist_to_binary(element(1, marshal_list([double], [Value]))))
+     || {Value, Big} <- [
+            {nan, <<16#7FF8000000000000:64>>},
+            {infinity, <<16#7FF0000000000000:64>>},
+            {neg_infinity, <<16#FFF0000000000000:64>>}
+        ]
+    ].
+
+%% An atom that is none of the three is no double, and a bare one is a string.
+atom_as_a_double_test_() ->
+    [
+        ?_assertError({marshaling, double, inf}, marshal(double, inf, 0)),
+        ?_assertEqual(
+            <<"d">>, variant_signature(#dbus_variant{type = double, value = nan})
+        ),
+        ?_assertEqual({ok, {<<"nan">>}, <<>>, 12}, through([variant], [nan]))
+    ].
+
+reversed(Bin) ->
+    list_to_binary(lists:reverse(binary_to_list(Bin))).
 
 %% No type of the specification holds these.
 integer_beyond_every_type_test_() ->

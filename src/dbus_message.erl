@@ -76,6 +76,9 @@ the `SIGNATURE` header field says which.
 | decoded, signature `(ss)` | `{<<"a">>, <<"b">>}` | `[{<<"a">>, <<"b">>}]` |
 | decoded, signature `ss` | `{<<"a">>, <<"b">>}` | `[<<"a">>, <<"b">>]` |
 | built, with a builder | the list given to the builder | that list |
+
+A `double` is a float, or one of the atoms `nan`, `infinity` and `neg_infinity`, which
+Erlang has no float for. The sign and the payload of a NaN are not kept.
 """.
 -spec get_args(dbus_message()) -> [term()].
 get_args(#dbus_message{body_sig = undefined, body = Body} = Message) ->
@@ -112,7 +115,9 @@ the signature of the message says `v`. Here each variant, at any depth, is the
 
 Given back to a builder with the same signature, the list makes the same
 arguments. That of `get_args/1` may not: the type of a bare value is chosen
-again.
+again. A `double` that is a NaN is `nan` in a variant, for one, and the bare atom
+is sent as the string `nan`. Here it is `#dbus_variant{type = double, value = nan}`,
+which is sent as it came; so it is for `infinity` and `neg_infinity`.
 
 A body that has a variant is decoded a second time for this, at each call.
 """.

@@ -77,6 +77,13 @@ internal.
 `error` or `signal`, and `Message` is read with `dbus_message`. The
 documentation of `dbus_connection` says which process gets which message.
 
+## The value of a `double`
+
+A float, or one of the atoms `nan`, `infinity` and `neg_infinity`, for the values that
+Erlang has no float for. A message gives them, and a builder takes them where the type
+is stated: a bare atom in a variant is a string. The sign and the payload of a NaN are
+not kept.
+
 ## `dbus.hrl`
 
 | | Public |
