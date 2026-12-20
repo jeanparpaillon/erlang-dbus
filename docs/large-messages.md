@@ -1,6 +1,6 @@
 # Large messages: a message of a few megabytes takes milliseconds, not seconds
 
-**Feature:** not filed yet
+**Feature:** [#146](https://github.com/jeanparpaillon/erlang-dbus/issues/146), part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repositories:** erlang-dbus, and ex_dbus for one task (11.15)
 **State:** accepted on 2026-12-20, all of it for 1.0.0
 
@@ -160,9 +160,9 @@ Workstream 15, Performance, and one task of workstream 11 in ex_dbus. All are fo
 
 | Task | Outcome | Requires |
 |---|---|---|
-| 15.1 | The time to receive a message is in proportion to its size (§3.1) | none |
-| 15.2 | Bytes are received as a binary (§3.3) | 15.1, and 6.33, which changes the same module. Before 14.3, which writes the received values down |
-| 15.3 | An array of numbers is decoded and encoded in one pass (§3.2) | 15.2 |
-| 11.15 | ex_dbus: the specs and the documentation say that received bytes are a binary | 15.2 |
+| 15.1, [#147](https://github.com/jeanparpaillon/erlang-dbus/issues/147) | The time to receive a message is in proportion to its size (§3.1) | none |
+| 15.2, [#148](https://github.com/jeanparpaillon/erlang-dbus/issues/148) | Bytes are received as a binary (§3.3) | 15.1, and 6.33, which changes the same module. Before 14.3, which writes the received values down |
+| 15.3, [#149](https://github.com/jeanparpaillon/erlang-dbus/issues/149) | An array of numbers is decoded and encoded in one pass (§3.2) | 15.2 |
+| 11.15, [ex_dbus#55](https://github.com/jeanparpaillon/ex_dbus/issues/55) | ex_dbus: the specs and the documentation say that received bytes are a binary | 15.2 |
 
 15.1 comes first and can start now: it is most of the gain, and changes nothing that a user sees.
