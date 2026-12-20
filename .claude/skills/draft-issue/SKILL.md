@@ -103,8 +103,8 @@ The problem, why it matters, what is deliberately out of scope.
   #51 do: a link on a branch moves with the next commit.
 - **Acceptance names the test that proves it**: a Common Test case run under
   `dbus-run-session`, a property at a given `-n`, an ExUnit test. In
-  erlang-dbus the suites that need a bus *skip* without one, so "the tests
-  pass" proves nothing by itself (CLAUDE.md, "Commands").
+  erlang-dbus the suites that need a bus *skip* without one, unless `CI` is set:
+  name the run as `CI=1 dbus-run-session -- …` (CLAUDE.md, "Commands").
 - Iterate on the draft as much as needed: nothing is filed until it is
   submitted.
 

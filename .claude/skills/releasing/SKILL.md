@@ -63,8 +63,8 @@ gh issue list -R jeanparpaillon/erlang-dbus --state all \
 
 10.1 and 10.2 are independent. 10.3 once 10.1 is merged, 10.4 once 10.3 is, 10.5 last.
 
-Before a task is done: `make checks`, `make tests`, and
-`dbus-run-session -- rebar3 ct`, whose output has to show that no suite was skipped.
+Before a task is done: `make checks`, and `CI=1 dbus-run-session -- make tests`, where a
+skip is a failure.
 From 10.3, `make package` too. From 10.4, a rehearsal on the commit.
 
 ## When the workstream is done

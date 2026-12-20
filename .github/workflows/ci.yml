@@ -64,11 +64,11 @@ jobs:
         if: "${{ matrix.otp == env.TEST_OTP_VERSION }}"
         run: rebar3 proper --cover -n 500
 
-      # `dbus-run-session' gives the suite the session bus its `unix' group
-      # needs; without one the group skips and the flip of
-      # `dbus_transport_unix:support_unix_fd/0' goes unguarded.
+      # `dbus-run-session' gives the suites the session bus they need. A case that
+      # skips, for want of it or of a program, fails here: GitHub sets `CI', which
+      # `test/dbus_cth_no_skip.erl' reads.
       - name: Run Common Test
-        run: dbus-run-session -- rebar3 ct
+        run: dbus-run-session -- rebar3 ct --cover
 
       # As a user would: a project that depends on this one, with `dbus' built from the
       # package that would be published. Its suite fails without a bus, and when a

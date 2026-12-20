@@ -31,10 +31,10 @@ eunit:
 props:
 	rebar3 proper --cover -n $(PROPS_ITER)
 
-# The Unix fd suite needs a session bus and a `dbus-daemon' on PATH; it skips
-# rather than fails without them.
+# Most suites need a session bus, and some cases a program: `dbus-daemon', `busctl'... They
+# skip without them, unless `CI' is set: then they fail. See `test/dbus_cth_no_skip.erl'.
 ct:
-	rebar3 ct
+	rebar3 ct --cover
 
 # The example is a project of its own. Its suite fails without a session bus, so it
 # is given one.

@@ -62,10 +62,11 @@ rebar3 ct --suite test/dbus_unix_fd_SUITE --case descriptor_survives_the_bus
 session bus, as do all of `dbus_bus_SUITE`, `dbus_export_SUITE`,
 `dbus_signal_SUITE`, `dbus_wire_SUITE` and `dbus_client_SUITE`, and the `bus`
 group of `dbus_usage_rules_SUITE`. They **skip rather than fail** when those are
-missing, so a green run is not proof they ran; CI wraps it as
-`dbus-run-session -- rebar3 ct`. One case of `dbus_export_SUITE`
-also skips without `dbus-send`, one of `dbus_signal_SUITE` without
+missing, so a green run is not proof they ran. Some cases of `dbus_export_SUITE`
+also skip without `dbus-send`, one of `dbus_signal_SUITE` without
 `dbus-monitor`, and the `received` group of `dbus_wire_SUITE` without `busctl`.
+With `CI` set, as in CI, a skip is a failure (`test/dbus_cth_no_skip.erl`):
+`CI=1 dbus-run-session -- rebar3 ct` is the run that proves something.
 
 ## Tests
 

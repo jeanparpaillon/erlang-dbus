@@ -110,9 +110,8 @@ For #83: 6.23 first, since any process of a bus can stop a connection until it i
 For #84: 6.27 and 6.30 at any time. 6.25, then 6.28, then 6.29: they change the same module, or
 need the scripted server of `dbus_auth_SUITE`. 6.31 last. 6.29 before 1.0.0: it changes an error.
 
-Before a task is done: `make checks`, `make tests PROPS_ITER=1000`, and
-`dbus-run-session -- rebar3 ct`, whose output has to show that no suite was
-skipped.
+Before a task is done: `make checks`, and
+`CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, where a skip is a failure.
 
 ## When the workstream is done
 

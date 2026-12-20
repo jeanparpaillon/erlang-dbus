@@ -97,12 +97,10 @@ Before a task is done:
 
 ```sh
 make checks
-make tests
-dbus-run-session -- rebar3 ct
+CI=1 dbus-run-session -- make tests
 ```
 
-The suites skip without a session bus, so the third command is the one that
-proves they ran: read its output for skipped cases.
+The suites skip without a session bus. With `CI` set, a skip is a failure.
 
 ## When the workstream is done
 
