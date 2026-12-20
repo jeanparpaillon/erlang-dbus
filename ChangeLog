@@ -104,8 +104,14 @@
 	  next one is tried (#127)
 	- The error no_valid_auth_mechanism had an empty list: it has what the
 	  server offered (#127)
+	- A server that refused the client, closed the connection or stalled
+	  during authentication hid the next address of the list, which is
+	  tried now (#128)
 
 	Breaking, for code written against earlier commits of the rewrite:
+	- A connection that cannot be made is {connect_failed, [{Address,
+	  Reason}]}, with every address that was tried, where it was
+	  no_addresses or {auth_error, Reason}. The last is a Reason now (#128)
 	- dbus_address:parse/1 gives a key that the specification does not name
 	  as a binary, the argv1 of unixexec among them: it was an atom, or an
 	  error (#124)

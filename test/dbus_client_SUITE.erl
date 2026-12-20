@@ -39,7 +39,9 @@ The suite skips rather than fails without a `unix:` session bus.
     a_name_is_started_once/1,
     one_lost_connection_is_one_restart/1,
     supervised_service_comes_back/1,
-    unknown_addresses_leave_the_next_one/1
+    unknown_addresses_leave_the_next_one/1,
+    unusable_server_leaves_the_next_address/1,
+    no_bus_gives_the_reason/1
 ]).
 
 %% `supervisor': the one a service is under in `supervised_service_comes_back/1', and that of
@@ -66,7 +68,9 @@ all() ->
         a_name_is_started_once,
         one_lost_connection_is_one_restart,
         supervised_service_comes_back,
-        unknown_addresses_leave_the_next_one
+        unknown_addresses_leave_the_next_one,
+        unusable_server_leaves_the_next_address,
+        no_bus_gives_the_reason
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -263,15 +267,38 @@ unknown_addresses_leave_the_next_one(_Config) ->
     Bus = iolist_to_binary(os:getenv(?SESSION_VAR)),
     lists:foreach(
         fun(First) ->
-            Address = <<First/binary, ";", Bus/binary>>,
-            {ok, _} = dbus:start_link(Address),
-            try
-                ?assertMatch(<<":", _/binary>>, dbus_bus:unique_name(dbus:get_proxy(Address)))
-            after
-                ok = dbus:stop(Address)
-            end
+            connects(<<First/binary, ";", Bus/binary>>)
         end,
         [<<"vsock:cid=3">>, <<"unixexec:path=/bin/false,argv7=a">>, <<"unix:path=/x,a-new-key=1">>]
+    ).
+
+%% It is there, and cannot be used. The one that stalls is left after the time that an
+%% application gives it, 5 seconds: the server fails if it has to wait much longer.
+unusable_server_leaves_the_next_address(_Config) ->
+    Bus = iolist_to_binary(os:getenv(?SESSION_VAR)),
+    Asked = {expect, <<"AUTH">>},
+    [
+        dbus_auth_server:with_server(Script, fun(#dbus_address{options = [{path, Path}]}) ->
+            connects(<<"unix:path=", (dbus_address:escape(Path))/binary, ";", Bus/binary>>)
+        end)
+     || Script <- [
+            [Asked, {send, <<"REJECTED">>}, closed],
+            [Asked, close],
+            [Asked, closed]
+        ]
+    ].
+
+%% As the documentation of `dbus:start_link/2' has it.
+no_bus_gives_the_reason(_Config) ->
+    process_flag(trap_exit, true),
+    {error, {shutdown, {failed_to_start_child, dbus_connection, Error}}} =
+        dbus:start_link(<<"unix:path=/nonexistent/bus;vsock:cid=3">>),
+    ?assertMatch(
+        {connect_failed, [
+            {#dbus_address{scheme = <<"unix">>}, enoent},
+            {#dbus_address{scheme = <<"vsock">>}, {invalid_transport, _}}
+        ]},
+        Error
     ).
 
 init({application, App}) ->
@@ -312,6 +339,15 @@ wait_for_an_owner(Conn, Name) ->
                 [Name, _Old, <<":", _/binary>>] -> ok;
                 _ -> wait_for_an_owner(Conn, Name)
             end
+    end.
+
+%% The bus answers `Hello' on it, so it is not the server of a case.
+connects(Address) ->
+    {ok, _} = dbus:start_link(Address),
+    try
+        ?assertMatch(<<":", _/binary>>, dbus_bus:unique_name(dbus:get_proxy(Address)))
+    after
+        ok = dbus:stop(Address)
     end.
 
 %% The supervisor is linked to the case's process, so a case that fails takes

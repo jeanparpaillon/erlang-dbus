@@ -65,6 +65,16 @@ application has a connection to itself, whoever else in the VM uses `dbus` on th
 `get_conn/1`, `get_proxy/1` and `stop/1` take the name in place of the address. Without one, an
 address is started once in a VM.
 
+## The error of a connection that did not start
+
+`{connect_failed, [{Address, Reason}]}`, with each address in the order it was tried, and
+`no_addresses` for an empty list. `dbus_connection:start_link/2` returns it as `{error, Error}`,
+and `dbus:start_link/2` as
+`{error, {shutdown, {failed_to_start_child, dbus_connection, Error}}}`.
+
+`{auth_error, _}` is the reason of a server that was reached and did not authenticate the client.
+What it holds, and the other reasons, are for a person to read: they may change.
+
 ## The callbacks of `dbus_proxy`
 
 `init/2`, `handle_dbus_method_call/2`, `handle_dbus_method_return/2`,

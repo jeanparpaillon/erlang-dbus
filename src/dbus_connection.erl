@@ -128,19 +128,55 @@ to `send/2` are still open here when it returns.
     {invalid_path, term()}
     | {already_exported, pid()}.
 
+%% Why no address could be used: each that was tried, in order, with its reason. A server
+%% that was reached and did not authenticate this client is `{auth_error, _}'.
+-type connect_error() ::
+    {connect_failed, [{dbus_address(), {auth_error, term()} | term()}]}
+    | no_addresses.
+
 -export_type([
     connection/0,
+    connect_error/0,
     option/0,
     export_opt/0,
     export_error/0
 ]).
 
+-doc "Connect to a peer, without options. See `start_link/2`.".
 -spec start_link(dbus_address() | [dbus_address()]) -> gen_server:start_ret().
 start_link(Addresses) when is_list(Addresses) ->
     start_link(Addresses, []);
 start_link(Address) ->
     start_link([Address], []).
 
+-doc """
+Connect to the first address that can be used, and authenticate.
+
+The addresses are tried in order, and any failure leads to the next one: no server, a
+transport that this library does not have, a server that refuses this client, closes the
+connection or stops answering.
+
+When none can be used, the error gives them all, in the order they were tried, each with
+its reason:
+
+```erlang
+{error, {connect_failed, [{Address, Reason}]}}
+```
+
+`Address` is the `#dbus_address{}` that was given. `Reason` is `{auth_error, _}` when the
+server was reached and the authentication failed, and anything else when it was not reached.
+An empty list of addresses is `{error, no_addresses}`.
+
+This returns once the connection is authenticated, or has failed. Each address may hold it
+for 5 seconds to authenticate, after 5 seconds at most to connect for `tcp:` and
+`nonce-tcp:`, and what the system takes to find the address of a host.
+
+The options:
+
+- `{server_ref, Ref}`: the name to register, as `gen_server:start_link/4` takes it.
+- `{auth_ctx, Map}`: what the authentication mechanisms are given, by the name of their
+  module.
+""".
 -spec start_link(dbus_address() | [dbus_address()], [option()]) -> gen_server:start_ret().
 start_link(Addresses, Options) when is_list(Addresses) ->
     StartArgs = #{
@@ -356,7 +392,7 @@ init(
     process_flag(trap_exit, true),
     Callers = ets:new(?MODULE, [set, private]),
     State = #state{auth_ctx = AuthCtx, callers = Callers},
-    try_connect(Addresses, State).
+    try_connect(Addresses, [], State).
 
 handle_call(get_guid, _From, #state{guid = Guid} = State) ->
     {reply, {ok, Guid}, State};
@@ -516,19 +552,35 @@ expect_reply(method_call, Message, From, #state{callers = Callers} = State) ->
 expect_reply(_Type, _Message, _From, State) ->
     State.
 
-try_connect([], _State) ->
+%% "The library will then try to connect to the first address and if that fails, it'll try to
+%% connect to the next one specified" -- Server Addresses. A server that is there and does not
+%% authenticate this client has failed as well: a socket left by one that is stuck is no better
+%% than none.
+%%
+%% `Failed' has the addresses that were tried, the last one first.
+try_connect([], [], _State) ->
     {stop, no_addresses};
-try_connect([Address | Addresses], State) ->
+try_connect([], Failed, _State) ->
+    {stop, {connect_failed, lists:reverse(Failed)}};
+try_connect([Address | Addresses], Failed, State) ->
+    case connect_to(Address, State) of
+        {ok, State1} ->
+            {ok, State1};
+        {error, Reason} ->
+            ?LOG_ERROR("Failed to connect to ~p: ~p", [Address, Reason]),
+            try_connect(Addresses, [{Address, Reason} | Failed], State)
+    end.
+
+connect_to(Address, State) ->
     case dbus_transport:connect(Address) of
         {ok, Conn} ->
             ?LOG_INFO("Successfully connected to ~p", [Address]),
-            handle_auth(State#state{transport = Conn});
+            authenticate(State#state{transport = Conn});
         {error, Reason} ->
-            ?LOG_ERROR("Failed to connect to ~p: ~p", [Address, Reason]),
-            try_connect(Addresses, State)
+            {error, Reason}
     end.
 
-handle_auth(#state{transport = Conn} = State) ->
+authenticate(#state{transport = Conn} = State) ->
     % As of spec, client must send nul byte right after connecting and before
     % authentication
     dbus_transport:send(Conn, <<0>>),
@@ -538,8 +590,10 @@ handle_auth(#state{transport = Conn} = State) ->
             ?LOG_INFO("Authentication successful, server guid: ~p", [Auth#dbus_auth.guid]),
             handle_begin(Auth, State);
         {error, Reason} ->
-            ?LOG_ERROR("Authentication failed: ~p", [Reason]),
-            {stop, {auth_error, Reason}}
+            %% This process may go on with the next address, and for as long as that
+            %% connection lasts: the socket would stay open with it.
+            _ = dbus_transport:close(Conn),
+            {error, {auth_error, Reason}}
     end.
 
 handle_begin(

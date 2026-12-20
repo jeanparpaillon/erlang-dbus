@@ -7,8 +7,8 @@ an odd answer is in the diagram of "Client states" in the specification, and eac
 is a part of it: the script gives what the server sends, and the line that the client has to
 write next.
 
-The server listens on a `unix:` socket of its own, so this suite needs no bus and never
-skips. `connection/2` starts a `dbus_connection` on it, as an application would: what is
+The server, `dbus_auth_server`, listens on a socket of its own, so this suite needs no bus
+and never skips. `connection/2` starts a `dbus_connection` on it, as an application would: what is
 looked at is what `start_link/2` returns, and that the socket is closed when it fails.
 `authentication/3` calls `dbus_auth_client_mech` itself, for the limit of time that it takes:
 a case does not wait for the one of an application.
@@ -34,7 +34,9 @@ a case does not wait for the one of an application.
     server_stalls/1,
     server_never_stops/1,
     answer_after_the_limit/1,
-    line_too_long/1
+    line_too_long/1,
+    each_address_has_its_reason/1,
+    failed_address_is_closed/1
 ]).
 
 %% Only ever reached by a case that fails.
@@ -76,7 +78,9 @@ all() ->
         server_stalls,
         server_never_stops,
         answer_after_the_limit,
-        line_too_long
+        line_too_long,
+        each_address_has_its_reason,
+        failed_address_is_closed
     ].
 
 %%%
@@ -287,7 +291,7 @@ server_never_stops(_Config) ->
 answer_after_the_limit(_Config) ->
     Case = self(),
     Script = [{send, <<"REJECTED">>}, {tell, Case}, {expect, <<"AUTH">>}, closed],
-    Result = with_server(Script, fun(Address) ->
+    Result = dbus_auth_server:with_server(Script, fun(Address) ->
         on_transport(Address, fun(Transport) ->
             receive
                 told -> dbus_auth_client_mech:try_auth(#{}, Transport, 0)
@@ -310,19 +314,45 @@ line_too_long(Config) ->
      || State <- states()
     ].
 
+%% In the order they were tried, the one without a server included. No address is another error.
+each_address_has_its_reason(_Config) ->
+    Refuses = waiting_for(reject) ++ [{send, <<"REJECTED">>}, closed],
+    Closes = waiting_for(reject) ++ [close],
+    with_servers(Refuses, Closes, fun(Refusing, Closing) ->
+        Absent = #dbus_address{scheme = <<"unix">>, options = [{path, <<"/nonexistent/bus">>}]},
+        ?assertMatch(
+            {error,
+                {connect_failed, [
+                    {Refusing, {auth_error, {no_valid_auth_mechanism, []}}},
+                    {Absent, enoent},
+                    {Closing, {auth_error, {transport_error, _}}}
+                ]}},
+            dbus_connection:start_link([Refusing, Absent, Closing])
+        ),
+        ?assertEqual({error, no_addresses}, dbus_connection:start_link([]))
+    end).
+
+%% The connection that is made in the end is still there when the first server sees its own
+%% closed: it is not its end that closes it.
+failed_address_is_closed(_Config) ->
+    Case = self(),
+    Refuses = waiting_for(reject) ++ [{send, <<"REJECTED">>}, closed, {tell, Case}],
+    Accepts = external() ++ accepted(),
+    with_servers(Refuses, Accepts, fun(Refusing, Accepting) ->
+        Options = [{auth_ctx, #{dbus_auth_external => ?UID}}],
+        {ok, Conn} = dbus_connection:start_link([Refusing, Accepting], Options),
+        ?assertEqual({ok, ?GUID}, dbus_connection:get_guid(Conn)),
+        receive
+            told -> ok
+        after ?TIMEOUT -> ct:fail(still_open)
+        end,
+        ok = dbus_connection:stop(Conn)
+    end).
+
 %%%
 %%% Parts of a script
 %%%
-%%%   {send, Line}      the server writes this line
-%%%   {bytes, Bytes}    ... writes this, which is no line
-%%%   {expect, Line}    the next line of the client is this one
-%%%   {expect, Fun}     ... is one that `Fun' takes
-%%%   closed            the client closes, without another line
-%%%   close             the server does
-%%%   {tell, Pid}       ... says that it has come there, with the message `told'
-%%%   flood_and_read    ... writes unknown commands until the client closes, and reads
-%%%   flood             ... and does not read
-%%%   drip              ... writes a line that never ends
+%%% `dbus_auth_server' has the steps.
 
 %% The states of the client, "Client states" in the specification.
 states() ->
@@ -413,20 +443,25 @@ accepted(Answer) ->
     ].
 
 %%%
-%%% The server
+%%% The client
 %%%
 
 %% What the client makes of the script: the GUID of the connection, which is stopped then, or
-%% the error it did not start with. The server has to have come to the end of the script.
+%% the reason why this address failed. The server has to have come to the end of the script.
 connection(Script, AuthCtx) ->
-    with_server(Script, fun(Address) -> connect(Address, AuthCtx) end).
+    dbus_auth_server:with_server(Script, fun(Address) -> connect(Address, AuthCtx) end).
 
 %% The same, of `try_auth/3' alone, on a transport that is closed then.
 authentication(Script, AuthCtx, Timeout) ->
-    with_server(Script, fun(Address) ->
+    dbus_auth_server:with_server(Script, fun(Address) ->
         on_transport(Address, fun(Transport) ->
             dbus_auth_client_mech:try_auth(AuthCtx, Transport, Timeout)
         end)
+    end).
+
+with_servers(Script1, Script2, Fun) ->
+    dbus_auth_server:with_server(Script1, fun(Address1) ->
+        dbus_auth_server:with_server(Script2, fun(Address2) -> Fun(Address1, Address2) end)
     end).
 
 on_transport(Address, Fun) ->
@@ -438,117 +473,12 @@ on_transport(Address, Fun) ->
         _ = dbus_transport:close(Transport)
     end.
 
-with_server(Script, Fun) ->
-    Path = tmp_path(),
-    {ok, Listener} = socket:open(local, stream, default),
-    Trap = process_flag(trap_exit, true),
-    try
-        ok = socket:bind(Listener, #{family => local, path => Path}),
-        ok = socket:listen(Listener),
-        {Server, Monitor} = spawn_monitor(fun() -> serve(Listener, Script) end),
-        Address = #dbus_address{scheme = <<"unix">>, options = [{path, Path}]},
-        Result = Fun(Address),
-        receive
-            {'DOWN', Monitor, process, Server, normal} -> Result;
-            {'DOWN', Monitor, process, Server, Reason} -> ct:fail({Reason, Result})
-        after ?TIMEOUT ->
-            exit(Server, kill),
-            ct:fail({script_not_finished, Result})
-        end
-    after
-        process_flag(trap_exit, Trap),
-        _ = socket:close(Listener),
-        _ = file:delete(Path)
-    end.
-
 connect(Address, AuthCtx) ->
     case dbus_connection:start_link([Address], [{auth_ctx, AuthCtx}]) of
         {ok, Conn} ->
             Guid = dbus_connection:get_guid(Conn),
             ok = dbus_connection:stop(Conn),
             Guid;
-        {error, _} = Error ->
-            Error
+        {error, {connect_failed, [{Address, Reason}]}} ->
+            {error, Reason}
     end.
-
-%% "The client must send a single byte that has the value nul" before anything else.
-serve(Listener, Script) ->
-    {ok, Socket} = socket:accept(Listener, ?TIMEOUT),
-    {ok, <<0>>} = socket:recv(Socket, 1, ?TIMEOUT),
-    follow(Script, Socket, <<>>).
-
-follow([], Socket, <<>>) ->
-    ok = socket:close(Socket);
-follow([{send, Line} | Script], Socket, Buffer) ->
-    ok = socket:send(Socket, [Line, "\r\n"]),
-    follow(Script, Socket, Buffer);
-follow([{expect, Expected} | Script], Socket, Buffer) ->
-    case line(Socket, Buffer) of
-        {error, Reason} ->
-            exit({expected, Expected, Reason});
-        {Line, Rest} ->
-            is_expected(Expected, Line) orelse exit({expected, Expected, Line}),
-            follow(Script, Socket, Rest)
-    end;
-follow([{bytes, Bytes} | Script], Socket, Buffer) ->
-    ok = socket:send(Socket, Bytes),
-    follow(Script, Socket, Buffer);
-follow([{tell, Pid} | Script], Socket, Buffer) ->
-    Pid ! told,
-    follow(Script, Socket, Buffer);
-%% What the client may have written is not looked at.
-follow([close], Socket, _Buffer) ->
-    ok = socket:close(Socket);
-follow([flood_and_read], Socket, Buffer) ->
-    case socket:send(Socket, [?UNKNOWN, "\r\n"], [], ?TIMEOUT) of
-        ok ->
-            case line(Socket, Buffer) of
-                {error, {_Closed, _}} -> ok;
-                {<<"ERROR">>, Rest} -> follow([flood_and_read], Socket, Rest)
-            end;
-        {error, Reason} when Reason =/= timeout ->
-            ok
-    end;
-follow([flood], Socket, _Buffer) ->
-    until_closed(Socket, [?UNKNOWN, "\r\n"], 0);
-follow([drip], Socket, _Buffer) ->
-    until_closed(Socket, <<"A">>, 10);
-follow([closed | Script], Socket, Buffer) ->
-    case line(Socket, Buffer) of
-        {error, {closed, <<>>}} -> follow(Script, Socket, <<>>);
-        %% It closed with an answer it had not read.
-        {error, {econnreset, <<>>}} -> follow(Script, Socket, <<>>);
-        Other -> exit({expected, closed, Other})
-    end.
-
-until_closed(Socket, Bytes, Pause) ->
-    case socket:send(Socket, Bytes, [], ?TIMEOUT) of
-        ok ->
-            timer:sleep(Pause),
-            until_closed(Socket, Bytes, Pause);
-        {error, timeout} ->
-            %% The client was to close well before that.
-            exit(client_still_there);
-        {error, _Closed} ->
-            ok
-    end.
-
-is_expected(Fun, Line) when is_function(Fun) -> Fun(Line);
-is_expected(Expected, Line) -> Expected =:= Line.
-
-line(Socket, Buffer) ->
-    case binary:split(Buffer, <<"\r\n">>) of
-        [Line, Rest] ->
-            {Line, Rest};
-        [_] ->
-            case socket:recv(Socket, 0, ?TIMEOUT) of
-                {ok, Data} -> line(Socket, <<Buffer/binary, Data/binary>>);
-                {error, Reason} -> {error, {Reason, Buffer}}
-            end
-    end.
-
-%% Not in `priv_dir': `sun_path' is 108 bytes, and a longer one is `einval'.
-tmp_path() ->
-    Dir = os:getenv("XDG_RUNTIME_DIR", "/tmp"),
-    Name = io_lib:format("dbus-auth-~s-~b", [os:getpid(), erlang:unique_integer([positive])]),
-    iolist_to_binary(filename:join(Dir, Name)).

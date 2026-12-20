@@ -68,6 +68,17 @@ Without a name, the address is what is started, and a second start of it in the 
 `{error, {already_started, Pid}}`. So is a second start with the same name, whatever its
 address. `session` and `system` are addresses, and as a name are `{error, {bad_name, Name}}`,
 as is what is not an atom.
+
+An address may be a list, separated by `;`: each is tried in turn, until one can be used. When
+none can, the error has the reason for each, as `dbus_connection:start_link/2` gives it, in what
+a supervisor says of a child that did not start:
+
+```erlang
+{error, {shutdown, {failed_to_start_child, dbus_connection, {connect_failed, [{Address, Reason}]}}}}
+```
+
+A server that does not answer holds this call, and so the start of your supervisor, for 5
+seconds, or 10 when it is reached over TCP. Then the next address is tried.
 """.
 -spec start_link(address(), [option()]) -> gen_server:start_ret().
 start_link(Address, Options) ->

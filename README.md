@@ -95,6 +95,12 @@ BusProxy = dbus:get_proxy(Bus),
 `{ok, exists}` for a name another connection holds. `release_name/2` gives the
 name back, where it would otherwise stay with the connection until that ends.
 
+When the bus cannot be used, the error says why, for each address that was tried:
+
+```erlang
+{error, {shutdown, {failed_to_start_child, dbus_connection, {connect_failed, [{Address, Reason}]}}}}
+```
+
 A bus is started once in a VM: a second `dbus:start_link(system)` is
 `{error, {already_started, Pid}}`. An application that does not know what else runs in its VM
 gives a name, which then replaces the address:

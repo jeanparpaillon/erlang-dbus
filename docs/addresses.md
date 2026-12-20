@@ -453,6 +453,10 @@ this library does not have, and `{invalid_parameter, Key}` for a key that is a b
 the connection goes to the next address of the list. Only a list that is malformed is an error of
 `parse/1`.
 
+Any other failure leads to the next address too: no server, or one that refuses the client, closes
+the connection or stalls while it authenticates. `dbus_connection:start_link/2` has the error that
+is returned when no address can be used, with the reason for each.
+
 The address format is extensible and new transports can be introduced.
 
 For example:

@@ -87,7 +87,8 @@ Three kinds, in three places:
   runs it. `dbus_auth_SUITE` has no bus: it authenticates against a server that
   follows a script. All of the others skip without a `unix:` session bus, the `tcp`
   group of `dbus_unix_fd_SUITE` and the cases that only compile the rules excepted.
-  `dbus_export_object` is the `dbus_proxy`
+  `dbus_auth_server` is that server, which `dbus_client_SUITE`
+  puts before the bus in an address. `dbus_export_object` is the `dbus_proxy`
   callback module `dbus_export_SUITE` serves an object with. `dbus_wire_SUITE`
   has sd-bus, through `busctl`, write what this library reads; the messages
   written by GLib are EUnit tests of `dbus_marshaller`, kept as bytes.
