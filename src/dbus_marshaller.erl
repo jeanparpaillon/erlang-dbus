@@ -162,6 +162,10 @@ connection for it. It is raised as an `error`, whose reason is one of these:
 
 A header field whose code the specification does not define is sent as it is.
 
+The message is written in little-endian, and in version 1 of the protocol, whatever its
+header says of the two. The header of a message that was received says how *that* message
+came, which may be in big-endian.
+
 A variant carries its type with it. It is stated with
 `#dbus_variant{type = Type, value = Value}`, or chosen from a bare value:
 
@@ -430,13 +434,18 @@ whole_message(#dbus_header{size = BodySize} = Header, Body) ->
     end.
 
 %% The header of `sent_header/1', with the two fields that are written here.
+%%
+%% The byte order and the version are those of what this module writes, and not the
+%% record's, as the length of the body is not. The record may be the header of a message
+%% that came in big-endian, given other fields and sent on: written as it is, the message
+%% said `B' before bytes in the other order, and whoever read it closed the connection.
 -spec marshal_header(dbus_header()) -> binary().
 marshal_header(#dbus_header{fields = Fields} = Header) ->
     Start = [
-        Header#dbus_header.endian,
+        $l,
         Header#dbus_header.type,
         Header#dbus_header.flags,
-        Header#dbus_header.version,
+        ?DBUS_VERSION_MAJOR,
         Header#dbus_header.size,
         Header#dbus_header.serial
     ],
@@ -1776,6 +1785,23 @@ nesting_test_() ->
             {"a dict and its entries", 2, Variant({dict, byte, byte}, #{1 => 1})},
             {"a variant in an array", 2, Variant({array, variant}, [1])}
         ]
+    ].
+
+%% What the header says of how the message is written is not the caller's: it is the
+%% byte order and the version that a received message came in. Every value is written in
+%% little-endian and in version 1, and the header says so.
+byte_order_and_version_are_those_that_are_written_test_() ->
+    Header = signal_header(),
+    Message = fun(Said) -> #dbus_message{header = Said, body_sig = [uint32], body = [1]} end,
+    Written = marshal_message(Message(Header)),
+    [
+        ?_assertMatch(<<$l, ?TYPE_SIGNAL, 0, ?DBUS_VERSION_MAJOR, _/binary>>, Written),
+        ?_assertEqual(Written, marshal_message(Message(Header#dbus_header{endian = $B}))),
+        ?_assertEqual(Written, marshal_message(Message(Header#dbus_header{version = 2}))),
+        ?_assertMatch(
+            {ok, [#dbus_message{header = #dbus_header{endian = $l, version = 1}, body = 1}], <<>>},
+            unmarshal_data(marshal_message(Message(Header#dbus_header{endian = $B, version = 0})))
+        )
     ].
 
 %% The value of a header field is in an array and in a struct already, which are two of

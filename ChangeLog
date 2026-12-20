@@ -134,6 +134,11 @@
 	- An array whose last item ends after the length that it gives ended
 	  the connection with function_clause, as a fault of this library
 	  would: the reason is {array_overrun, Bytes} (#137)
+	- A message sent with a header that says big-endian, as the header of
+	  a message received from such a peer does, began with B and had its
+	  bytes in the other order: its reader closed the connection. It is
+	  written in little-endian and says so, and in version 1, whatever
+	  the header says of either (#142)
 	- A request that a proxy does not know was answered ok, as if it had
 	  been done: gen_server:call(Proxy, Any), and dbus_proxy:call(Bus, Any)
 	  on the proxy of the bus, answer {error, unknown_request} (#139)

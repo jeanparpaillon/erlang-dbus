@@ -23,7 +23,9 @@ a byte stream off a socket behaves:
 7. a message that breaks one rule of the specification is an error, in either byte
    order, and the valid ones before it are decoded all the same;
 8. an array whose last item ends after the length that it gives is an error that says by
-   how many bytes, wherever the array is in the body.
+   how many bytes, wherever the array is in the body;
+9. a message sent with the header of one that came in big-endian is written in
+   little-endian, and says so: it is the bytes of the same message with a header of its own.
 
 Law 5 is the one thing here that law 1 does not already imply: `marshal_header/1'
 and `unmarshal_header/1' agree with each other about the padding that ends the
@@ -41,7 +43,8 @@ header, and a round trip is satisfied by any amount of it they agree on.
     prop_header_is_multiple_of_8/0,
     prop_big_endian_message/0,
     prop_broken_message_is_an_error/0,
-    prop_overrun_array_is_an_error/0
+    prop_overrun_array_is_an_error/0,
+    prop_big_endian_header_is_sent_little_endian/0
 ]).
 
 %%%
@@ -235,4 +238,29 @@ prop_overrun_array_is_an_error() ->
         {Bin, Bytes},
         dbus_marshaller_gen:overrun_array(),
         dbus_marshaller:unmarshal_data(Bin) =:= {error, {array_overrun, Bytes}}
+    ).
+
+%%%
+%%% 9. A header that says the other byte order
+%%%
+
+%% A process that sends a message on has the header that it came with in hand, which says
+%% `B' when the peer is big-endian. It gives it fields with their types, since those of a
+%% received message have none, and the body. `SIGNATURE' is not one of them: the marshaller
+%% writes it.
+prop_big_endian_header_is_sent_little_endian() ->
+    ?FORALL(
+        {#dbus_message{header = Typed} = Msg, Decoded},
+        dbus_marshaller_gen:message(),
+        begin
+            Came = dbus_marshaller_gen:encoded_message($B, Msg),
+            {ok, [#dbus_message{header = #dbus_header{endian = $B} = Header}], <<>>} =
+                dbus_marshaller:unmarshal_data(Came),
+            On = Msg#dbus_message{
+                header = Header#dbus_header{fields = Typed#dbus_header.fields}
+            },
+            Bin = dbus_marshaller:marshal_message(On),
+            Bin =:= dbus_marshaller:marshal_message(Msg) andalso
+                dbus_marshaller:unmarshal_data(Bin) =:= {ok, [Decoded], <<>>}
+        end
     ).

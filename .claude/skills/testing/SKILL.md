@@ -80,6 +80,14 @@ whose tasks were 6.32 to 6.36. The `janitoring` skill has the method.
 - `too_many_fds` is the marshaller's to refuse, and not `dbus_transport:send/3`'s.
 - The three helpers that close descriptors stay apart: their logs differ on purpose.
 
+From 6.37.
+
+- The byte order and the version that a message is written in are the marshaller's, as the
+  length of its body is: `l` and 1, whatever `#dbus_header{}` says. Another value is not
+  refused: the header of a received message says `$B` when its peer is big-endian.
+- A received message is not sent again as it is: its fields have no types, and `SIGNATURE` is
+  among them. It is rebuilt, with `dbus_message:get_typed_args/1` for its body.
+
 ## Rules that are easy to break
 
 - **`more` has two causes**: bytes missing from the message, and descriptors
