@@ -826,16 +826,14 @@ remove_export(Path, Pid, #state{exports = Exports} = State) ->
 %% the path. Walking up drops one whole element at a time, which is what keeps
 %% `/a/b' from containing `/a/bc'.
 %%
-%% Anything that is not a binary is no path at all, and nobody's: a call may
-%% come without the field.
--spec find_exporter(term(), exports()) -> {ok, pid()} | error.
-find_exporter(Path, Exports) when is_binary(Path) ->
+%% The path is a valid one: `dbus_marshaller' refuses a call that comes without the
+%% field, or with one that "Valid Object Paths" does not allow, before it is a message.
+-spec find_exporter(Path :: binary(), exports()) -> {ok, pid()} | error.
+find_exporter(Path, Exports) ->
     case Exports of
         #{{exact, Path} := Pid} -> {ok, Pid};
         _ -> find_subtree(Path, Exports)
-    end;
-find_exporter(_NotAPath, _Exports) ->
-    error.
+    end.
 
 find_subtree(Path, Exports) ->
     case Exports of
@@ -848,17 +846,15 @@ find_subtree(Path, Exports) ->
             end
     end.
 
-%% `none' for the root, which has no parent, and for what does not start
-%% with `/': nothing here has checked that the peer sent a valid path.
+%% `none' for the root, which has no parent. Any other valid path has a slash, and
+%% nothing after its last one that is one.
 parent_path(<<"/">>) ->
     none;
 parent_path(<<"/", _/binary>> = Path) ->
     case lists:last(binary:matches(Path, <<"/">>)) of
         {0, 1} -> <<"/">>;
         {Pos, 1} -> binary:part(Path, 0, Pos)
-    end;
-parent_path(_NotAPath) ->
-    none.
+    end.
 
 %% The next element of every exported path that is below this one. The separator
 %% is part of what they share, which is what keeps `/a/b' from being above
@@ -991,6 +987,7 @@ framing_test_() ->
         fun short_body_stops_the_connection/0,
         fun valid_messages_come_before_the_error/0,
         fun invalid_message_is_not_kept/0,
+        fun call_without_a_valid_path_is_not_routed/0,
         fun unknown_type_is_ignored/0,
         fun unknown_type_closes_its_descriptors/0,
         fun late_reply_is_dropped/0,
@@ -1162,6 +1159,36 @@ invalid_message_is_not_kept() ->
     {stop, {unmarshal_error, _}, State2} = handle_info(data(Tail, []), State1),
     ?assertEqual(<<>>, State2#state.acc),
     ?assertEqual([], delivered()).
+
+%% Routing reads the path of a call and takes it for a valid one, so such a call must not
+%% get that far: it ends the connection, as any message that is not valid. This process
+%% serves every path, and is given nothing.
+call_without_a_valid_path_is_not_routed() ->
+    Path = <<"/org/example/Object">>,
+    Call = dbus_message:set_serial(1, dbus_method_call:build(<<"Frob">>, Path, [], [])),
+    Valid = dbus_marshaller:marshal_message(Call),
+    {reply, ok, State} = handle_call({export, subtree, <<"/">>, self()}, from, negotiated_state()),
+    %% As long as the path, so that no length has to change.
+    NoElement = <<"/org/example//bject">>,
+    NoSlash = <<"org/example/Objects">>,
+    Refused = fun({Sent, Received, Reason}) ->
+        Bin = binary:replace(Valid, Sent, Received),
+        ?assertNotEqual(Valid, Bin),
+        {stop, Stopped, _} = handle_info(data(Bin, []), State),
+        ?assertEqual({unmarshal_error, Reason}, Stopped),
+        ?assertEqual([], delivered())
+    end,
+    lists:foreach(Refused, [
+        %% The field has a code that nobody knows, which is ignored: there is no `PATH'.
+        {<<?FIELD_PATH, 1, "o", 0>>, <<200, 1, "o", 0>>, {missing_header_field, ?FIELD_PATH}},
+        {Path, NoElement, {unmarshaling, object_path, NoElement}},
+        {Path, NoSlash, {unmarshaling, object_path, NoSlash}},
+        %% A string, where the field is an object path.
+        {<<?FIELD_PATH, 1, "o", 0>>, <<?FIELD_PATH, 1, "s", 0>>, {bad_header_field, ?FIELD_PATH}}
+    ]),
+    %% The call itself is this process's.
+    {noreply, _} = handle_info(data(Valid, []), State),
+    ?assertMatch([#dbus_message{}], delivered()).
 
 %% A signal whose member, `C', is a digit.
 invalid_bytes() ->

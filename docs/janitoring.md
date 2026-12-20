@@ -54,21 +54,18 @@ error both ways, and a connection never waited for it.
 
 6.32 gave it a reason and its tests: §3.1.
 
-### 2.2 What nothing reaches
+### 2.2 What nothing reached
 
-Every test passes without each of these, and the answers are the same.
+Every test passed without each of these, and the answers were the same.
 
-| Where | What | Why nothing reaches it |
+| Where | What | Why nothing reached it |
 |---|---|---|
-| `unmarshal_uint/4`, `unmarshal_int/4` | `is_integer(Len)`, three times | `Len` is written as 2, 4 or 8 in each call. Decoding 1000 `uint32` takes 74 µs with and without |
+| `unmarshal_uint/4`, `unmarshal_int/4` | `is_integer(Len)`, three times | `Len` is written as 2, 4 or 8 in each call. Decoding 1000 `uint32` took 74 µs with and without |
 | The type `error()` of `dbus_marshaller` | `{dbus_parse_error, term()}`, `{bad_type_code, integer()}` | The first came from a `catch` that 6.24 took out: `parse_error/1` raises the atom alone. The second is raised inside of `{bad_signature, _}` only |
-| `dbus_transport:send/3` | `{error, {too_many_fds, N}}` | `dbus_connection` is its one caller with descriptors, and `marshal_message/1` has refused them before. One test fails without it: its own |
+| `dbus_transport:send/3` | `{error, {too_many_fds, N}}` | `dbus_connection` is its one caller with descriptors, and `marshal_message/1` has refused them before. One test failed without it: its own |
+| `dbus_connection` | The clause `find_exporter(_NotAPath, _)`, the guard `is_binary(Path)` before it, and the clause `parent_path(_NotAPath)` | Since 6.24, the decoder refuses a method call without a valid `PATH`: without the field it is `{missing_header_field, 1}`, with a path that is not one `{unmarshaling, object_path, _}`, and with a field of another type `{bad_header_field, 1}` |
 
-Since 6.24, a method call without a valid `PATH` is refused by the decoder: without the field
-it is `{missing_header_field, 1}`, with a path that is not one `{unmarshaling, object_path, _}`,
-and with a field of another type `{bad_header_field, 1}`. Three more are then in the same case,
-in `dbus_connection`: the clause `find_exporter(_NotAPath, _)`, the guard `is_binary(Path)`
-before it, and the clause `parent_path(_NotAPath)`. Every test passes without them.
+6.33 took them out: §3.2.
 
 ### 2.3 A request that a proxy does not know is answered `ok`
 
@@ -134,12 +131,16 @@ its last item takes, and the answer says by how much. Its generator,
 `dbus_marshaller_gen:overrun_array/0`, is written from "Marshalling containers", as the oracles
 are.
 
-### 3.2 What nothing reaches
+### 3.2 What nothing reached
 
-Each line of §2.2 goes, in a commit of its own, with the comment that explained it, and
-`too_many_fds_test` of `dbus_transport` with the check that it was for. The
-comment of `parent_path/1` says that "nothing here has checked that the peer sent a valid
-path", which 6.24 makes false.
+Each line of §2.2 went, in a commit for each module, with the comment that explained it, and
+`too_many_fds_test` of `dbus_transport` with the check that it was for.
+
+Two of them leaned on something that no test of the connection held, and each got one.
+`sending_more_descriptors_than_a_message_carries_test` says that a message is marshalled before
+the transport is asked anything. `call_without_a_valid_path_is_not_routed` says that a call
+whose path is missing, or is not one, ends the connection before it is routed. Both pass on the
+code as it was.
 
 ### 3.3 A request that nobody knows
 
