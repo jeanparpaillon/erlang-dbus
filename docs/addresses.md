@@ -119,7 +119,8 @@ For example:
 tcp:host=localhost,port=12345,family=ipv4
 ```
 
-`family` can constrain the address family, typically IPv4 or IPv6.
+`family` is `ipv4` or `ipv6`. Without it, the addresses of the host in both families are tried in
+turn, IPv4 first; with it, all those of that family.
 
 A client connection requires a usable host and non-zero port.
 

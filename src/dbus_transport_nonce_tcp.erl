@@ -261,6 +261,30 @@ roundtrip_test() ->
         end)
     end).
 
+%% The nonce goes to the address that answers, where the first one of the host
+%% refuses. `m:dbus_transport_tcp' has the other cases.
+next_address_test() ->
+    Nonce = nonce_bytes(),
+    Addrs = [{127, 0, 0, 2}, {127, 0, 0, 1}],
+    Lookup = inet_db:res_option(lookup),
+    ok = inet_db:set_lookup([file]),
+    _ = [ok = inet_db:add_host(Addr, ["bus.test"]) || Addr <- Addrs],
+    try
+        with_noncefile(Nonce, fun(NoncePath) ->
+            with_listener(fun(Port, Listener) ->
+                [_Host | Options] = options(Port, NoncePath),
+                {ok, Sock} = connect(addr([{host, <<"bus.test">>} | Options])),
+                {ok, Peer} = socket:accept(Listener, 1000),
+                ?assertEqual({ok, Nonce}, socket:recv(Peer, ?NONCE_SIZE, 1000)),
+                _ = socket:close(Peer),
+                _ = socket:close(Sock)
+            end)
+        end)
+    after
+        _ = [inet_db:del_host(Addr) || Addr <- Addrs],
+        ok = inet_db:set_lookup(Lookup)
+    end.
+
 %% TCP underneath, so a descriptor has no way across: the send is refused and
 %% nothing is written, while `recv/2' still answers with a list of them.
 unix_fd_test() ->

@@ -217,7 +217,9 @@ An empty list of addresses is `{error, no_addresses}`.
 
 This returns once the connection is authenticated, or has failed. Each address may hold it
 for 5 seconds to authenticate, after 5 seconds at most to connect for `tcp:` and
-`nonce-tcp:`, and what the system takes to find the address of a host.
+`nonce-tcp:`, and what the system takes to find the addresses of a host. These are tried in
+turn, IPv4 first, within those 5 seconds, and `Reason` is that of the first. `family=ipv4` or
+`family=ipv6` in the address keeps those of one family.
 
 The options:
 
