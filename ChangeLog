@@ -17,6 +17,9 @@
 	  two (#69)
 	- dbus_message:get_typed_args/1: the same list, with each variant as
 	  the #dbus_variant{} that says its type (#101)
+	- dbus:start_link/2 has the option {name, Name}: two applications of one
+	  VM each have a connection to the same bus, which dbus:get_conn/1,
+	  get_proxy/1 and stop/1 find by that name (#103)
 	- dbus_message:as_received/2: a message as its receiver would see it,
 	  to test without a bus the code that handles one (#104)
 	- dbus_message:parse_signature/1: the types of a signature written as

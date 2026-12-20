@@ -193,8 +193,9 @@ it receives, as before: the connection cannot know when it is done with them.
 
 Each is an addition.
 
-- Two applications of one VM cannot both start `dbus` on the same bus
-  ([#103](https://github.com/jeanparpaillon/erlang-dbus/issues/103)).
+- Two applications of one VM could not both start `dbus` on the same bus
+  ([#103](https://github.com/jeanparpaillon/erlang-dbus/issues/103)): they can, with the
+  option `{name, Name}`.
 - ex_dbus uses functions that are internal
   ([#104](https://github.com/jeanparpaillon/erlang-dbus/issues/104)).
 

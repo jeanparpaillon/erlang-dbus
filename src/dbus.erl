@@ -3,6 +3,20 @@
 This module holds the D-Bus proxy.
 
 Connection to a D-Bus bus is the main application entry point for interacting with the bus.
+
+`start_link/1,2` is a supervisor, to put in your own tree. The other functions find what it
+started by the address it was given, or by the name, with the option `{name, Name}`.
+
+An address is started once in a VM. So **an application that does not know what else runs in
+its VM gives a name**, its own for one, and has a connection to itself whatever the others do:
+
+```erlang
+#{id => bus, type => supervisor, start => {dbus, start_link, [session, [{name, my_app}]]}}
+```
+
+```erlang
+Conn = dbus:get_conn(my_app).
+```
 """.
 -include("dbus.hrl").
 
@@ -24,39 +38,67 @@ Connection to a D-Bus bus is the main application entry point for interacting wi
     | session
     | binary().
 
+%% What `start_link/1,2' started: the address, or the name if it was given one.
+-type instance() :: address() | atom().
+
+-type option() ::
+    {name, atom()}
+    | dbus_connection:option().
+
 -type child_id() ::
     dbus_connection
     | dbus_bus.
 
+-doc "Connect to a bus, without options. See `start_link/2`.".
 -spec start_link(address()) -> gen_server:start_ret().
 start_link(Address) ->
     start_link(Address, []).
 
--spec start_link(address(), [dbus_connection:option()]) -> gen_server:start_ret().
-start_link(Address, ConnOpts) ->
-    SupRef = sup_ref(Address),
-    ConnRef = conn_ref(Address),
-    ProxyRef = proxy_ref(Address),
+-doc """
+Connect to a bus, and supervise the connection and its proxy.
+
+The options:
+
+- `{name, Name}`: an atom, which `get_conn/1`, `get_proxy/1` and `stop/1` then take in place of
+  the address. Two names are two connections, to the same bus or not: each has its own unique
+  name, bus names, exports and match rules, and ends without the other.
+- those of `dbus_connection:start_link/2`.
+
+Without a name, the address is what is started, and a second start of it in the same VM is
+`{error, {already_started, Pid}}`. So is a second start with the same name, whatever its
+address. `session` and `system` are addresses, and as a name are `{error, {bad_name, Name}}`,
+as is what is not an atom.
+""".
+-spec start_link(address(), [option()]) -> gen_server:start_ret().
+start_link(Address, Options) ->
+    case instance(Address, Options) of
+        {ok, Instance} ->
+            start_instance(Instance, Address, proplists:delete(name, Options));
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+start_instance(Instance, Address, ConnOpts) ->
     case dbus_address:parse(resolve_address(Address)) of
         {ok, Addresses} ->
             Args = #{
                 addresses => Addresses,
-                conn_ref => ConnRef,
-                proxy_ref => ProxyRef,
+                conn_ref => conn_ref(Instance),
+                proxy_ref => proxy_ref(Instance),
                 conn_opts => ConnOpts
             },
-            supervisor:start_link({local, SupRef}, ?MODULE, Args);
+            supervisor:start_link({local, sup_ref(Instance)}, ?MODULE, Args);
         {error, Reason} ->
             {error, Reason}
     end.
 
 -doc """
-The connection to a bus that `start_link/1,2` was called for, under the same
-`Address`.
+The connection that `start_link/1,2` made. `Instance` is the name it was given, or
+else the address.
 
 It is not always a pid:
 
-- `undefined`: there is none. `start_link/1,2` was not called for this address,
+- `undefined`: there is none. `start_link/1,2` was not called for this instance,
   or the supervisor it started has stopped.
 - `restarting`: the connection ended, and the attempt to make it again failed.
   The supervisor is about to try once more, or to give up.
@@ -66,25 +108,29 @@ While the connection is being made again, this call waits for the outcome.
 The pid is that of one connection, and the next one has another. Exports, names
 and match rules go with it too: ask again after a restart, rather than keep it.
 """.
--spec get_conn(address()) -> pid() | undefined | restarting.
-get_conn(Address) ->
-    get_children(Address, dbus_connection).
+-spec get_conn(instance()) -> pid() | undefined | restarting.
+get_conn(Instance) ->
+    get_children(Instance, dbus_connection).
 
 -doc """
-The proxy of a bus that `start_link/1,2` was called for, under the same
-`Address`. It is what the functions of `m:dbus_bus` take.
+The proxy of the bus, on the connection that `get_conn/1` gives for the same
+`Instance`. It is what the functions of `m:dbus_bus` take.
 
 It is not always a pid, for the reasons `get_conn/1` gives. It is also
 `undefined` while the connection is `restarting`, since it is started after it.
 """.
--spec get_proxy(address()) -> pid() | undefined | restarting.
-get_proxy(Address) ->
-    get_children(Address, dbus_bus).
+-spec get_proxy(instance()) -> pid() | undefined | restarting.
+get_proxy(Instance) ->
+    get_children(Instance, dbus_bus).
 
--spec stop(address()) -> ok.
-stop(Address) ->
+-doc """
+Close the connection that `start_link/1,2` made. `Instance` is the name it was given,
+or else the address. The connections of the other instances go on.
+""".
+-spec stop(instance()) -> ok.
+stop(Instance) ->
     %% A supervisor is a `gen_server', and `supervisor:stop/1' came with OTP 29.
-    gen_server:stop(sup_ref(Address)).
+    gen_server:stop(sup_ref(Instance)).
 
 %%%
 %%% gen_server callbacks
@@ -121,22 +167,37 @@ init(#{
 %%%
 %%% Priv
 %%%
-derive_name(Address, Suffix) ->
-    Base = base_name(Address),
+-spec instance(address(), [option()]) -> {ok, instance()} | {error, {bad_name, term()}}.
+instance(Address, Options) ->
+    case lists:keyfind(name, 1, Options) of
+        false ->
+            {ok, Address};
+        %% The two addresses that are atoms. As names they would stand for a bus that the
+        %% instance may not be on, and take the place of who starts that bus without a name.
+        {name, Name} when is_atom(Name), Name =/= session, Name =/= system ->
+            {ok, Name};
+        {name, Name} ->
+            {error, {bad_name, Name}}
+    end.
+
+derive_name(Instance, Suffix) ->
+    Base = base_name(Instance),
     binary_to_atom(<<Base/binary, Suffix/binary>>, utf8).
 
-base_name(system) -> <<"dbus_system">>;
-base_name(session) -> <<"dbus_session">>;
+%% `session' and `system', or a name. The prefix keeps the processes of an instance named
+%% after an application, `my_app', off the names that the application registers itself:
+%% `my_app_sup' is the one its supervisor has by convention.
+base_name(Name) when is_atom(Name) -> <<"dbus_", (atom_to_binary(Name))/binary>>;
 base_name(Address) when is_binary(Address) -> Address.
 
-sup_ref(Address) ->
-    derive_name(Address, <<"_sup">>).
+sup_ref(Instance) ->
+    derive_name(Instance, <<"_sup">>).
 
-proxy_ref(Address) ->
-    derive_name(Address, <<"_proxy">>).
+proxy_ref(Instance) ->
+    derive_name(Instance, <<"_proxy">>).
 
-conn_ref(Address) ->
-    derive_name(Address, <<"_conn">>).
+conn_ref(Instance) ->
+    derive_name(Instance, <<"_conn">>).
 
 -spec resolve_address(address()) -> binary().
 resolve_address(system) ->
@@ -175,12 +236,12 @@ env_address(Name) ->
         Value -> unicode:characters_to_binary(Value)
     end.
 
--spec get_children(address(), child_id()) ->
+-spec get_children(instance(), child_id()) ->
     undefined
     | restarting
     | pid().
-get_children(Address, Id) ->
-    SupRef = sup_ref(Address),
+get_children(Instance, Id) ->
+    SupRef = sup_ref(Instance),
     %% Not `supervisor:which_child/2', which came with OTP 28.
     try lists:keyfind(Id, 1, supervisor:which_children(SupRef)) of
         {Id, Child, _Type, _Modules} ->
@@ -246,6 +307,22 @@ no_bus_started_test() ->
     Address = <<"unix:path=/tmp/dbus-test-never-started">>,
     ?assertEqual(undefined, get_conn(Address)),
     ?assertEqual(undefined, get_proxy(Address)).
+
+no_bus_started_under_a_name_test() ->
+    ?assertEqual(undefined, get_conn(never_started)),
+    ?assertEqual(undefined, get_proxy(never_started)).
+
+%% Refused before anything is started: no bus is needed to say so.
+name_that_is_refused_test_() ->
+    [
+        ?_assertEqual({error, {bad_name, Name}}, start_link(session, [{name, Name}]))
+     || Name <- [session, system, <<"my_app">>, "my_app"]
+    ].
+
+%% An application may register `my_app_sup' itself, and most do.
+name_of_an_application_is_left_to_it_test() ->
+    ?assertEqual(dbus_my_app_sup, sup_ref(my_app)),
+    ?assertEqual(dbus_session_sup, sup_ref(session)).
 
 %% `false' for a variable that must not be set.
 with_env(Name, Value, Fun) ->

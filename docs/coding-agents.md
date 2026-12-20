@@ -52,7 +52,7 @@ Out of scope:
 |---|---|
 | Version | The modules of 0.8 are gone: `gen_dbus`, `dbus_introspect`, `dbus_remote_service`, `dbus_service`, `dbus_bus_connection`. Code or an answer that uses one is about another API |
 | What is public | `docs/public-api.md` lists it. Everything else is internal, exported or not |
-| Starting | The application starts nothing. `dbus:start_link/1,2` is a supervisor, and goes in the tree of the user. `dbus:get_conn/1` and `get_proxy/1` find its processes, and may answer `undefined` or `restarting` |
+| Starting | The application starts nothing. `dbus:start_link/1,2` is a supervisor, and goes in the tree of the user. `dbus:get_conn/1` and `get_proxy/1` find its processes, and may answer `undefined` or `restarting`. A bus is started once in a VM, unless it is given a name |
 | Values | Names, paths, interfaces and members are binaries |
 | Builders | The order of the arguments differs: a method call takes the member, then the path; a signal takes the path, the interface, the member. Arguments are always a list, beside the list of their types |
 | Replies | `dbus_rpc:call/2,3` gives a bare value for one, a tuple for several, `undefined` for none. `dbus_message:get_args/1` always gives a list |

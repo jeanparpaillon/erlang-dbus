@@ -14,7 +14,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
 ## Connecting
 
 - The application starts nothing. `dbus:start_link/1` is a supervisor: put it in your own tree, once for each
-  bus, with `session`, `system` or an address as a binary.
+  bus, with `session`, `system` or an address as a binary. A second start in the VM is refused: in a library, give
+  a name, `dbus:start_link(session, [{name, my_app}])`, and use `my_app` in place of `session` below.
 - `dbus:get_conn/1` gives the connection, for `m:dbus_connection` and `m:dbus_rpc`. `dbus:get_proxy/1` gives the
   bus, for `m:dbus_bus`. Either may be `undefined` or `restarting`. Ask each time, and do not keep the pid.
 - A lost connection takes its exports, names and match rules with it, and stops each `m:dbus_proxy`. Make them in

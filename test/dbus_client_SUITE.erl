@@ -35,13 +35,19 @@ The suite skips rather than fails without a `unix:` session bus.
     session_bus_from_the_environment/1,
     system_bus_from_the_environment/1,
     stopping_one_bus_leaves_the_other/1,
+    two_applications_on_one_bus/1,
+    a_name_is_started_once/1,
     one_lost_connection_is_one_restart/1,
     supervised_service_comes_back/1,
     unknown_addresses_leave_the_next_one/1
 ]).
 
-%% `supervisor': the one a service is under in `supervised_service_comes_back/1'.
+%% `supervisor': the one a service is under in `supervised_service_comes_back/1', and that of
+%% each application of `two_applications_on_one_bus/1'.
 -export([init/1]).
+
+%% `application': those of `two_applications_on_one_bus/1'.
+-export([start/2, stop/1]).
 
 -define(CALL_TIMEOUT, 5000).
 
@@ -56,6 +62,8 @@ all() ->
         session_bus_from_the_environment,
         system_bus_from_the_environment,
         stopping_one_bus_leaves_the_other,
+        two_applications_on_one_bus,
+        a_name_is_started_once,
         one_lost_connection_is_one_restart,
         supervised_service_comes_back,
         unknown_addresses_leave_the_next_one
@@ -103,6 +111,82 @@ stopping_one_bus_leaves_the_other(_Config) ->
     after
         ok = dbus:stop(Other)
     end.
+
+%% Two applications that know nothing of each other, each with `dbus' in its own supervision
+%% tree, and a third user of the session bus that gives no name. Each has a connection to
+%% itself, so that what one loses or gives up, the others keep: the same processes, and the
+%% name they own.
+two_applications_on_one_bus(_Config) ->
+    Apps = [A, B] = [dbus_client_test_a, dbus_client_test_b],
+    ok = lists:foreach(fun load_application/1, Apps),
+    {ok, _} = dbus:start_link(session),
+    try
+        [ok, ok] = [application:start(App) || App <- Apps],
+        Users = [session | Apps],
+        [?assertEqual({ok, primary_owner}, request_own_name(User)) || User <- Users],
+        ?assertEqual(3, length(lists:usort([unique_name(User) || User <- Users]))),
+
+        Kept = [instance(User) || User <- [session, B]],
+        Lost = dbus:get_conn(A),
+        [killed] = kill_and_wait(Lost, [Lost]),
+        ?assertEqual({ok, primary_owner}, request_own_name(A)),
+        ?assertNotEqual(Lost, dbus:get_conn(A)),
+        ok = application:stop(A),
+        ?assertEqual({undefined, undefined}, instance(A)),
+
+        ?assertEqual(Kept, [instance(User) || User <- [session, B]]),
+        [?assertEqual({ok, already_owner}, request_own_name(User)) || User <- [session, B]],
+
+        %% And the one that stopped is at home again, next to the others.
+        ok = application:start(A),
+        ?assertEqual({ok, primary_owner}, request_own_name(A)),
+        ok = dbus:stop(session),
+        ?assertEqual({ok, already_owner}, request_own_name(B))
+    after
+        [_ = application:stop(App) || App <- Apps],
+        [ok = application:unload(App) || App <- Apps]
+    end.
+
+load_application(App) ->
+    application:load(
+        {application, App, [{mod, {?MODULE, App}}, {applications, [kernel, stdlib]}]}
+    ).
+
+start(_Type, App) ->
+    supervisor:start_link(?MODULE, {application, App}).
+
+stop(_State) ->
+    ok.
+
+instance(User) ->
+    {dbus:get_conn(User), dbus:get_proxy(User)}.
+
+unique_name(User) ->
+    dbus_bus:unique_name(dbus:get_proxy(User)).
+
+request_own_name(User) ->
+    dbus_bus:request_name(dbus:get_proxy(User), bus_name(User)).
+
+%% The name is what is started, whatever the address: the second start leaves the first as it
+%% was. Without a name it is the address, as before there were names.
+a_name_is_started_once(_Config) ->
+    Address = iolist_to_binary(os:getenv(?SESSION_VAR)),
+    lists:foreach(
+        fun({Instance, First, Second}) ->
+            {ok, Sup} = apply(dbus, start_link, First),
+            try
+                Conn = dbus:get_conn(Instance),
+                ?assertEqual({error, {already_started, Sup}}, apply(dbus, start_link, Second)),
+                ?assertEqual(Conn, dbus:get_conn(Instance))
+            after
+                ok = dbus:stop(Instance)
+            end
+        end,
+        [
+            {mine, [session, [{name, mine}]], [Address, [{name, mine}]]},
+            {session, [session], [session, []]}
+        ]
+    ).
 
 %% The supervisor of `dbus' allows one restart in 5 seconds. A bus proxy that
 %% stopped by itself with its connection could be counted as a second one, and the
@@ -190,6 +274,13 @@ unknown_addresses_leave_the_next_one(_Config) ->
         [<<"vsock:cid=3">>, <<"unixexec:path=/bin/false,argv7=a">>, <<"unix:path=/x,a-new-key=1">>]
     ).
 
+init({application, App}) ->
+    Bus = #{
+        id => bus,
+        type => supervisor,
+        start => {dbus, start_link, [session, [{name, App}]]}
+    },
+    {ok, {#{}, [Bus]}};
 init({Bus, Path, Name}) ->
     Service = #{
         id => service,

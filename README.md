@@ -95,6 +95,19 @@ BusProxy = dbus:get_proxy(Bus),
 `{ok, exists}` for a name another connection holds. `release_name/2` gives the
 name back, where it would otherwise stay with the connection until that ends.
 
+A bus is started once in a VM: a second `dbus:start_link(system)` is
+`{error, {already_started, Pid}}`. An application that does not know what else runs in its VM
+gives a name, which then replaces the address:
+
+```erlang
+dbus:start_link(system, [{name, my_app}]),
+Conn = dbus:get_conn(my_app),
+BusProxy = dbus:get_proxy(my_app).
+```
+
+It has a connection to itself. Names, exports and match rules are not shared with the others on
+the same bus, and `dbus:stop(my_app)` leaves theirs alone.
+
 [`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/master/examples/checksum)
 is a whole application, with its supervisor and its tests.
 

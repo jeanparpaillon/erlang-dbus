@@ -58,6 +58,13 @@ These modules also export the callbacks of the behaviours they implement:
 
 The types that these modules export are public.
 
+## The options of `dbus:start_link/2`
+
+`{name, Name}`, and `{auth_ctx, Map}` of `dbus_connection:start_link/2`. With a name, an
+application has a connection to itself, whoever else in the VM uses `dbus` on the same bus:
+`get_conn/1`, `get_proxy/1` and `stop/1` take the name in place of the address. Without one, an
+address is started once in a VM.
+
 ## The callbacks of `dbus_proxy`
 
 `init/2`, `handle_dbus_method_call/2`, `handle_dbus_method_return/2`,
