@@ -123,8 +123,8 @@ hex(Bin) ->
 %%%   * the identity travels in the initial response of AUTH, hex-encoded,
 %%%     and is the ASCII decimal uid on Unix -- figure 1 of the
 %%%     specification is `AUTH EXTERNAL 31303030' for uid 1000;
-%%%   * a non-numeric identity, such as the Windows SID of figure 3, is
-%%%     sent verbatim;
+%%%   * an identity that is no uid, such as the Windows SID of figure 3,
+%%%     is refused: docs/specification.md says that it is not covered;
 %%%   * with no identity, AUTH carries no initial response and the empty
 %%%     challenge that follows is answered with an empty response;
 %%%   * EXTERNAL has no challenge data of its own, so a non-empty one is
@@ -147,17 +147,11 @@ uid_1000_test() ->
 root_uid_test() ->
     ?assertEqual({ok, <<"30">>, {identity, <<"0">>}}, first_response(0)).
 
-windows_sid_test() ->
-    %% figure 3: 532d312d352d3138 is "S-1-5-18"
-    ?_assertEqual(
-        {ok, <<"532d312d352d3138">>, {identity, <<"S-1-5-18">>}},
-        first_response(<<"S-1-5-18">>)
-    ).
-
 invalid_identity_test_() ->
     [
         ?_assertEqual({error, {invalid_identity, -1}}, init(-1)),
         ?_assertEqual({error, {invalid_identity, an_atom}}, init(an_atom)),
+        ?_assertEqual({error, {invalid_identity, <<"S-1-5-18">>}}, init(<<"S-1-5-18">>)),
         ?_assertMatch({error, {invalid_identity, _}}, init([1000]))
     ].
 

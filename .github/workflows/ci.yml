@@ -53,7 +53,7 @@ jobs:
         run: rebar3 fmt --check
 
       - name: Lint code
-        run: rebar3 lint
+        run: make lint
 
       # On every release: a call to an OTP function that one of them does not
       # have compiles there, and fails when it runs.

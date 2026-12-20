@@ -38,7 +38,7 @@ make check-version TAG=v1.0.0   # vsn against the ChangeLog, and the tag if give
 make installed VERSION=1.0.0    # a new project and the example, on that version from Hex
 make fmt          # rebar3 fmt --check; run `rebar3 fmt` to rewrite files
 make warnings     # rebar3 as check compile: a warning is an error there
-make lint         # rebar3 lint (elvis)
+make lint         # rebar3 lint (elvis), and no EUnit test that asserts nothing
 make dialyze
 make props PROPS_ITER=200   # PropEr, default 1000 iterations
 make docs         # rebar3 edoc; `rebar3 ex_doc` builds the HTML site

@@ -21,8 +21,10 @@ fmt:
 warnings:
 	rebar3 as check compile
 
+# Then what elvis has no rule for: an EUnit test that asserts nothing.
 lint:
 	rebar3 lint
+	tools/check-tests.sh
 
 dialyze:
 	rebar3 dialyzer
