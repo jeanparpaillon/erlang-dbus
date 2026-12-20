@@ -26,6 +26,11 @@ scheme(Address) ->
 Parse a D-Bus address string into a list of `dbus_address()` records.
 At this point, options are not validated against scheme.
 
+The key of an option is an atom when the D-Bus specification names it, as `path` or `host`,
+and a binary otherwise. An address with a key of the second kind cannot be connected to, and
+the next one of the list is tried: a list that is well-formed is not refused because one of
+its addresses is for a transport of the future.
+
 `guid` is the exception: being a generic server attribute rather than a
 transport parameter, it is lifted into its own field.
 """.
@@ -145,15 +150,27 @@ validate_transport(Bin) ->
 
 validate_param(Bin) ->
     case is_name(Bin) of
-        true ->
-            try
-                {ok, binary_to_existing_atom(Bin, utf8)}
-            catch
-                error:badarg -> {error, {invalid_parameter, Bin}}
-            end;
-        false ->
-            {error, {invalid_parameter, Bin}}
+        true -> {ok, key(Bin)};
+        false -> {error, {invalid_parameter, Bin}}
     end.
+
+%% The keys of "Server Addresses" and of the section of each transport. The list is written
+%% here, where `binary_to_existing_atom/2' would have the answer depend on what else is
+%% loaded in the VM. `argv0', `argv1'... of `unixexec' have no end, and are not in it.
+key(<<"guid">>) -> guid;
+key(<<"path">>) -> path;
+key(<<"abstract">>) -> abstract;
+key(<<"dir">>) -> dir;
+key(<<"tmpdir">>) -> tmpdir;
+key(<<"runtime">>) -> runtime;
+key(<<"host">>) -> host;
+key(<<"bind">>) -> bind;
+key(<<"port">>) -> port;
+key(<<"family">>) -> family;
+key(<<"noncefile">>) -> noncefile;
+key(<<"env">>) -> env;
+key(<<"scope">>) -> scope;
+key(Other) -> Other.
 
 %% Transport names and parameter keys are not escaped -- the spec escapes
 %% values only -- so they have to be literal to begin with.
@@ -248,8 +265,9 @@ unhex(_) -> error.
 %%%   * `scheme' is the transport name, verbatim, as a binary -- this
 %%%     module checks syntax only, so nothing here says which names are
 %%%     meaningful;
-%%%   * `options' is an ordered proplist of {atom(), binary()}, one entry
-%%%     per parameter as written, values percent-decoded;
+%%%   * `options' is an ordered proplist, one entry per parameter as written,
+%%%     values percent-decoded. A key is an atom when the specification names
+%%%     it, and a binary otherwise;
 %%%   * `guid' is lifted out of `options' into its own field -- it is a
 %%%     generic server attribute rather than a transport parameter -- and is
 %%%     `undefined' when the address does not carry one;
@@ -333,8 +351,8 @@ valid_addresses() ->
             scheme = <<"unixexec">>,
             options = [
                 {path, <<"/usr/bin/example">>},
-                {argv1, <<"foo">>},
-                {argv2, <<"bar">>}
+                {<<"argv1">>, <<"foo">>},
+                {<<"argv2">>, <<"bar">>}
             ]
         }},
 
@@ -358,7 +376,7 @@ valid_addresses() ->
         %% an unknown transport must NOT be rejected: the format is extensible
         {<<"future-transport:foo=bar,baz=quux">>, #dbus_address{
             scheme = <<"future-transport">>,
-            options = [{foo, <<"bar">>}, {baz, <<"quux">>}]
+            options = [{<<"foo">>, <<"bar">>}, {<<"baz">>, <<"quux">>}]
         }},
 
         %% every character of the optionally-escaped set [-0-9A-Za-z_/.*]
@@ -374,7 +392,7 @@ valid_addresses() ->
             scheme = <<"unixexec">>,
             options = [
                 {path, <<"/usr/bin/example">>},
-                {argv1, <<"a=b">>}
+                {<<"argv1">>, <<"a=b">>}
             ]
         }}
     ].
@@ -420,6 +438,48 @@ every_pair_test() ->
             ?assertEqual({ok, [E1, E2]}, parse(Joined))
         end,
         [{X, Y} || X <- valid_addresses(), Y <- valid_addresses()]
+    ).
+
+%% What follows an address of a transport that is not known is still there to be tried. The
+%% keys are names that no module has, or the atom could exist by chance.
+unknown_keys_do_not_hide_the_next_address_test_() ->
+    Next = #dbus_address{scheme = <<"unix">>, options = [{path, <<"/run/bus">>}]},
+    [
+        ?_assertEqual(
+            {ok, [First, Next]}, parse(<<Address/binary, ";unix:path=/run/bus">>)
+        )
+     || {Address, First} <- [
+            {<<"vsock:cid=3">>, #dbus_address{
+                scheme = <<"vsock">>, options = [{<<"cid">>, <<"3">>}]
+            }},
+            {<<"unixexec:path=/x,argv7=a">>, #dbus_address{
+                scheme = <<"unixexec">>, options = [{path, <<"/x">>}, {<<"argv7">>, <<"a">>}]
+            }},
+            {<<"unix:path=/x,no-such-key-xyzzy=1">>, #dbus_address{
+                scheme = <<"unix">>,
+                options = [{path, <<"/x">>}, {<<"no-such-key-xyzzy">>, <<"1">>}]
+            }}
+        ]
+    ].
+
+%% The tables of "Server Addresses", with `argv0' and the next ones left out. `guid' has a
+%% field of its own.
+keys_of_the_specification_are_atoms_test_() ->
+    [
+        ?_assertEqual(
+            {ok, [#dbus_address{scheme = <<"x">>, options = [{Key, <<"1">>}]}]},
+            parse(<<"x:", (atom_to_binary(Key))/binary, "=1">>)
+        )
+     || Key <-
+            [path, dir, tmpdir, abstract, runtime] ++
+                [env, host, bind, port, family, noncefile, scope]
+    ].
+
+%% Whatever atoms there are: these are some of any VM.
+a_key_is_not_an_atom_because_that_atom_exists_test() ->
+    ?assertMatch(
+        {ok, [#dbus_address{options = [{<<"ok">>, _}, {<<"undefined">>, _}]}]},
+        parse(<<"x:ok=1,undefined=2">>)
     ).
 
 %% A single address is a one-element list, i.e. parse/1 never returns a

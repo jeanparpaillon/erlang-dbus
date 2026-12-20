@@ -84,8 +84,16 @@
 	  infinity, when the connection ended or was given by its name (#100)
 	- The signals that a connection receives were written in the log, with
 	  their arguments (#119)
+	- An address with a key that this library does not know, such as
+	  vsock:cid=3, hid the next one of the list, which is tried now (#124)
+	- Authentication left the diagram of the specification after an unknown
+	  command: it went on waiting for another answer than before, and did
+	  not disconnect after NEGOTIATE_UNIX_FD (#124)
 
 	Breaking, for code written against earlier commits of the rewrite:
+	- dbus_address:parse/1 gives a key that the specification does not name
+	  as a binary, the argv1 of unixexec among them: it was an atom, or an
+	  error (#124)
 	- A subscriber no longer receives method calls: export the path
 	- The body given to dbus_error:build/3 and
 	  dbus_method_return:build/3 is the list of arguments

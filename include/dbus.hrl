@@ -157,7 +157,10 @@
 %% syntax, so any name matching the literal set may appear here.
 -type scheme() :: binary().
 
--type dbus_address_option() :: atom().
+%% A key that the specification names is an atom: `path', `host'... Any other is kept as it
+%% was written, a binary, the `argv1' of `unixexec' among them: what an address holds makes
+%% no atom.
+-type dbus_address_option() :: atom() | binary().
 
 -record(dbus_address, {
     scheme :: scheme(),

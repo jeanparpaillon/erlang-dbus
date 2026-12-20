@@ -84,8 +84,10 @@ Three kinds, in three places:
   `dbus_client_SUITE` is the one that goes through the entry point,
   `dbus:start_link/1,2`; the others start `dbus_connection` themselves.
   `dbus_usage_rules_SUITE` takes its code out of `usage-rules.md`, compiles it and
-  runs it. All of them skip without a `unix:` session bus, the `tcp` group of
-  `dbus_unix_fd_SUITE` and the cases that only compile the rules excepted. `dbus_export_object` is the `dbus_proxy`
+  runs it. `dbus_auth_SUITE` has no bus: it authenticates against a server that
+  follows a script. All of the others skip without a `unix:` session bus, the `tcp`
+  group of `dbus_unix_fd_SUITE` and the cases that only compile the rules excepted.
+  `dbus_export_object` is the `dbus_proxy`
   callback module `dbus_export_SUITE` serves an object with. `dbus_wire_SUITE`
   has sd-bus, through `busctl`, write what this library reads; the messages
   written by GLib are EUnit tests of `dbus_marshaller`, kept as bytes.

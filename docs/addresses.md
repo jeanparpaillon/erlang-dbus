@@ -443,6 +443,16 @@ connection implementation
 
 The generic parser should **not reject an address merely because the transport is unknown**.
 
+`dbus_address:parse/1` does not, nor for a key that it does not know. The keys that the
+specification names are atoms in `#dbus_address.options`. Any other is a binary, as it was
+written: no atom is made from what an address holds. The numbered `argv0`, `argv1`… of
+`unixexec:` are binaries too, since there is no end to them.
+
+`dbus_transport:connect/1` is what refuses: `{invalid_transport, Address}` for a transport that
+this library does not have, and `{invalid_parameter, Key}` for a key that is a binary. Either way
+the connection goes to the next address of the list. Only a list that is malformed is an error of
+`parse/1`.
+
 The address format is extensible and new transports can be introduced.
 
 For example:

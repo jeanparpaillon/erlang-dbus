@@ -36,7 +36,8 @@ The suite skips rather than fails without a `unix:` session bus.
     system_bus_from_the_environment/1,
     stopping_one_bus_leaves_the_other/1,
     one_lost_connection_is_one_restart/1,
-    supervised_service_comes_back/1
+    supervised_service_comes_back/1,
+    unknown_addresses_leave_the_next_one/1
 ]).
 
 %% `supervisor': the one a service is under in `supervised_service_comes_back/1'.
@@ -56,7 +57,8 @@ all() ->
         system_bus_from_the_environment,
         stopping_one_bus_leaves_the_other,
         one_lost_connection_is_one_restart,
-        supervised_service_comes_back
+        supervised_service_comes_back,
+        unknown_addresses_leave_the_next_one
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -170,6 +172,23 @@ supervised_service_comes_back(_Config) ->
         ok = dbus:stop(session),
         ok = dbus:stop(Caller)
     end.
+
+%% The address of the bus comes after one that this library cannot connect to: a transport of
+%% the future, one of the specification that it does not have, and a key that it does not know.
+unknown_addresses_leave_the_next_one(_Config) ->
+    Bus = iolist_to_binary(os:getenv(?SESSION_VAR)),
+    lists:foreach(
+        fun(First) ->
+            Address = <<First/binary, ";", Bus/binary>>,
+            {ok, _} = dbus:start_link(Address),
+            try
+                ?assertMatch(<<":", _/binary>>, dbus_bus:unique_name(dbus:get_proxy(Address)))
+            after
+                ok = dbus:stop(Address)
+            end
+        end,
+        [<<"vsock:cid=3">>, <<"unixexec:path=/bin/false,argv7=a">>, <<"unix:path=/x,a-new-key=1">>]
+    ).
 
 init({Bus, Path, Name}) ->
     Service = #{

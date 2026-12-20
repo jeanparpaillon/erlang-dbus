@@ -110,10 +110,16 @@ do_auth(_, {{transport_error, Reason}, _State}) ->
 %% framable, so there is nothing to resynchronise on.
 do_auth(_, {{protocol_error, Reason}, _State}) ->
     {error, {protocol_error, Reason}};
-% catch all clause
-do_auth(_, {_Response, State}) ->
+%% "WaitingForAgreeUnixFD. [...] Receive anything else: terminate auth conversation,
+%% disconnect" -- Client states. The client is authenticated by then, and an `ERROR' would
+%% leave the server to guess which of the two lines it is about.
+do_auth(waiting_for_unix_fd, {_Response, _State}) ->
+    {error, {unexpected_response, waiting_for_unix_fd}};
+%% "Receive anything else: send ERROR", and go on waiting for the same thing. That is how a
+%% server may send a command that this client does not know.
+do_auth(Waiting, {_Response, State}) ->
     ok = do_send(dbus_sasl:command_error(), State),
-    do_auth(waiting_for_ok, do_recv(State)).
+    do_auth(Waiting, do_recv(State)).
 
 handle_rejected(State) ->
     Mechanisms = State#state.supported_mechs,

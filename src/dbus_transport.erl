@@ -53,19 +53,33 @@ Transport behaviour for a D-Bus transport.
 connect(Address) ->
     case resolve(Address) of
         {ok, Transport} ->
-            case Transport:connect(Address) of
-                {ok, Conn} ->
-                    T = #transport{
-                        mod = Transport,
-                        sock = Conn,
-                        support_unix_fd = Transport:support_unix_fd()
-                    },
-                    {ok, T};
-                {error, Reason} ->
-                    {error, Reason}
+            case unknown_key(Address) of
+                none -> connect(Transport, Address);
+                {key, Key} -> {error, {invalid_parameter, Key}}
             end;
         {error, undefined} ->
             {error, {invalid_transport, Address}}
+    end.
+
+connect(Transport, Address) ->
+    case Transport:connect(Address) of
+        {ok, Conn} ->
+            T = #transport{
+                mod = Transport,
+                sock = Conn,
+                support_unix_fd = Transport:support_unix_fd()
+            },
+            {ok, T};
+        {error, Reason} ->
+            {error, Reason}
+    end.
+
+%% A key that this library does not know may say what the server needs, as `noncefile' does:
+%% connecting without it would be to ignore that. `dbus_address' gives such a key as a binary.
+unknown_key(#dbus_address{options = Options}) ->
+    case [Key || {Key, _} <- Options, is_binary(Key)] of
+        [] -> none;
+        [Key | _] -> {key, Key}
     end.
 
 -spec send(connection(), iodata()) ->
@@ -226,6 +240,23 @@ decode_fds(Bin) ->
 %%% eunit
 %%%
 -ifdef(TEST).
+
+%% Nothing is connected to: the socket of the first address is one that would do.
+connect_refuses_what_it_does_not_know_test() ->
+    Path = {path, tmp_path()},
+    Unix = #dbus_address{scheme = <<"unix">>, options = [Path, {<<"a-new-key">>, <<"1">>}]},
+    Vsock = #dbus_address{scheme = <<"vsock">>, options = [{<<"cid">>, <<"3">>}]},
+    {ok, Listener} = socket:open(local, stream, default),
+    try
+        ok = socket:bind(Listener, #{family => local, path => element(2, Path)}),
+        ok = socket:listen(Listener),
+        ?assertEqual({error, {invalid_parameter, <<"a-new-key">>}}, connect(Unix)),
+        ?assertEqual({error, timeout}, socket:accept(Listener, 0)),
+        ?assertEqual({error, {invalid_transport, Vsock}}, connect(Vsock))
+    after
+        _ = socket:close(Listener),
+        _ = file:delete(element(2, Path))
+    end.
 
 %%% The contract these tests pin:
 %%%
