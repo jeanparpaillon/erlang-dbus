@@ -42,6 +42,7 @@ Transport behaviour for a D-Bus transport.
     connect/1,
     send/2,
     send/3,
+    send_within/3,
     recv/2,
     close/1,
     support_unix_fd/1
@@ -104,6 +105,23 @@ send(#transport{}, _Data, Fds) when length(Fds) > ?MAX_UNIX_FDS ->
     {error, {too_many_fds, length(Fds)}};
 send(#transport{sock = S}, Data, Fds) ->
     sendmsg(S, iolist_to_binary(Data), Fds).
+
+-doc """
+Send bytes, and no descriptor, before a time is up.
+
+`send/2` waits for as long as the peer does not read. That is right for a message, and not
+for authentication, which has a limit of its own. After `{error, timeout}` some of the bytes
+may have been sent: the connection is of no more use.
+""".
+-spec send_within(connection(), iodata(), non_neg_integer()) ->
+    ok
+    | {error, Reason :: term()}.
+send_within(#transport{sock = S}, Data, Timeout) ->
+    case socket:send(S, Data, [], Timeout) of
+        ok -> ok;
+        {error, {Reason, _Unsent}} -> {error, Reason};
+        {error, _} = E -> E
+    end.
 
 -spec recv(connection(), timeout()) ->
     {ok, Data :: binary(), Fds :: [dbus_fd:fd()]}

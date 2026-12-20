@@ -56,7 +56,6 @@ rather than the configuration -- a missing keyring directory, one with
 loose permissions, an unknown cookie ID -- fails in `challenge/2' instead,
 where the failure becomes an `ERROR' on the wire and the server's
 `REJECTED' lets `dbus_auth_client_mech' fall through to the next mechanism.
-Failing in `init/1' would abort the whole conversation.
 
 Only the client side is implemented: serving this mechanism means owning
 the cookie file, with the locking and pruning protocol the specification

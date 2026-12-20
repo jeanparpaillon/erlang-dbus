@@ -542,14 +542,14 @@ traced_auth(Address) ->
 
 trace_on() ->
     Tracer = spawn_link(fun() -> collect_trace([], []) end),
-    _ = erlang:trace_pattern({dbus_transport, send, 2}, true, [local]),
+    _ = erlang:trace_pattern({dbus_transport, send_within, 3}, true, [local]),
     _ = erlang:trace_pattern({dbus_transport, recv, 2}, [{'_', [], [{return_trace}]}], [local]),
     _ = erlang:trace(self(), true, [call, {tracer, Tracer}]),
     Tracer.
 
 trace_off(Tracer) ->
     _ = erlang:trace(self(), false, [call]),
-    _ = erlang:trace_pattern({dbus_transport, send, 2}, false, [local]),
+    _ = erlang:trace_pattern({dbus_transport, send_within, 3}, false, [local]),
     _ = erlang:trace_pattern({dbus_transport, recv, 2}, false, [local]),
     %% Trace messages are ordinary messages sent by the traced process to the
     %% tracer, so this request cannot overtake the ones already sent.
@@ -562,7 +562,7 @@ trace_off(Tracer) ->
 
 collect_trace(Sent, Received) ->
     receive
-        {trace, _Pid, call, {dbus_transport, send, [_Conn, Data]}} ->
+        {trace, _Pid, call, {dbus_transport, send_within, [_Conn, Data, _Timeout]}} ->
             collect_trace([iolist_to_binary(Data) | Sent], Received);
         {trace, _Pid, return_from, {dbus_transport, recv, 2}, {ok, Data, _Fds}} ->
             collect_trace(Sent, [Data | Received]);

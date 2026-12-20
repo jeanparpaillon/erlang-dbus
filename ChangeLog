@@ -95,6 +95,15 @@
 	- A double that is a NaN or an infinity stopped the connection that
 	  received it, and could not be sent: it is the atom nan, infinity or
 	  neg_infinity, in both directions (#120)
+	- A server that closed the connection during authentication, or that
+	  sent a challenge of DBUS_COOKIE_SHA1 that cannot be answered, crashed
+	  the client. It is an error, or the next mechanism is tried (#127)
+	- A server that never stopped answering, or that did not read, held a
+	  client that authenticates for ever: it has 5 seconds (#127)
+	- A mechanism that could not start ended the authentication, where the
+	  next one is tried (#127)
+	- The error no_valid_auth_mechanism had an empty list: it has what the
+	  server offered (#127)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- dbus_address:parse/1 gives a key that the specification does not name

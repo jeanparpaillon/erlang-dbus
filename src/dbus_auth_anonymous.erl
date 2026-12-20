@@ -4,12 +4,16 @@ The ANONYMOUS SASL mechanism, as described in the "Authentication
 mechanisms" section of the D-Bus specification and defined by
 [RFC 4505](https://tools.ietf.org/html/rfc4505).
 
-It authenticates nothing. The single client message carries only *trace
-information* -- an email address, or an opaque token -- which the server
-is expected to log and nothing more, so the exchange is one line long:
+It authenticates nothing. The single client message may carry *trace
+information*, an email address or an opaque token, which the server is
+expected to log and nothing more. This client has none to give. The server
+then either accepts at once, or asks with a `DATA' that is answered with an
+empty one:
 
 ```
-C: AUTH ANONYMOUS 6d65406578616d706c652e636f6d
+C: AUTH ANONYMOUS
+S: DATA
+C: DATA
 S: OK 1234deadbeef
 C: BEGIN
 ```
@@ -29,8 +33,8 @@ C: BEGIN
     challenge/2
 ]).
 
-%% Either trace information to send, or nothing to send at all.
--type state() :: {trace, binary()} | none.
+%% There is no trace information to send.
+-type state() :: none.
 
 -doc "Returns the mechanism name, as it appears on the wire.".
 -spec name() -> binary().
@@ -50,30 +54,23 @@ initial_response(none = State) ->
     {continue, <<>>, State}.
 
 -doc """
-Answers the empty challenge of a trace-less exchange.
+Answers with nothing, whatever the challenge.
 
-ANONYMOUS defines no challenge data, so anything else is a server that is
-not speaking this mechanism and the exchange is abandoned.
+ANONYMOUS defines no challenge data. A server that sends some does not change
+what there is to answer, and it is the one to say whether that will do.
 """.
 -spec challenge(binary(), state()) ->
-    {ok, binary(), state()} | {error, term()}.
+    {ok, binary(), state()}.
 challenge(_, none = State) ->
     {ok, <<>>, State}.
 
 -ifdef(TEST).
 
-%%% The contract these tests pin, per the "Authentication Protocol" section
-%%% of docs/specifications.html and RFC 4505:
+%%% The contract these tests pin:
 %%%
-%%%   * the trace information travels in the initial response of AUTH,
-%%%     hex-encoded, verbatim -- it is not an identity and is not parsed;
-%%%   * it is at most 255 UTF-8 characters and carries no control
-%%%     character, so a value that breaks either rule never reaches the
-%%%     wire;
-%%%   * with nothing to trace, AUTH carries no initial response and the
-%%%     empty challenge that follows is answered with an empty response;
-%%%   * ANONYMOUS has no challenge data of its own, so a non-empty one is
-%%%     an error rather than something to answer.
+%%%   * AUTH carries no initial response, since there is nothing to trace;
+%%%   * the challenge that may follow is answered with an empty response,
+%%%     whether it is empty or not.
 
 name_test() ->
     ?assertEqual(<<"ANONYMOUS">>, name()).
