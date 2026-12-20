@@ -247,6 +247,9 @@ Do not assume these exist; each has an open GitHub issue.
 - `guides/types.md`, on HexDocs, says which Erlang value is which D-Bus type. The EUnit tests
   `types_page_*` of `dbus_marshaller` read its tables and try each row: a change of what is sent or
   received changes that page. A type added to `dbus_type()` wants its line there.
+- The Erlang of `guides/guide.md` is quoted from `examples/checksum`, whose suite runs it:
+  `tools/check-guide.escript` fails for a block that is not there line for line. A change of the
+  example changes the guide, and code that the guide wants is written in the example first.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
   marshaller writes both, and refuses those of a caller.
 - Code is formatted with `erlfmt`, and `src/` compiles without a warning. Only the

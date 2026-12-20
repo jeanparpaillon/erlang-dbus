@@ -10,6 +10,9 @@ The erlang platform needs an erlang native implementation.
 [![codecov](https://codecov.io/gh/jeanparpaillon/erlang-dbus/branch/master/graph/badge.svg?token=mLKxwRF4GV)](https://codecov.io/gh/jeanparpaillon/erlang-dbus)
 [![Hex.pm](https://img.shields.io/hexpm/v/dbus.svg)](https://hex.pm/packages/dbus)
 
+[**The guide**](guides/guide.md) goes from a first connection to a service of your own, and
+[D-Bus types and Erlang values](guides/types.md) says how to write the arguments.
+
 # Installation
 
 In the `rebar.config` of your project:

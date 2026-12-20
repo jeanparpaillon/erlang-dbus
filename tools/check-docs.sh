@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/common.sh
 
-pages="readme types public-api specification usage-rules changelog license"
+pages="readme guide types public-api specification usage-rules changelog license"
 
 # Built again below. One that is left from before would hide that it is not any more.
 rm -f doc/*.html
