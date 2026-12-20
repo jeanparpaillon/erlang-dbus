@@ -478,52 +478,6 @@ marshal(Type, #dbus_variant{type = Type, value = Value}, Pos, Depth) ->
 marshal(Type, Value, Pos, _Depth) ->
     marshal_basic(Type, Value, Pos).
 
-%% Each integer type takes the range "Summary of types" gives it, and nothing
-%% else: the bit syntax that writes a value keeps its low bits without a word, so
-%% one out of range would be sent as another number.
-marshal_basic(byte, Value, Pos) when is_integer(Value) andalso Value >= 0 andalso Value =< 255 ->
-    marshal_uint(1, Value, Pos);
-marshal_basic(boolean, Value, Pos) when is_boolean(Value) ->
-    Int =
-        case Value of
-            true -> 1;
-            false -> 0
-        end,
-    marshal_basic(uint32, Int, Pos);
-marshal_basic(int16, Value, Pos) when Value >= -32768 andalso Value =< 32767 ->
-    marshal_int(2, Value, Pos);
-marshal_basic(uint16, Value, Pos) when Value >= 0 andalso Value =< 65535 ->
-    marshal_uint(2, Value, Pos);
-marshal_basic(int32, Value, Pos) when Value >= -2147483648 andalso Value =< 2147483647 ->
-    marshal_int(4, Value, Pos);
-marshal_basic(uint32, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
-    marshal_uint(4, Value, Pos);
-marshal_basic(int64, Value, Pos) when
-    Value >= -9223372036854775808 andalso Value =< 9223372036854775807
-->
-    marshal_int(8, Value, Pos);
-marshal_basic(uint64, Value, Pos) when Value >= 0 andalso Value =< 18446744073709551615 ->
-    marshal_uint(8, Value, Pos);
-marshal_basic(double, Value, Pos) when is_integer(Value) ->
-    Pad = pad(8, Pos),
-    {<<0:Pad, (float(Value)):64/little-float>>, Pos + Pad div 8 + 8};
-marshal_basic(double, Value, Pos) when is_float(Value) ->
-    Pad = pad(8, Pos),
-    {<<0:Pad, Value:64/little-float>>, Pos + Pad div 8 + 8};
-%% IEEE 754 values that the bit syntax does not write. `unmarshal_double/1' is the
-%% other direction.
-marshal_basic(double, nan, Pos) ->
-    marshal_uint(8, ?DOUBLE_NAN, Pos);
-marshal_basic(double, infinity, Pos) ->
-    marshal_uint(8, ?DOUBLE_INFINITY, Pos);
-marshal_basic(double, neg_infinity, Pos) ->
-    marshal_uint(8, ?DOUBLE_NEG_INFINITY, Pos);
-%% "32-bit unsigned integer ... the index to the file descriptor in the array of
-%% file descriptors that accompany the message" -- Summary of types. It is an
-%% index and not a descriptor, which is what lets `marshal/3' stay stateless:
-%% the descriptors ride on `#dbus_message.fds'.
-marshal_basic(unix_fd, Value, Pos) when Value >= 0 andalso Value =< 4294967295 ->
-    marshal_uint(4, Value, Pos);
 marshal_basic(string, Value, Pos) when is_atom(Value) ->
     marshal_basic(string, atom_to_binary(Value, utf8), Pos);
 %% The bus disconnects whoever sends a string or a path it finds invalid, and the
@@ -552,7 +506,60 @@ marshal_basic(signature, Value, Pos) when is_binary(Value) ->
     end;
 marshal_basic(signature, Value, Pos) when is_list(Value) ->
     marshal_basic(signature, list_to_binary(Value), Pos);
-marshal_basic(Type, Value, _) ->
+marshal_basic(Type, Value, Pos) ->
+    Written = written(Type, Value),
+    Size = padding(Type),
+    Pad = pad(Size, Pos),
+    {<<0:Pad, Written:(Size * 8)/little>>, Pos + Pad div 8 + Size}.
+
+%% What is written of a value whose type has one width, as an integer of that width: for
+%% one value alone and for each item of an array.
+%%
+%% Each integer type takes the range "Summary of types" gives it, and nothing
+%% else: the bit syntax that writes a value keeps its low bits without a word, so
+%% one out of range would be sent as another number.
+written(byte, Value) when is_integer(Value), Value >= 0, Value =< 255 ->
+    Value;
+written(boolean, true) ->
+    1;
+written(boolean, false) ->
+    0;
+written(int16, Value) when is_integer(Value), Value >= -32768, Value =< 32767 ->
+    Value;
+written(uint16, Value) when is_integer(Value), Value >= 0, Value =< 65535 ->
+    Value;
+written(int32, Value) when is_integer(Value), Value >= -2147483648, Value =< 2147483647 ->
+    Value;
+written(uint32, Value) when is_integer(Value), Value >= 0, Value =< 4294967295 ->
+    Value;
+written(int64, Value) when
+    is_integer(Value), Value >= -9223372036854775808, Value =< 9223372036854775807
+->
+    Value;
+written(uint64, Value) when is_integer(Value), Value >= 0, Value =< 18446744073709551615 ->
+    Value;
+%% An integer is made a float.
+written(double, Value) when is_number(Value) ->
+    <<Bits:64>> = <<Value:64/float>>,
+    Bits;
+%% IEEE 754 values that the bit syntax does not write. `unmarshal_double/1' is the
+%% other direction.
+written(double, nan) ->
+    ?DOUBLE_NAN;
+written(double, infinity) ->
+    ?DOUBLE_INFINITY;
+written(double, neg_infinity) ->
+    ?DOUBLE_NEG_INFINITY;
+%% "32-bit unsigned integer ... the index to the file descriptor in the array of
+%% file descriptors that accompany the message" -- Summary of types. It is an
+%% index and not a descriptor, which is what lets `marshal/3' stay stateless:
+%% the descriptors ride on `#dbus_message.fds'.
+written(unix_fd, Value) when is_integer(Value), Value >= 0, Value =< 4294967295 ->
+    Value;
+%% An item of an array may say its type.
+written(Type, #dbus_variant{type = Type, value = Value}) ->
+    written(Type, Value);
+written(Type, Value) ->
     error({marshaling, Type, Value}).
 
 %% The type a peer sees of a value given without one. The table is in the
@@ -622,14 +629,6 @@ marshal_variant(#dbus_variant{type = Type, value = Value}, Pos, Depth) ->
 marshal_variant(Value, Pos, Depth) ->
     marshal_variant(#dbus_variant{type = infer_type(Value), value = Value}, Pos, Depth).
 
-marshal_uint(Len, Value, Pos) when is_integer(Value) ->
-    Pad = pad(Len, Pos),
-    {<<0:Pad, Value:(Len * 8)/little-unsigned>>, Pos + Pad div 8 + Len}.
-
-marshal_int(Len, Value, Pos) when is_integer(Value) ->
-    Pad = pad(Len, Pos),
-    {<<0:Pad, Value:(Len * 8)/little-signed>>, Pos + Pad div 8 + Len}.
-
 marshal_string(LenType, Value, Pos) when is_binary(Value) ->
     Length = byte_size(Value),
     {Value1, Pos1} = marshal(LenType, Length, Pos),
@@ -654,7 +653,11 @@ marshal_array(SubType, Value, Pos, Depth) when Depth < ?MAX_DEPTH ->
     Pos1 = Pos0 + 4,
     Pad1 = pad(SubType, Pos1),
     Pos1b = Pos1 + Pad1 div 8,
-    {Value2, Pos2} = marshal_array_items(SubType, Value, Pos1b, Depth + 1, []),
+    {Value2, Pos2} =
+        case is_fixed_width(SubType) of
+            true -> marshal_numbers(SubType, Value, Pos1b);
+            false -> marshal_array_items(SubType, Value, Pos1b, Depth + 1, [])
+        end,
     Length = Pos2 - Pos1b,
     case Length > ?MAX_ARRAY_LENGTH of
         true -> error({marshaling, {array, SubType}, Value});
@@ -664,6 +667,13 @@ marshal_array(SubType, Value, Pos, Depth) when Depth < ?MAX_DEPTH ->
     {[<<0:Pad>>, Value1, <<0:Pad1>>, Value2], Pos2};
 marshal_array(SubType, Value, _Pos, _Depth) ->
     error({marshaling, {array, SubType}, Value}).
+
+%% The first item is aligned, and so is each that follows: there is no padding between
+%% items that are as wide as they are aligned.
+marshal_numbers(Type, Values, Pos) ->
+    Bits = padding(Type) * 8,
+    Bin = <<<<(written(Type, Value)):Bits/little>> || Value <- Values>>,
+    {Bin, Pos + byte_size(Bin)}.
 
 marshal_array_items(_SubType, [], Pos, _Depth, Res) ->
     {Res, Pos};
@@ -1110,16 +1120,11 @@ inside(_Depth) -> error(too_deep).
 %% through, and to refuse it would close the connection of whoever the bus sends it to.
 inside_array(_SubType, 0, Depth) ->
     Depth;
-inside_array(SubType, _Length, Depth) when
-    is_atom(SubType),
-    SubType =/= string,
-    SubType =/= object_path,
-    SubType =/= signature,
-    SubType =/= variant
-->
-    Depth;
-inside_array(_SubType, _Length, Depth) ->
-    inside(Depth).
+inside_array(SubType, _Length, Depth) ->
+    case is_fixed_width(SubType) of
+        true -> Depth;
+        false -> inside(Depth)
+    end.
 
 %% The reason has the start of the value only: the connection stops with it, which is
 %% logged, and the peer chooses how long the value is.
@@ -1354,9 +1359,42 @@ unmarshal_array(SubType, Length, Data, Pos, Endian, Variants, Depth) ->
         false ->
             <<0:Pad, Rest/binary>> = Data,
             First = Pos + Pad div 8,
-            Depth1 = inside_array(SubType, Length, Depth),
-            unmarshal_items(SubType, Length, Rest, [], First, Endian, Variants, Depth1)
+            case is_array_of_numbers(SubType, Length, Rest, Endian) of
+                true ->
+                    <<Array:Length/binary, Rest1/binary>> = Rest,
+                    {ok, unmarshal_numbers(SubType, Array, Endian), Rest1, First + Length};
+                false ->
+                    Depth1 = inside_array(SubType, Length, Depth),
+                    unmarshal_items(SubType, Length, Rest, [], First, Endian, Variants, Depth1)
+            end
     end.
+
+%% Whether the items can be read without looking at each for what may be wrong with it. Of
+%% an array that is not valid, `unmarshal_items/8' says why, as it does of any other.
+is_array_of_numbers(boolean, Length, Data, Endian) ->
+    is_array_of_numbers(uint32, Length, Data, Endian) andalso
+        [] =:= [V || V <- unsigned(32, binary:part(Data, 0, Length), Endian), V > 1];
+is_array_of_numbers(Type, Length, Data, _Endian) ->
+    is_fixed_width(Type) andalso
+        Length rem padding(Type) =:= 0 andalso
+        byte_size(Data) >= Length.
+
+%% Each item has the type, the width and the byte order of the one before it, and no padding
+%% ahead of it. Read by `unmarshal/6', it takes 20 times as long.
+unmarshal_numbers(boolean, Bin, Endian) ->
+    [V =:= 1 || V <- unsigned(32, Bin, Endian)];
+unmarshal_numbers(double, Bin, Endian) ->
+    [unmarshal_double(V) || V <- unsigned(64, Bin, Endian)];
+unmarshal_numbers(Type, Bin, Endian) when Type =:= int16; Type =:= int32; Type =:= int64 ->
+    signed(padding(Type) * 8, Bin, Endian);
+unmarshal_numbers(Type, Bin, Endian) ->
+    unsigned(padding(Type) * 8, Bin, Endian).
+
+unsigned(Bits, Bin, $l) -> [V || <<V:Bits/little-unsigned>> <= Bin];
+unsigned(Bits, Bin, $B) -> [V || <<V:Bits/big-unsigned>> <= Bin].
+
+signed(Bits, Bin, $l) -> [V || <<V:Bits/little-signed>> <= Bin];
+signed(Bits, Bin, $B) -> [V || <<V:Bits/big-signed>> <= Bin].
 
 %% `Length' is what is left of "the n bytes of the array elements" -- Marshalling
 %% containers. An item that ends after them is in no array, and what follows it would be
@@ -1408,6 +1446,20 @@ unmarshal_string(LenType, Data, Pos, Endian) ->
 %%%
 %%% Priv common
 %%%
+%% The types whose values all have one width, which is also what they are aligned to: see
+%% `padding/1', and the table of "Marshalling basic types".
+is_fixed_width(byte) -> true;
+is_fixed_width(boolean) -> true;
+is_fixed_width(int16) -> true;
+is_fixed_width(uint16) -> true;
+is_fixed_width(int32) -> true;
+is_fixed_width(uint32) -> true;
+is_fixed_width(int64) -> true;
+is_fixed_width(uint64) -> true;
+is_fixed_width(double) -> true;
+is_fixed_width(unix_fd) -> true;
+is_fixed_width(_Type) -> false.
+
 padding(byte) -> 1;
 padding(boolean) -> 4;
 padding(int16) -> 2;
@@ -2278,6 +2330,27 @@ length_of_an_array_test_() ->
      || {Length, Reason} <- [{Max, body_parse_error}, {Max + 1, {array_too_long, Max + 1}}]
     ].
 
+%% An array of numbers is read and written in one pass. The values are the same when it is not,
+%% so what is looked at is the work, which the VM counts in reductions: about one for each call
+%% of a function. An item on its own takes 8 in each direction, and one of an array 2 to be
+%% read and 3 to be written, however fast the machine is.
+array_of_numbers_takes_one_pass_test() ->
+    Count = 100000,
+    Values = lists:seq(1, Count),
+    {{Io, _}, Written} = reductions(fun() -> marshal_list([{array, uint32}], [Values]) end),
+    Bin = iolist_to_binary(Io),
+    {{ok, {Read}, <<>>, _}, Taken} =
+        reductions(fun() -> unmarshal_tuple([{array, uint32}], Bin, $l) end),
+    ?assert(Read =:= Values),
+    ?assertMatch({true, _}, {Taken < 4 * Count, Taken}),
+    ?assertMatch({true, _}, {Written < 5 * Count, Written}).
+
+reductions(Fun) ->
+    {reductions, Before} = process_info(self(), reductions),
+    Result = Fun(),
+    {reductions, After} = process_info(self(), reductions),
+    {Result, After - Before}.
+
 %% The peer chooses how long a message is, and the reason of the error is logged. With the
 %% bytes that are left in it, 4 MiB took the VM down.
 reason_is_short_test_() ->
@@ -2290,6 +2363,8 @@ reason_is_short_test_() ->
      || {Name, SigBin, Body, Expected} <- [
             {"a string that is not valid", <<"s">>, <<10000:32/little, Long/binary, 0>>,
                 {unmarshaling, string, binary:part(Long, 0, ?EXCERPT_LENGTH)}},
+            {"one in an array", <<"ab">>, <<12:32/little, 1:32/little, 2:32/little, 0:32>>,
+                {unmarshaling, boolean, <<2:32/little, 0:32>>}},
             {"a boolean that is not one", <<"bay">>, <<2:32/little, Long/binary>>,
                 {unmarshaling, boolean, <<2:32/little, (binary:part(Long, 4, 60))/binary>>}},
             {"a string without its nul byte", <<"say">>, <<1:32/little, "a", Long/binary>>,

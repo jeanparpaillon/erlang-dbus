@@ -80,6 +80,7 @@ defect: a property that fails on a valid value has found something to fix.
     body_size/2,
     fixed_width/1,
     integer_range/1,
+    numbers/0,
     integer_around_range/0,
     alignment/1,
     align/2,
@@ -292,6 +293,22 @@ basic_value(signature) ->
 in_range(Type) ->
     {Min, Max} = integer_range(Type),
     weighted_union([{8, integer(Min, Max)}, {1, Min}, {1, Max}]).
+
+-doc """
+A type whose values all have one width, and a list of its values, some given with their type.
+""".
+numbers() ->
+    ?LET(
+        Type,
+        union([byte, boolean, int16, uint16, int32, uint32, int64, uint64, double, unix_fd]),
+        {Type,
+            list(
+                weighted_union([
+                    {9, basic_value(Type)},
+                    {1, ?LET(V, basic_value(Type), #dbus_variant{type = Type, value = V})}
+                ])
+            )}
+    ).
 
 -doc """
 The least and the greatest value of an integer type.

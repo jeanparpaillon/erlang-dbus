@@ -45,6 +45,7 @@ The suite skips rather than fails without a `unix:` session bus.
     built_error_reaches_the_caller/1,
     large_string_comes_in_time/1,
     large_bytes_come_in_time/1,
+    large_array_of_numbers_comes_in_time/1,
     args_are_a_list/1,
     call_reaches_the_exporting_process/1,
     unknown_path_gets_unknown_object/1,
@@ -88,6 +89,7 @@ all() ->
         built_error_reaches_the_caller,
         large_string_comes_in_time,
         large_bytes_come_in_time,
+        large_array_of_numbers_comes_in_time,
         args_are_a_list,
         call_reaches_the_exporting_process,
         unknown_path_gets_unknown_object,
@@ -186,6 +188,12 @@ large_string_comes_in_time(Config) ->
 %% Each byte was decoded on its own: these took 9 seconds.
 large_bytes_come_in_time(Config) ->
     comes_in_time(Config, {array, byte}, binary:copy(<<0, 255>>, 8 * 1024 * 1024)).
+
+%% Not 32 MiB as above: lists of that size take 3 of the 5 seconds, so that a slower machine
+%% would fail. That the numbers are read in one pass is for
+%% `dbus_marshaller:array_of_numbers_takes_one_pass_test/0' to say.
+large_array_of_numbers_comes_in_time(Config) ->
+    comes_in_time(Config, {array, uint32}, lists:seq(1, 2 * 1024 * 1024)).
 
 %% Not with `?assertEqual', which would print them.
 comes_in_time(Config, Type, Value) ->

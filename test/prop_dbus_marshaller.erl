@@ -30,7 +30,9 @@ The laws, in the order they are stated below:
 13. a string that is not UTF-8 or holds a nul byte, and an object path or a
    signature that is not one, are refused, at any position;
 14. a message with a name that breaks one rule is refused, and the error says
-   which field has it.
+   which field has it;
+15. an array of numbers, which is read and written in one pass, is the bytes that its
+   items make one after the other, in either byte order and wherever it starts.
 
 3 to 6 are the reason this is not just a round-trip suite: a padding rule that
 is wrong symmetrically on both sides satisfies law 2 and fails them. Laws 4 and
@@ -58,6 +60,7 @@ and every 8 lowered, is caught.
     prop_signature_rejects_invalid/0,
     prop_array_nesting_depth/0,
     prop_value_roundtrip/0,
+    prop_array_of_numbers/0,
     prop_position_accounts_for_bytes/0,
     prop_alignment/0,
     prop_array_length_excludes_padding/0,
@@ -483,6 +486,41 @@ prop_endian_agreement() ->
                 dbus_marshaller:unmarshal(Type, Little, 0, $l)
         end
     ).
+
+%%%
+%%% 15. Arrays of numbers
+%%%
+
+%% The bytes before the array put it at each position, and the one after it tells where
+%% the array was found to end. Some items say their type, which changes nothing.
+prop_array_of_numbers() ->
+    ?FORALL(
+        {Before, Endian, {Type, Values}, After},
+        {
+            ?LET(N, integer(0, 8), vector(N, byte())),
+            oneof([$l, $B]),
+            dbus_marshaller_gen:numbers(),
+            byte()
+        },
+        begin
+            Sig = [byte || _ <- Before] ++ [{array, Type}, byte],
+            Sent = Before ++ [Values, After],
+            Bare = Before ++ [[bare(V) || V <- Values], After],
+            Bytes = dbus_marshaller_gen:encoded(Endian, Sig, Bare),
+            Received = list_to_tuple(dbus_marshaller_gen:canon_list(Sig, Bare)),
+            {Io, Pos} = dbus_marshaller:marshal_list(Sig, Sent),
+            collect(
+                Type,
+                {ok, Received, <<>>, byte_size(Bytes)} =:=
+                    dbus_marshaller:unmarshal_tuple(Sig, Bytes, Endian) andalso
+                    {iolist_to_binary(Io), Pos} =:=
+                        {dbus_marshaller_gen:encoded($l, Sig, Bare), byte_size(Bytes)}
+            )
+        end
+    ).
+
+bare(#dbus_variant{value = Value}) -> Value;
+bare(Value) -> Value.
 
 %%%
 %%% 11. Integer ranges

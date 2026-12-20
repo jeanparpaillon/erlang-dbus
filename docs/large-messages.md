@@ -47,14 +47,18 @@ And the connection does nothing else in that time: every process that uses it wa
 
 ### 2.2 An array is decoded one item at a time
 
-| 1 MB of | Decode today | In one pass | Encode today | In one pass |
+| 1 MB of | Decode, before | With §3.2 | Encode, before | With §3.2 |
 |---|---|---|---|---|
-| `ay` | 460 to 670 ms | 9 ms | 327 ms from a list, under 1 ms from a binary | 5 ms from a list |
-| `au` | 120 to 135 ms | 6 ms | 100 ms | 8 ms |
-| `ad` | not measured | 23 ms | not measured | not measured |
+| `au` | 100 ms | 8 ms | 41 ms | 13 ms |
+| `an` | 226 ms | 17 ms | 157 ms | 24 ms |
+| `ab` | 116 ms | 33 ms | 50 ms | 12 ms |
+| `ad` | 74 ms | 52 ms | 27 ms | 13 ms |
+| `ay`, from a list | 460 to 670 ms | nothing, with §3.3 | 237 ms | 42 ms |
 
-"In one pass" is the conversion alone, in a prototype outside the marshaller. The encoding of the
-`ay` list is the time to send it.
+A `double` gains least when it is decoded: each is still looked at for a NaN or an infinity, which
+the bit syntax does not read. A message with an array of 4 items, or of none, takes the same time
+within the noise, about 10 µs each way. A call for 32 MB of `au` through the bus went from 8.5 s to
+3 s.
 
 Once §2.1 is mended this is what is left: 16 MB of `ay` take 9.5 s to receive, and 1.3 GB of memory
 at the peak. It is the usual type of a large message: an image, a file, a secret.
@@ -150,9 +154,12 @@ margin that today's code misses by far.
 - PropEr: a stream of messages, cut anywhere, is delivered as it is when it comes whole. The
   existing laws of the marshaller cover §3.2, given arrays of every fixed-width type, in both
   endiannesses, at every alignment, empty ones included.
+- EUnit, `dbus_marshaller`: an array of 100,000 numbers is decoded and encoded in a few reductions
+  for each item, which is what the VM counts work in. Item by item takes 8, on any machine.
 - Common Test, through the bus: a reply arrives within the 5 seconds of `dbus_rpc:call/2`, for a
-  string of 32 MiB (15.1), 16 MiB of `ay` (15.2) and 32 MiB of `au` (15.3). Before each task, its
-  own takes nearly twice that at least.
+  string of 32 MiB (15.1) and 16 MiB of `ay` (15.2). Before each task, its own takes nearly twice
+  that at least. One of 8 MiB of `au` arrives whole (15.3). It proves nothing about time: a reply
+  that is being decoded when the 5 seconds are over is delivered all the same.
 - The closing commit of each task gives its measures, before and after, small messages included.
 - `make checks`, then `CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, then
   `make coverage-check`.

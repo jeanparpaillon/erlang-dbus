@@ -137,6 +137,8 @@
 	- The time to receive a message grew with the square of its size: 16 MiB
 	  took 10 seconds, so that a call with such a reply timed out. It is in
 	  proportion to the size (#147)
+	- An array of numbers is decoded and encoded in one pass, where each
+	  item was on its own: 1 MiB of uint32 took a tenth of a second (#149)
 
 	Breaking, for code written against earlier commits of the rewrite:
 	- A connection that cannot be made is {connect_failed, [{Address,
