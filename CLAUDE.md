@@ -10,17 +10,10 @@ A native Erlang implementation of the D-Bus protocol, published on Hex as `dbus`
 `master` is the default branch, where the work is: a near-complete rewrite heading
 for 1.0.0. The old code base is the tag `v0.8.0`; most of its modules (`gen_dbus`,
 `dbus_introspect`, `dbus_peer_connection`, `dbus_service*`, `dbus_bus_connection`,
-…) no longer exist here. Several files still describe that old tree:
-
-- `demo/` does not build: it calls removed modules and includes an `erlang.mk`
-  that is not in the repository.
-- `TODO.md` and the module list at the top of `docs/arch.md` name removed modules.
-- `docs/arch.md` also names modules that were designed but never split out
-  (`dbus_transport_socket`, `dbus_address_launchd`, `dbus_address_autolaunch`);
-  the socket core lives in `dbus_transport` itself.
+…) no longer exist here.
 
 When a document and `src/` disagree, `src/` is right. The design *rationale* in
-`docs/arch.md` (Transport section), `docs/addresses.md` and
+`docs/arch.md`, `docs/addresses.md` and
 `docs/dbus-unix-fd-passing.md` is current and worth reading before touching
 those layers. `docs/specifications.html` is a local copy of the D-Bus
 specification; the code comments cite its section names.
@@ -39,7 +32,7 @@ make tests        # eunit + props + ct
 make coverage-check   # after it: no function without a test, and a floor in percent
 make example      # the suite of examples/checksum, on a bus of its own
 make package      # the Hex package: its contents, then the example on it
-make docs-check   # HexDocs: the public API alone, documented, and ex_doc warns of nothing
+make docs-check   # HexDocs: the public API alone, documented; the code of the guide; no dead link
 make specification  # docs/specification.md: a line for each section, and tests that exist
 make check-version TAG=v1.0.0   # vsn against the ChangeLog, and the tag if given
 make installed VERSION=1.0.0    # a new project and the example, on that version from Hex
@@ -193,8 +186,8 @@ The process that receives a method call owns its reply, whatever the call is,
 `dbus_connection:reply/3`, which sends nothing for a call flagged
 `NO_REPLY_EXPECTED`. An export lasts as long as its process and as the
 connection: after a connection restart, a serving process exports again.
-`docs/serving-objects.md` has the design, and the README section "Serving an
-object" is the user-facing contract.
+`docs/serving-objects.md` has the design, and "Serving an object" in
+`guides/guide.md` is the user-facing contract.
 
 Because replies go to the sending process, `dbus_rpc:call/2,3` must run in the
 process that will wait for the answer: it does a selective `receive` on the
@@ -211,7 +204,7 @@ message published to several subscribers gives each its own copies. `dbus_proxy`
 closes those of a message when its callback returns; beside that, the library
 closes only the ones nobody took delivery of. `dbus_fd` is a small NIF
 (`c_src/dbus_fd.c`) because OTP has no `close(2)` for a raw descriptor. The
-README section "Unix file descriptor passing" is the user-facing contract.
+section "File descriptors" of `guides/guide.md` is the user-facing contract.
 
 ## Not implemented
 
@@ -247,9 +240,9 @@ Do not assume these exist; each has an open GitHub issue.
 - `guides/types.md`, on HexDocs, says which Erlang value is which D-Bus type. The EUnit tests
   `types_page_*` of `dbus_marshaller` read its tables and try each row: a change of what is sent or
   received changes that page. A type added to `dbus_type()` wants its line there.
-- The Erlang of `guides/guide.md` is quoted from `examples/checksum`, whose suite runs it:
+- The Erlang of `README.md` and of `guides/guide.md` is quoted from `examples/checksum`, whose suite runs it:
   `tools/check-guide.escript` fails for a block that is not there line for line. A change of the
-  example changes the guide, and code that the guide wants is written in the example first.
+  example changes the page, and code that a page wants is written in the example first.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
   marshaller writes both, and refuses those of a caller.
 - Code is formatted with `erlfmt`, and `src/` compiles without a warning. Only the
@@ -257,6 +250,9 @@ Do not assume these exist; each has an open GitHub issue.
   whoever depends on this application.
 - `elvis.config`: every disabled rule is deliberate and commented. Fix a new
   violation in the code, not by relaxing the config.
+- `tools/check-links.escript` fails for a link of a document to a file of this repository that is not
+  there, relative or on GitHub. A published page links to another with a relative link, which works
+  on GitHub and on HexDocs: an absolute one may lead to another version.
 - Documentation uses `-moduledoc` and `-doc` attributes, not EDoc comments.
 - Comments in this code base explain *why* a line is the way it is, often with
   the specification clause or the failure it prevents. Keep that standard when

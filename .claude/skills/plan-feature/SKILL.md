@@ -158,7 +158,7 @@ Answer each, in the plan, with a decision or an open question:
    reply, what blocks while it waits, who supervises whom. What a slow or
    crashing handler does to its neighbours.
 5. **Wire.** Signatures and types on each side of the boundary, variants,
-   file descriptors (`README.md`, "Unix file descriptor passing").
+   file descriptors (`guides/guide.md`, "File descriptors").
 6. **The chain.** Does ex_dbus need something erlang-dbus lacks? Then the
    erlang-dbus task comes first, is pushed on `master`, and ex_dbus takes it
    with `mix deps.update dbus` in the task that needs it.

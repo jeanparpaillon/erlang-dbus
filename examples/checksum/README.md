@@ -5,8 +5,8 @@ applications of your own would be. The service computes the SHA-256 of what it r
 the caller opens the file, and the service needs neither its path nor the right to
 open it.
 
-[The guide](../../guides/guide.md) of `dbus` explains this code, and quotes it: `make docs-check`, in the
-repository, fails when what it quotes is changed here and not there.
+[The guide](../../guides/guide.md) of `dbus` explains this code, and quotes it, as the README does:
+`make docs-check`, in the repository, fails when what they quote is changed here and not there.
 
 ## Run the service
 

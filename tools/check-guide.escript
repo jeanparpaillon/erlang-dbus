@@ -1,22 +1,27 @@
 #!/usr/bin/env escript
-%% Fails when a block of Erlang of the guide is not in the example, line for line: `make docs-check'.
+%% Fails when a block of Erlang of the README or of the guide is not in the example, line for line:
+%% `make docs-check'.
 %%
-%% The suite of the example runs that code, and nothing runs the guide. A block is looked for in all
-%% the sources of the example, so that neither they nor the page need a mark. Its indentation as a
+%% The suite of the example runs that code, and nothing runs these pages. A block is looked for in all
+%% the sources of the example, so that neither they nor the pages need a mark. Its indentation as a
 %% whole does not count: what is quoted may be inside of a function.
 
--define(PAGES, ["guides/guide.md"]).
--define(SOURCES, "examples/checksum/apps/*/src/*.erl").
+-define(PAGES, ["README.md", "guides/guide.md"]).
+-define(SOURCES, ["examples/checksum/rebar.config", "examples/checksum/apps/*/src/*.erl"]).
 
 main([]) ->
     ok = file:set_cwd(filename:join(filename:dirname(escript:script_name()), "..")),
-    Sources = [{File, lines(File)} || File <- filelib:wildcard(?SOURCES)],
+    Sources = [{File, lines(File)} || Files <- ?SOURCES, File <- filelib:wildcard(Files)],
     Blocks = [Block || Page <- ?PAGES, Block <- blocks(Page, lists:enumerate(lines(Page)))],
     case {Blocks, lists:append([check(Block, Sources) || Block <- Blocks])} of
         {[], _} ->
             fail([["no block of Erlang is found in ", lists:join(", ", ?PAGES)]]);
         {_, []} ->
-            io:format("The ~b blocks of Erlang of the guide are in the example.~n", [length(Blocks)]);
+            io:format(
+                "The ~b blocks of Erlang of the README and the guide are in the example.~n", [
+                    length(Blocks)
+                ]
+            );
         {_, Problems} ->
             fail(Problems)
     end.
@@ -60,7 +65,7 @@ check({Page, At, Block}, Sources) ->
         false ->
             {File, Lines} = lists:keyfind(File, 1, Sources),
             [
-                io_lib:format("~s:~b: this line of the guide", [Page, At + Same]),
+                io_lib:format("~s:~b: this line of the page", [Page, At + Same]),
                 lists:nth(Same + 1, Block),
                 io_lib:format("is not that of the example, at ~s:~b", [File, From + Same]),
                 %% There is none where the file ends before the block does.

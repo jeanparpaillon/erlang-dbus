@@ -14,8 +14,8 @@ part of the story [ex_dbus#1](https://github.com/jeanparpaillon/ex_dbus/issues/1
 [ex_dbus#6](https://github.com/jeanparpaillon/ex_dbus/issues/6)
 
 This is the design of how an incoming `METHOD_CALL` reaches the process that
-serves its object path, and of who answers when nobody does. The README
-section "Serving an object" is the user-facing contract; this is the why.
+serves its object path, and of who answers when nobody does. "Serving
+an object", in [the guide](../guides/guide.md), is the user-facing contract; this is the why.
 
 ## 1. Goal
 

@@ -265,6 +265,9 @@ result(failed, Call) ->
 Some calls never come to your process. The connection itself answers those to a path that nobody
 exported, with `UnknownObject`, and those to the interface `org.freedesktop.DBus.Peer`.
 
+A process that is no proxy exports in the same way, receives `{dbus, Conn, method_call, Serial, Call}`,
+and answers with `dbus_connection:reply/3`.
+
 ### Answering later
 
 A callback that waits holds all the calls that come after. To answer later, it returns
@@ -301,7 +304,13 @@ announce(Path, {checksum, Checksum}, Conn) ->
 
 `dbus_connection:send/2` returns at once: a signal has no answer. The bus gives it to each connection
 that has a rule for it, and to nobody when there is none. It needs neither an export nor a name.
-`dbus_signal:build/5` sends it to one connection only.
+`dbus_signal:build/5` sends it to one connection only, which needs no rule.
+
+`dbus-monitor` shows the signals as they go over the bus:
+
+```sh
+dbus-monitor --session "type='signal',interface='org.example.Checksum'"
+```
 
 ## File descriptors
 
@@ -309,8 +318,8 @@ A message may carry file descriptors, for the receiver to use the same open file
 reads a file without the right to open it. They go over a `unix:` address only, which that of a local
 bus is.
 
-They are in the field `fds` of the message, and the argument of type `unix_fd` is an **index** in that
-list, from 0. To send one:
+They are in the field `fds` of the message, 16 at most, and the argument of type `unix_fd` is an
+**index** in that list, from 0. To send one:
 
 ```erlang
 submit(Reader) ->

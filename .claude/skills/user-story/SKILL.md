@@ -61,7 +61,7 @@ docs, then check in the code whatever the breakdown will rely on.
 | Source | Tells |
 |---|---|
 | `../erlang-dbus/CLAUDE.md` | the layers, the delivery model, and "Not implemented" with its issues |
-| `../erlang-dbus/docs/*.md` | design rationale; `arch.md`'s module list is out of date, its Transport section is not |
+| `../erlang-dbus/docs/*.md` | design rationale |
 | `../ex_dbus/docs/api-design.md` | the server-side design: its decisions, its features (F1.1…), its prior art |
 | `../erlang-dbus/docs/plans/*.md`, `docs/issues/*.md` | designed work and drafts not yet filed |
 | `.claude/skills/*/SKILL.md`, "Decided, not to reopen" | decisions the story must live with |
