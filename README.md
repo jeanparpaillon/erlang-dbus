@@ -15,6 +15,7 @@ It is not a bus: it needs one that runs, `dbus-daemon` or `dbus-broker`. And it 
 - [**The guide**](guides/guide.md) goes from a first connection to a service of your own.
 - [D-Bus types and Erlang values](guides/types.md) says how to write the arguments.
 - [The public API](docs/public-api.md) is what you can count on.
+- [Upgrading from 0.8](guides/upgrading.md), whose API was another one.
 - [What is covered of the D-Bus specification](docs/specification.md), section by section.
 - [`examples/checksum`](https://github.com/jeanparpaillon/erlang-dbus/tree/master/examples/checksum)
   is a whole service and its client, with their supervisors and their tests.

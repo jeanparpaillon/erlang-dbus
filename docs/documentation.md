@@ -18,8 +18,9 @@ true.
   not exist, and when the code of the guide is not code that runs.
 
 Out of scope: the page on what is covered of the specification, whose design is
-[conformance.md](conformance.md); the upgrade notes from 0.8 and
-the promise of 1.0.0, which are [#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86)'s.
+[conformance.md](conformance.md); the promise of 1.0.0, which is
+[#86](https://github.com/jeanparpaillon/erlang-dbus/issues/86)'s. So was the page on upgrading from 0.8, which
+is kept true as the guide is (§2.4).
 
 ## 2. Design
 
@@ -80,7 +81,7 @@ it is found with the search of one page.
 
 ### 2.4 The code of the guide is that of the example
 
-Each block of Erlang of `guides/guide.md` and of `README.md` is an excerpt of `examples/checksum`, whose suite CI runs
+Each block of Erlang of `guides/guide.md`, `guides/upgrading.md` and `README.md` is an excerpt of `examples/checksum`, whose suite CI runs
 on a real bus. `tools/check-guide.escript` fails for a block that is not found in a source file of
 the example, the indentation of the whole block aside. It needs no bus and no marker in the sources:
 who changes the example is told which block to change, and at which line.
@@ -96,6 +97,10 @@ The example has the code of each section:
 | Emitting | `checksum_service:announce/3` |
 | File descriptors | `checksum_client:submit/1`, `checksum_service:checksum/3` and `submit/3` |
 | A lost connection | `checksum_client:start_link/0`, and the same supervisor |
+
+The code of 0.8 that `guides/upgrading.md` shows is in blocks of `erl`, and not of `erlang`: no example
+has it, and the script does not look at them. Its functions are named without their arity: ex_doc would take
+`dbus_proxy:interface/2` for a function of now, and warn that there is none.
 
 `{reconnect, true}` is not in the example, which shows the default. The guide explains it without
 code of its own, and links to `dbus:watch/1`.
@@ -121,7 +126,7 @@ for HexDocs. An absolute link to HexDocs would lead to the pages of another vers
 
 | Page | On HexDocs |
 |---|---|
-| `README.md`, `guides/guide.md`, `guides/types.md` | yes |
+| `README.md`, `guides/guide.md`, `guides/types.md`, `guides/upgrading.md` | yes |
 | `docs/public-api.md` | yes: it is what a user can count on |
 | `docs/specification.md` | yes: it is what is covered, section by section |
 | `ChangeLog`, `usage-rules.md`, `LICENSE` | yes |

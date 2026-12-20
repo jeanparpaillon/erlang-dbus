@@ -1,12 +1,15 @@
 #!/usr/bin/env escript
-%% Fails when a block of Erlang of the README or of the guide is not in the example, line for line:
-%% `make docs-check'.
+%% Fails when a block of Erlang of the README, of the guide or of the page on upgrading is not in the
+%% example, line for line: `make docs-check'.
 %%
 %% The suite of the example runs that code, and nothing runs these pages. A block is looked for in all
 %% the sources of the example, so that neither they nor the pages need a mark. Its indentation as a
 %% whole does not count: what is quoted may be inside of a function.
+%%
+%% The code of 0.8, which the page on upgrading shows beside that of now, is in blocks of `erl' and not
+%% of `erlang': they are coloured the same, and are not looked at here.
 
--define(PAGES, ["README.md", "guides/guide.md"]).
+-define(PAGES, ["README.md", "guides/guide.md", "guides/upgrading.md"]).
 -define(SOURCES, ["examples/checksum/rebar.config", "examples/checksum/apps/*/src/*.erl"]).
 
 main([]) ->
@@ -18,7 +21,7 @@ main([]) ->
             fail([["no block of Erlang is found in ", lists:join(", ", ?PAGES)]]);
         {_, []} ->
             io:format(
-                "The ~b blocks of Erlang of the README and the guide are in the example.~n", [
+                "The ~b blocks of Erlang of the README and the guides are in the example.~n", [
                     length(Blocks)
                 ]
             );

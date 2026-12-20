@@ -6,7 +6,7 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
 
 - **This is not `dbus` 0.8.** `gen_dbus`, `dbus_introspect`, `dbus_remote_service`, `dbus_service` and
   `dbus_bus_connection` are gone, and the modules that kept their name have another API. Do not write from
-  memory: read the `-spec`.
+  memory: read the `-spec`. To port code: [Upgrading from 0.8](https://hexdocs.pm/dbus/upgrading.html).
 - **Public modules:** `m:dbus`, `m:dbus_bus`, `m:dbus_connection`, `m:dbus_proxy`, `m:dbus_rpc`,
   `m:dbus_method_call`, `m:dbus_method_return`, `m:dbus_error`, `m:dbus_signal`, `m:dbus_message`,
   `m:dbus_match`, `m:dbus_fd` and `m:dbus_address`. Any other is internal, `dbus_marshaller` included.
