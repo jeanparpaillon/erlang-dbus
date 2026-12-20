@@ -1,0 +1,206 @@
+# Janitoring: what is checked twice, what nothing reaches, and what several tests say once
+
+**Feature:** [#131](https://github.com/jeanparpaillon/erlang-dbus/issues/131)
+**Repository:** erlang-dbus only
+**State:** agreed; tasks 6.32 to 6.36 are drafted in `docs/issues/`
+
+This is the plan of what an audit of `src/` found on 2026-12-20, at
+[`55f2049`](https://github.com/jeanparpaillon/erlang-dbus/commit/55f2049770132fd5e4f2804e3cfaa0338c4972f6).
+It was run again at
+[`f5e0773`](https://github.com/jeanparpaillon/erlang-dbus/commit/f5e07736b75a66203f660544744fc36d1977ee45), once 6.24 was merged.
+The method is that of the skill [`janitoring`](../.claude/skills/janitoring/SKILL.md): a
+candidate is taken out of a copy of the repository, the tests are run, and the answers of the
+old and the new code are compared. [conformance.md](conformance.md) is the design of what is
+checked, and this plan changes none of it.
+
+## 1. Goal
+
+- The same guarantees with less code: nothing is accepted that is refused today.
+- What a peer gets wrong is refused for a reason that names it, never by accident.
+- A test fails for a fault that no other test of its layer catches.
+
+Out of scope: the public API, which does not change; what is checked on reception, which
+[conformance.md](conformance.md) §3.4 decided; ex_dbus.
+
+## 2. What was found
+
+At `55f2049`, 1095 EUnit tests, 33 properties at `-n 300` and 102 cases of Common Test pass,
+the last under `CI=1 dbus-run-session`. "Every test passes" below means those three.
+
+[6.24](https://github.com/jeanparpaillon/erlang-dbus/issues/123) rewrote the same functions
+during the audit. At `f5e0773`, which has it, 1226 EUnit tests, 34 properties and the 102 cases
+pass, and each finding below was run again there.
+
+### 2.1 An array whose items go past its length is refused by accident
+
+An array is "a UINT32 n giving the length of the array data in bytes, [...] followed by the n
+bytes of the array elements" ("Marshalling containers"). The body of a signal of signature `aq`
+that announces 3 bytes and has two items of 2:
+
+```erlang
+<<3:32/little, 1:16/little, 2:16/little>>
+```
+
+`unmarshal_data/1` answers `{error, function_clause}`. The second item leaves -1 byte to read,
+and the guard `Length > 0` of the loop over the items fails: nothing was written to refuse this
+message. The connection stops with `{unmarshal_error, function_clause}`, which reads in the log
+as a fault of this library.
+
+Without that guard, every test passes, and the answer is `{error, body_parse_error}`: the
+decoder reads items to the end of the body. So no test holds either answer. The message is an
+error both ways, and a connection never waits for it.
+
+The same holds for a dict. Since 6.24 the loop is `unmarshal_items/8`, and `parse_error/1`
+gives the name `dbus_parse_error` to a match that fails, so that no reason holds the bytes of a
+peer. A guard that fails is not one of those, and the answer is still `function_clause`.
+
+### 2.2 What nothing reaches
+
+Every test passes without each of these, and the answers are the same.
+
+| Where | What | Why nothing reaches it |
+|---|---|---|
+| `unmarshal_uint/4`, `unmarshal_int/4` | `is_integer(Len)`, three times | `Len` is written as 2, 4 or 8 in each call. Decoding 1000 `uint32` takes 74 µs with and without |
+| The loop over the items of an array | `is_integer(Length)` | `Length` was decoded as a `uint32` one line above |
+| The type `error()` of `dbus_marshaller` | `{dbus_parse_error, term()}`, `{bad_type_code, integer()}` | The first came from a `catch` that 6.24 took out: `parse_error/1` raises the atom alone. The second is raised inside of `{bad_signature, _}` only |
+| `dbus_transport:send/3` | `{error, {too_many_fds, N}}` | `dbus_connection` is its one caller with descriptors, and `marshal_message/1` has refused them before. One test fails without it: its own |
+
+Since 6.24, a method call without a valid `PATH` is refused by the decoder: without the field
+it is `{missing_header_field, 1}`, with a path that is not one `{unmarshaling, object_path, _}`,
+and with a field of another type `{bad_header_field, 1}`. Three more are then in the same case,
+in `dbus_connection`: the clause `find_exporter(_NotAPath, _)`, the guard `is_binary(Path)`
+before it, and the clause `parent_path(_NotAPath)`. Every test passes without them.
+
+### 2.3 A request that a proxy does not know is answered `ok`
+
+`dbus_proxy:handle_call/3` and the `handle_call/3` of `dbus_bus` end with a clause that replies
+`ok` to anything. `dbus_proxy:call(Bus, anything)` is `ok`, as if it had been done.
+`dbus_connection` and `dbus_reconnect` reply `{error, unknown_request}`.
+
+This was read, and not run.
+
+### 2.4 Four tests of `dbus_connection` say the same thing
+
+`sending_a_body_off_its_signature_test`, `sending_an_integer_out_of_range_test`,
+`sending_a_signature_that_is_not_valid_test` and
+`sending_a_header_field_of_the_wrong_type_test` give `handle_call/3` a message that does not
+marshal, and compare the reply and the state. Two faults were put in `send_message/2` and
+`marshal/1`: no `try`, and a serial spent for a message that is not written. All four fail for
+both, with `sending_a_variant_of_no_valid_type_test`, which also reads what a peer receives
+next.
+
+They differ by the reason, which the tests of `dbus_marshaller` hold already, and by one thing
+that is the connection's: whether the marshaller raises inside of its own `try` (the body) or
+outside (the signature, a header field).
+
+### 2.5 The text of a header is checked twice
+
+When a message is sent, `dbus_valid:header/2` checks the path and the names. Then
+`marshal_basic/3` checks each of them again as a string or a path, and parses the `SIGNATURE`
+that `marshal_message/1` has just written. For a signal with one string, those second checks
+take 0.37 µs of the 3.8 µs of `marshal_message/1`.
+
+6.24 gives reception the same shape, which was not measured.
+
+### 2.6 Checked, and stays
+
+- `is_integer(Value)` in `marshal_uint/3` and `marshal_int/3`: a float is refused with or
+  without it, and with it the clause says why.
+- The whole `error` class caught in `dbus_connection:marshal/1` and in
+  `dbus_message:as_received/2`: the marshaller raises several shapes.
+- `close_fd/1` in `dbus_connection` and in `dbus_proxy`, `close_fds/1` in `dbus_rpc`: the same
+  loop, and three logs that say different things on purpose.
+- The same refusals in EUnit and in `dbus_signal_SUITE`: one tests this code, the other that a
+  bus agrees.
+- The tests of `dbus_address`, 173 lines for 100 of code: it reads what a user wrote.
+
+## 3. Design
+
+### 3.1 An array that overruns
+
+The loop over the items has three clauses: nothing left, less than nothing, and an item to
+read. The second raises `{array_overrun, Bytes}`, `Bytes` being how far the last item went
+past the length. It is refused at once, and the rest of the body is not read.
+
+The reason is inside of `{unmarshal_error, _}`, which is for a person to read
+([public-api.md](public-api.md)).
+
+Tests, in `dbus_marshaller`: the bytes of §2.1 for an array, a dict, an array of structs and
+an array in a variant, in the table of `body_off_its_signature_test_`. The array of the header
+fields is cut out at its length before it is read, so that an item cannot go past it. In
+`prop_dbus_marshaller_wire`, the length of an array of a valid message is lowered by less than
+its last item, and the message is an error. Its oracle is written from "Marshalling
+containers", as the others are.
+
+### 3.2 What nothing reaches
+
+Each line of §2.2 goes, in a commit of its own, with the comment that explained it, and
+`too_many_fds_test` of `dbus_transport` with the check that it was for. The
+comment of `parent_path/1` says that "nothing here has checked that the peer sent a valid
+path", which 6.24 makes false.
+
+### 3.3 A request that nobody knows
+
+The two clauses reply `{error, unknown_request}`, as the connection does. What
+`dbus_proxy:call/2,3` answers for a request that the callback module knows does not change.
+ex_dbus's default `handle_call/3` is its own, and is not this one.
+
+### 3.4 One table for what `send/2` refuses
+
+The four tests of §2.4 become one, with a title for each case, so that a failure still says
+which. It keeps one case that raises inside of the `try` of the marshaller and one outside.
+`sending_a_variant_of_no_valid_type_test` stays as it is: it is the one that looks at the
+peer.
+
+### 3.5 The text of a header, checked once
+
+First the measure, of `dbus_connection:send/2` on a pair of sockets, with and without the second
+checks: the best of 30 runs, three times. Under 5 %, nothing changes, and the line goes to §2.6.
+
+Over it, the fields that `dbus_valid:header/2` has a rule for are written without a second
+check. A field of an unknown code has no rule there: its value is still checked when it is
+written. That difference is the price: got wrong, an invalid string is sent, and the bus closes
+the connection.
+
+## 4. Checked against the model
+
+| # | Check | Answer |
+|---|---|---|
+| 1 | Repository and layer | **Decided:** erlang-dbus: the wire format, the connection and the proxy. No layer learns of another. |
+| 2 | Specification | **Decided:** "Marshalling containers" for §3.1. Nothing else changes what is accepted or refused. |
+| 3 | Public API | **Decided:** no function, no documented reason. One reason inside of `{unmarshal_error, _}` changes, and the reply to a request that no documentation gives. |
+| 4 | Processes and delivery | **Decided:** nothing changes. |
+| 5 | Wire | **Decided:** the bytes of a valid message do not change. |
+| 6 | The chain | **Decided:** ex_dbus names none of these reasons, and needs no change. |
+| 7 | Failure | **Decided:** an array that overruns closes the connection, as today. |
+| 8 | Tests and docs | **Decided:** §3.1 and §3.4. No page for users changes. |
+
+## 5. Decided on review, 2026-12-20
+
+- **`too_many_fds` goes from `dbus_transport:send/3`**, with its test. A call between two
+  internal modules is trusted, and the marshaller refuses first.
+- **This does not hold 1.0.0.** Nothing here is API: the tasks have no milestone, and the
+  feature is not under the story of the release.
+- **6.36 may end with a measure and no change.**
+
+## 6. Tasks
+
+In workstream 6, which holds the earlier fixes of the marshaller, and 6.30, which took out what
+could not be reached.
+
+| Task | Outcome | Requires |
+|---|---|---|
+| 6.32 | An array whose items go past its length is refused for that reason, and a test says so (§3.1) | – |
+| 6.33 | The guards, the clauses and the reasons that nothing reaches are gone (§3.2) | 6.32 |
+| 6.34 | A request that a proxy does not know is answered as an error (§3.3) | – |
+| 6.35 | What `send/2` refuses is one table of tests in `dbus_connection` (§3.4) | – |
+| 6.36 | The text of a header is checked once, if the measure says that it counts (§3.5) | 6.33 |
+
+6.32, 6.33 and 6.36 change `dbus_marshaller`: one after the other. 6.34 and 6.35 are apart.
+
+Before a task is done: `make checks`, `CI=1 dbus-run-session -- make tests`, where a skip is a
+failure, then `make coverage-check`. For 6.33 and 6.36, the proof of the skill, §4: the answers
+of the old and the new code to what the check was for.
+
+When the tasks are closed, the lines of §8 of the skill are gone with them, and this page is
+removed: nothing in it lasts.
