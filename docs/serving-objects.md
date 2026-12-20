@@ -97,8 +97,8 @@ For each incoming `METHOD_CALL`, in this order:
   `/a/b` and `/a/b/c`, not `/a/bc`. A subtree at `/` contains everything.
 - **The delivery is unchanged**: `{dbus, Conn, method_call, Serial, Message}`.
 - **A method call is no longer published to subscribers.** This is the
-  breaking change of the feature. Signals and unmatched replies are
-  published as before.
+  breaking change of the feature. Signals are published as before. A reply
+  that answers no call is dropped ([conformance.md](conformance.md), §2.8).
 - **Calls to one path arrive in order**, since one process sends them to one
   process. The connection does not wait for a handler: a slow one delays
   only its own calls.

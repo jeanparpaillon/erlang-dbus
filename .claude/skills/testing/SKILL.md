@@ -93,6 +93,11 @@ From 6.38, in `docs/conformance.md` §2.7.
 - A bus is watched on a connection started with `{monitor, true}`. It is an option, and the
   connection does not follow its own names. `dbus_match` does not refuse `eavesdrop`.
 
+From 6.41, in `docs/conformance.md` §2.8.
+
+- A reply that answers no call is dropped, and not published in another shape. Only a connection
+  started with `{monitor, true}` publishes it.
+
 ## Rules that are easy to break
 
 - **`more` has two causes**: bytes missing from the message, and descriptors

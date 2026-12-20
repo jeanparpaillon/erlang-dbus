@@ -162,7 +162,9 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   `{Serial, From}` in an ETS table for each method call that expects a reply.
   The reply goes straight to the process that called `send/2`. One that
   `dbus_rpc` gave up waiting for (`abandon/2`) is dropped, its descriptors closed.
-  So are the descriptors of one whose caller has ended.
+  So are the descriptors of one whose caller has ended. One that answers no call is
+  dropped too: published, it was taken for the answer to a later call
+  (`docs/conformance.md` §2.8).
 - **Method calls** go to the one process that exported their object path with
   `dbus_connection:export/2,3`: the exact export first, then the longest
   subtree that contains the path. Routing reads `PATH` and nothing else. The
@@ -174,7 +176,7 @@ Every delivery has the shape `{dbus, ConnPid, Type, Serial, Message}`.
   watches a bus: it publishes every call, answers none and refuses exports
   (`docs/conformance.md` §2.7). `dbus_connection:children/2` lists the names exported below a
   path, by any process; answering `Introspect` with them is the exporter's.
-- **Everything else** (signals, unmatched replies) goes to **every** process
+- **Signals**, and the replies to others on a `{monitor, true}` connection, go to **every** process
   that called `dbus_connection:subscribe/1`. The connection holds its
   subscribers itself, as it does its exports: connections share no process, so
   one ends without the others. There is no filtering by path, interface or

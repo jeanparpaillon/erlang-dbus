@@ -155,7 +155,8 @@ One restriction of a match rule. A message matches the rule when it fits all of 
   of the two ends with `/` and the other starts with it;
 - `arg0_namespace`: its first argument is this name, or starts with it and a dot;
 - `eavesdrop`: with `true`, the messages that are for other connections too, if the bus allows it.
-  Where the rule matches method calls, the connection is one started with `{monitor, true}`.
+  Where the rule matches method calls or replies, the connection is one started with
+  `{monitor, true}`.
 
 `m:dbus_match` has an example, and the "Match Rules" of the specification the details.
 """.

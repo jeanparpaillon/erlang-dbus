@@ -150,6 +150,28 @@ none and routes none, and `export/2,3` is `{error, monitor}`.
 - **A process that is given a call there can still answer it**, with `reply/3`. That is its
   mistake, as answering a signal would be.
 
+### 2.8 A reply that answers no call
+
+**It is dropped**, and its descriptors are closed. Until 2026-12-20 it was published, as a signal
+is.
+
+The bus delivers such a reply, whoever sends it, and its sender chooses its serial and its
+`REPLY_SERIAL`. A process waits for the answer to a call by its serial, in `dbus_rpc` and after
+`send/2` alike. One that had also subscribed, as each `dbus_proxy` does, took a published reply
+for the answer to a call that it made later: any client of the bus could answer in place of
+another, the bus itself included.
+
+- **Nothing is marked instead.** In another shape, or with another serial, the reply would be told
+  apart by `dbus_rpc`. The callbacks of `dbus_proxy` are given the message alone, with a
+  `REPLY_SERIAL` that may be that of a call they make before they handle it.
+- **Nobody needs it.** It answers a call that asked for no reply, or none.
+- **A connection that watches a bus (§2.7) publishes it**: it is the reply to a call of another
+  client. There, a reply whose `REPLY_SERIAL` is the serial of a call of the connection that waits
+  for its own is taken for it, so that such a connection makes its calls before it listens.
+
+A reply to a call that is waited for, from another peer than the one that was called, is not told
+apart: nothing compares `SENDER` with the destination of the call.
+
 ## 3. Checked against the model
 
 | # | Check | Answer |

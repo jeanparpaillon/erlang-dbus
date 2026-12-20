@@ -8,12 +8,12 @@ What the peer sends reaches a process in one of three ways, by the type of the
 message, always as `{dbus, Conn, Type, Serial, Message}`:
 
 - a **reply**, `method_return` or `error`, goes to the process that sent the
-  call it answers, with `send/2`. One that comes after `m:dbus_rpc` gave up
-  waiting goes to nobody;
+  call it answers, with `send/2`, and `Serial` is what `send/2` returned. One
+  that comes after `m:dbus_rpc` gave up waiting goes to nobody, and neither does
+  one that answers no call: any client of a bus can send some;
 - a **method call** goes to the process that exported its object path, with
   `export/2`, or a subtree that contains it, with `export/3`, and to no other;
-- **everything else** -- signals, and replies nobody is waiting for -- goes to
-  every process that called `subscribe/1`.
+- a **signal** goes to every process that called `subscribe/1`.
 
 A method call to a path nobody exported is answered here, with
 `org.freedesktop.DBus.Error.UnknownObject`. So is a call to the
@@ -47,9 +47,15 @@ for. The connection answers none, a call to `org.freedesktop.DBus.Peer` and one 
 is for itself included, and nothing can be exported. A process that is given a call
 there does not answer it either.
 
+A reply to a call of another client goes to every subscriber too, with the serial that
+its sender gave it. It says which call it answers by its `REPLY_SERIAL`, a number that
+each client counts for itself: one that is the serial of a call made here is taken for
+its reply. So make the calls that you need first, `BecomeMonitor` or the rule that
+matches replies last, and any other on another connection.
+
 The option asks the bus for nothing: the rule, or the call to `BecomeMonitor`, is
 yours to send. Without it, add no rule that has `eavesdrop` and matches method calls,
-and do not call `BecomeMonitor`.
+and do not call `BecomeMonitor`. The replies to the others are then dropped.
 
 ## File descriptors
 
@@ -66,7 +72,8 @@ descriptor that has to outlive the message it arrived with.
 The descriptors nobody takes delivery of are this module's: a message that
 fails to parse, descriptors that arrive when `AGREE_UNIX_FD` was never
 exchanged, a method call the connection answers itself, a message of an unknown
-type, a reply that came too late for `m:dbus_rpc`, a signal with no subscriber, and
+type, a reply that came too late for `m:dbus_rpc` or answers no call, a signal with no
+subscriber, and
 the queue left over when the connection dies. Those are closed with
 `dbus_fd:close/1` and logged with a count and a reason -- a discard nobody can
 see is indistinguishable from a leak.
@@ -227,7 +234,8 @@ The options:
 - `{auth_ctx, Map}`: what the authentication mechanisms are given, by the name of their
   module.
 - `{monitor, true}`: the connection is to watch a bus, and answers no method call. Each one
-  goes to every subscriber. See "Watching a bus", above. `false` is the default.
+  goes to every subscriber, and so do the replies to the calls of others. See
+  "Watching a bus", above. `false` is the default.
 """.
 -spec start_link(dbus_address() | [dbus_address()], [option()]) -> gen_server:start_ret().
 start_link(Addresses, Options) when is_list(Addresses) ->
@@ -272,10 +280,11 @@ Subscribe to connection messages
 Messages are sent to subscribers as:
 `{dbus, Conn, Type, Serial, Message}`
 
-A subscriber receives the signals, and the replies nobody is waiting for. It
-does not receive method calls: those go to the process that exported their
-object path, with `export/2`. On a connection started with `{monitor, true}` it
-does, each of them, and answers none.
+A subscriber receives the signals. It does not receive method calls: those go to
+the process that exported their object path, with `export/2`. Nor does it receive
+replies, except those to the calls that it sent itself, which need no subscription.
+On a connection started with `{monitor, true}` it receives every method call, and
+answers none, and the replies to the calls of others.
 """.
 -spec subscribe(connection()) -> ok.
 subscribe(Connection) ->
@@ -498,8 +507,8 @@ handle_call({send, Type, Message}, From, State) ->
         {error, Reason, State1} ->
             {reply, {error, Reason}, State1}
     end;
-%% The entry is kept, with nobody in it: a reply with no entry at all is
-%% published to every subscriber.
+%% The entry is kept, with nobody in it, until the reply comes: what is dropped is then
+%% known to be late, and a connection that watches a bus does not publish it.
 handle_call({abandon, Serial}, {Pid, _Tag}, #state{callers = Callers} = State) ->
     case ets:lookup(Callers, Serial) of
         [{Serial, {Pid, _}}] -> true = ets:insert(Callers, {Serial, abandoned});
@@ -759,9 +768,20 @@ dispatch_return(Type, Message, #state{callers = Callers} = State) ->
             discard_fds(Message#dbus_message.fds, {late_reply, Serial}),
             State;
         [] ->
-            publish_message(Message, State),
+            unclaimed_reply(Message, Serial, State),
             State
     end.
+
+%% A reply to no call that was sent here, or to one that asked for none. The bus lets any
+%% client send one, and its sender chooses both its serial and its `REPLY_SERIAL'. A
+%% subscriber that makes calls would take it for the answer to the next one: what it
+%% waits for is a reply with a serial. So nobody gets it, except on a connection that
+%% watches a bus, which is there for the replies to the others.
+unclaimed_reply(Message, _Serial, #state{monitor = true} = State) ->
+    publish_message(Message, State);
+unclaimed_reply(#dbus_message{fds = Fds}, Serial, #state{monitor = false}) ->
+    ?LOG_DEBUG("Ignoring a reply to no call, with the reply serial ~b", [Serial]),
+    discard_fds(Fds, {reply_to_no_call, Serial}).
 
 %% A caller that gives up says so, with `abandon/2'. One that was killed says
 %% nothing, and what is sent to it is lost: descriptors would stay open for as long
@@ -1094,6 +1114,8 @@ framing_test_() ->
         fun reply_to_a_caller_that_ended_closes_its_descriptors/0,
         fun reply_to_a_caller_that_ended_is_not_published/0,
         fun reply_to_a_caller_of_another_node/0,
+        fun reply_to_no_call_is_dropped/0,
+        fun monitor_publishes_a_reply_to_no_call/0,
         fun each_subscriber_has_its_own_descriptors/0,
         fun descriptors_are_copied_together_or_not_at_all/0,
         fun signal_without_a_subscriber_closes_its_descriptors/0,
@@ -1444,6 +1466,31 @@ reply_to_a_caller_of_another_node() ->
         ?assertMatch({noreply, _}, handle_info(data(Reply, [Fd]), State)),
         ?assertEqual([], delivered()),
         ok = dbus_fd:close(Fd)
+    end).
+
+%% Its serial is the one that its sender chose. The test is a subscriber: given it, it
+%% could take it for the reply to the call of its own that has this serial. The reply it
+%% waits for comes behind, and is the only one that it gets.
+reply_to_no_call_is_dropped() ->
+    with_fds(2, fun([First, Second]) ->
+        State = awaiting([8], self()),
+        Stray = return_message(4242, [unix_fd], [0], [3]),
+        Awaited = return_message(8, [unix_fd], [0], [3]),
+        {noreply, _} = handle_info(
+            data(<<Stray/binary, Awaited/binary>>, [First, Second]), State
+        ),
+        assert_closed([First]),
+        ?assertMatch([#dbus_message{fds = [Second]}], delivered()),
+        ?assertEqual(ok, dbus_fd:close(Second))
+    end).
+
+%% The replies to the calls of the others are what a monitor is for.
+monitor_publishes_a_reply_to_no_call() ->
+    with_fds(1, fun(Fds) ->
+        State = (awaiting([], self()))#state{monitor = true},
+        {noreply, _} = handle_info(data(return_message(4242, [unix_fd], [0], [3]), Fds), State),
+        ?assertMatch([#dbus_message{fds = Fds}], delivered()),
+        close_open(Fds)
     end).
 
 ended() ->

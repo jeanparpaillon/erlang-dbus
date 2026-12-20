@@ -70,6 +70,10 @@
 	  does not have, and for stop/1 OTP 28 neither (#78)
 	- A connection that ended took down every other connection of the VM,
 	  unless it was stopped with reason normal (#77)
+	- A reply that answers no call goes to nobody, where every subscriber
+	  got it: dbus_rpc, in a process that had subscribed, took it for the
+	  answer to its next call, and any client of the bus can send one.
+	  A connection started with {monitor, true} still publishes it (#150)
 	- A message whose body ends in a struct shorter than 8 bytes, such as
 	  (y), or is shorter than its signature says, froze the connection: it
 	  was taken for one still arriving. And a message cut by the socket

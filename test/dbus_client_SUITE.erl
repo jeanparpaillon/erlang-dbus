@@ -45,7 +45,8 @@ The suite skips rather than fails without a `unix:` session bus.
     supervised_service_comes_back/1,
     unknown_addresses_leave_the_next_one/1,
     unusable_server_leaves_the_next_address/1,
-    no_bus_gives_the_reason/1
+    no_bus_gives_the_reason/1,
+    reply_to_no_call_is_not_the_answer_to_the_next_one/1
 ]).
 
 %% `supervisor': the one a service is under in `supervised_service_comes_back/1', and that of
@@ -81,7 +82,8 @@ all() ->
         supervised_service_comes_back,
         unknown_addresses_leave_the_next_one,
         unusable_server_leaves_the_next_address,
-        no_bus_gives_the_reason
+        no_bus_gives_the_reason,
+        reply_to_no_call_is_not_the_answer_to_the_next_one
     ].
 
 %% The variable has to be set for the cases to mean anything: unset,
@@ -520,9 +522,85 @@ init({Bus, Path, Name}) ->
     },
     {ok, {#{intensity => 5, period => 5}, [Service]}}.
 
+%% Any client of a bus may send a reply to a call that was never made, and gives it the
+%% serial that it likes: here that of the next call of this process, which subscribed to
+%% its connection. The call gets the answer of the one it was made to, all the same.
+reply_to_no_call_is_not_the_answer_to_the_next_one(_Config) ->
+    {ok, Address} = session_bus_address(),
+    {Caller, CallerBus} = subscribed_connection(Address),
+    {Stranger, StrangerBus} = subscribed_connection(Address),
+    try
+        CallerName = dbus_bus:unique_name(CallerBus),
+        %% Neither connection sent it.
+        NoCall = dbus_message:set_serial(4242, dbus_method_call:build(<<"M">>, <<"/a">>)),
+        Return = dbus_method_return:build(NoCall, [string], [<<"not the answer">>]),
+        Error = dbus_error:build(NoCall, <<"org.example.NotTheAnswer">>, <<"nor this">>),
+        lists:foreach(
+            fun(Reply) ->
+                Serial = same_next_serial(Caller, Stranger),
+                ?assertEqual({ok, Serial}, dbus_connection:send(Stranger, for(CallerName, Reply))),
+                %% From the same connection, so behind the reply: that one has come.
+                {ok, _} = dbus_connection:send(Stranger, for(CallerName, filler(<<"Mark">>))),
+                ok = receive_mark(Caller),
+                ?assertEqual({ok, CallerName}, dbus_rpc:call(Caller, get_owner(CallerName)))
+            end,
+            [Return, Error]
+        )
+    after
+        lists:foreach(fun dbus_proxy:stop/1, [CallerBus, StrangerBus]),
+        lists:foreach(fun dbus_connection:stop/1, [Caller, Stranger])
+    end.
+
 %%%
 %%% Helpers
 %%%
+
+subscribed_connection(Address) ->
+    {ok, Conn} = dbus_connection:start_link(Address),
+    ok = dbus_connection:subscribe(Conn),
+    {ok, Bus} = dbus_proxy:start_link(dbus_bus, [], Conn, []),
+    {Conn, Bus}.
+
+%% Has each connection send signals, until the next message of both has the serial that
+%% is returned.
+same_next_serial(A, B) ->
+    same_next_serial(A, send_filler(A), B, send_filler(B)).
+
+same_next_serial(_A, Serial, _B, Serial) ->
+    Serial + 1;
+same_next_serial(A, SerialA, B, SerialB) when SerialA < SerialB ->
+    same_next_serial(A, send_filler(A), B, SerialB);
+same_next_serial(A, SerialA, B, _SerialB) ->
+    same_next_serial(A, SerialA, B, send_filler(B)).
+
+%% No rule matches it: nobody gets it.
+send_filler(Conn) ->
+    {ok, Serial} = dbus_connection:send(Conn, filler(<<"Filler">>)),
+    Serial.
+
+filler(Member) ->
+    dbus_signal:build(<<"/a">>, <<"org.example.I">>, Member, {[], []}).
+
+for(Name, #dbus_message{header = #dbus_header{fields = Fields} = Header} = Message) ->
+    Destination = {?FIELD_DESTINATION, #dbus_variant{type = string, value = Name}},
+    Message#dbus_message{header = Header#dbus_header{fields = [Destination | Fields]}}.
+
+receive_mark(Conn) ->
+    receive
+        {dbus, Conn, signal, _Serial, Signal} ->
+            case dbus_message:find_field(?FIELD_MEMBER, Signal) of
+                <<"Mark">> -> ok;
+                _ -> receive_mark(Conn)
+            end
+    after ?CALL_TIMEOUT ->
+        ct:fail(no_mark)
+    end.
+
+get_owner(Name) ->
+    dbus_method_call:build(<<"GetNameOwner">>, <<"/org/freedesktop/DBus">>, {[string], [Name]}, [
+        {interface, <<"org.freedesktop.DBus">>},
+        {destination, <<"org.freedesktop.DBus">>}
+    ]).
 
 %% The reasons `Pids' ended with, once `Pid' is killed.
 kill_and_wait(Pid, Pids) ->

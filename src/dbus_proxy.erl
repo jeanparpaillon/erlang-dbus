@@ -117,8 +117,8 @@ A reply that no `dbus_rpc:call/2` waits for.
 
 It answers a call that this callback module sent itself, with `dbus_connection:send/2`, to go on
 without waiting. `dbus_message:find_field(?FIELD_REPLY_SERIAL, Message)` is then the serial that
-`send/2` returned. Or it answers no call at all, and then each process that subscribed to the
-connection gets it: one with a serial that is not known is to be ignored.
+`send/2` returned. On a connection started with `{monitor, true}`, it may also answer a call of
+another client. On any other, a reply that answers no call of the connection comes to nobody.
 
 A module that makes its calls with `m:dbus_rpc` has nothing to do here but return
 `{noreply, State}`.

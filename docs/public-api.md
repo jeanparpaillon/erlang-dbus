@@ -75,8 +75,8 @@ A child that an application adds to that supervisor is stopped and started with 
 It returns `ignore` from its start when there is none.
 
 With `{monitor, true}`, the connection is one that watches a bus: it answers no method call,
-gives each to every process that subscribed, and `dbus_connection:export/2,3` is
-`{error, monitor}`. It asks the bus for nothing: a match rule with `eavesdrop`, or the call to
+gives each to every process that subscribed, with the replies to the calls of others, and
+`dbus_connection:export/2,3` is `{error, monitor}`. It asks the bus for nothing: a match rule with `eavesdrop`, or the call to
 `BecomeMonitor`, is the application's to send.
 
 ## The error of a connection that did not start
