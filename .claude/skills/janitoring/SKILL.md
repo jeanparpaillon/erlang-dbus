@@ -161,12 +161,14 @@ commit becomes a task: `draft-issue`.
 - **The `total` clause of `check_depth/2`**: unreachable, and kept on purpose, as its comment says.
 - **The callbacks in `exceptions/0`**, which a behaviour asks for.
 - **A `close` before an error is returned**: nothing else frees a descriptor or a socket.
+- **The tests of `dbus_address`**, longer than its code: it reads what a user wrote.
 
 ## 8. Worked examples
 
 Run on 2026-12-20, at `55f2049`, and again once 6.24 was merged. They show the method: check
-again before acting on one, and take its line out once it is dealt with. `docs/janitoring.md` is
-their plan, and has the figures.
+again before acting on one, and take its line out once it is dealt with. What was acted on was
+feature #131, tasks 6.32 to 6.36: the message of each of its commits has what was given to the
+old and the new code, and the figures.
 
 | Where | What was found | Verdict |
 |---|---|---|

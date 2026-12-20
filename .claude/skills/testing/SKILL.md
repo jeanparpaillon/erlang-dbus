@@ -22,7 +22,6 @@ or should have found. It touches erlang-dbus only.
    | erlang-dbus | `docs/conformance.md` | 6.6, 6.7 and 6.23 to 6.26, for [#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) |
    | erlang-dbus | `docs/specification.md`, and the task itself | 6.37 to 6.40: what that page was found to miss |
    | erlang-dbus | `docs/failure-paths.md` | 6.27 to 6.31, for [#84](https://github.com/jeanparpaillon/erlang-dbus/issues/84) |
-   | erlang-dbus | `docs/janitoring.md`, and the `janitoring` skill for the method | 6.32 to 6.36, for [#131](https://github.com/jeanparpaillon/erlang-dbus/issues/131) |
 
 3. `CLAUDE.md`, "Tests", and the moduledocs of `prop_dbus_marshaller` and
    `dbus_marshaller_gen`.
@@ -75,11 +74,11 @@ From `docs/failure-paths.md`, §2.
 - What CI refuses is a function that no test reaches, by name. The percentage is a floor, not a
   goal.
 
-From `docs/janitoring.md`, §2.6 and §5.
+From the janitoring audit, [#131](https://github.com/jeanparpaillon/erlang-dbus/issues/131),
+whose tasks were 6.32 to 6.36. The `janitoring` skill has the method.
 
 - `too_many_fds` is the marshaller's to refuse, and not `dbus_transport:send/3`'s.
 - The three helpers that close descriptors stay apart: their logs differ on purpose.
-- None of 6.32 to 6.36 holds 1.0.0. 6.36 may end with a measure and no change.
 
 ## Rules that are easy to break
 
@@ -130,9 +129,6 @@ For #83: 6.23 first, since any process of a bus can stop a connection until it i
 For #84: 6.27 and 6.30 at any time. 6.25, then 6.28, then 6.29: they change the same module, or
 need the scripted server, `dbus_auth_server`. 6.31 last. 6.29 before 1.0.0: it changes an error.
 
-For #131: 6.32, 6.33 and 6.36 one after the other, since they change `dbus_marshaller`. 6.34 and
-6.35 at any time. None is needed for 1.0.0.
-
 Before a task is done: `make checks`, and
 `CI=1 dbus-run-session -- make tests PROPS_ITER=1000`, where a skip is a failure. Then
 `make coverage-check`, which names each function that none of those tests reached, and
@@ -144,5 +140,5 @@ names.
 - `docs/wire-format.md` stays, in the present tense: its §2, §6 and §7 go. `docs/conformance.md` is
   so already.
 - `docs/failure-paths.md` stays too, as it is.
-- `docs/janitoring.md` is removed: nothing in it lasts. The `janitoring` skill stays.
+- The `janitoring` skill stays. Its plan went with #131: nothing in it lasted.
 - This skill is removed once no task of the workstream is open.
