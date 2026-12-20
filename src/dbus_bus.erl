@@ -1,6 +1,27 @@
 -module(dbus_bus).
 -moduledoc """
-dbus_bus is the first class application : proxies bus interfaces
+What an application asks of the bus itself: names, and the signals to receive.
+
+The functions take the proxy of the bus, which `dbus:get_proxy/1` gives for a connection that
+`m:dbus` made:
+
+```erlang
+Bus = dbus:get_proxy(session),
+{ok, primary_owner} = dbus_bus:request_name(Bus, <<"com.example.Printer">>),
+ok = dbus_bus:add_match(Bus, [{type, signal}, {interface, <<"com.example.Scanner">>}]).
+```
+
+- `request_name/2,3` and `release_name/2`: the names that others call this connection by;
+- `add_match/2` and `remove_match/2`: the signals that the bus sends to it;
+- `unique_name/1`: the name that it has in any case.
+
+Names and rules are the connection's, and go with it. None of these functions can be called by a
+process that is the proxy of the bus, and any other process can.
+
+This module does not call the methods of other applications, which `m:dbus_rpc` does, nor receive
+their signals, which go to each process that called `dbus_connection:subscribe/1` and to each
+`m:dbus_proxy`. A method of the bus that has no function here, such as `ListNames`, is called with
+`m:dbus_rpc` as any other, on `org.freedesktop.DBus`.
 """.
 -include_lib("dbus.hrl").
 -include_lib("kernel/include/logger.hrl").
@@ -51,17 +72,23 @@ dbus_bus is the first class application : proxies bus interfaces
 -define(DBUS_RELEASE_NAME_REPLY_NON_EXISTENT, 2).
 -define(DBUS_RELEASE_NAME_REPLY_NOT_OWNER, 3).
 
+-doc "What to do when two connections want the same name. `request_name/3` explains each.".
 -type request_name_opt() ::
     allow_replacement
     | replace_existing
     | do_not_queue.
 
+-doc """
+What the bus did with the request of a name. The connection owns it with `primary_owner` and
+`already_owner` only. `request_name/3` explains each.
+""".
 -type request_name_ret() ::
     primary_owner
     | in_queue
     | exists
     | already_owner.
 
+-doc "What the bus did with a name that was given back. `release_name/2` explains each.".
 -type release_name_ret() ::
     released
     | non_existent
@@ -74,6 +101,18 @@ dbus_bus is the first class application : proxies bus interfaces
     unique_name :: binary()
 }).
 
+-doc """
+Start the proxy of the bus, on a connection that was made without `m:dbus`.
+
+`dbus:start_link/1,2` starts one, so this is for who uses `dbus_connection:start_link/2`. The proxy
+sends `Hello`, the call that a bus waits for before any other, and that it takes once for each
+connection: there is one such proxy on a connection.
+
+`Ref` is the name to register, as `{local, Name}`.
+
+It returns once the bus has answered. If it refuses, or does not answer within 5 seconds, this is
+`{error, {callback_init, Reason}}`.
+""".
 -spec start_link(dbus_connection:connection() | atom(), gen_server:server_ref()) ->
     gen_server:start_ret().
 start_link(Conn, Ref) ->
@@ -215,6 +254,7 @@ remove_match(Proxy, Rule) ->
 %%%
 %%% Callbacks
 %%% Callbacks for handling D-Bus messages and initialization
+-doc false.
 init(Conn, _Args) ->
     Hello = bus_call(?MEMBER_HELLO, []),
     case dbus_rpc:call(Conn, Hello) of
@@ -226,12 +266,15 @@ init(Conn, _Args) ->
             {error, Reason}
     end.
 
+-doc false.
 handle_dbus_method_call(_Message, State) ->
     {noreply, State}.
 
+-doc false.
 handle_dbus_method_return(_Message, State) ->
     {noreply, State}.
 
+-doc false.
 handle_dbus_error(_Message, State) ->
     {noreply, State}.
 
@@ -239,9 +282,11 @@ handle_dbus_error(_Message, State) ->
 %% an application receives is not for this module to write down. Nor are
 %% `NameAcquired' and `NameLost' kept: whoever requested a name subscribes to the
 %% connection to follow it.
+-doc false.
 handle_dbus_signal(_Message, State) ->
     {noreply, State}.
 
+-doc false.
 handle_call(unique_name, _From, State) ->
     {reply, State#state.unique_name, State};
 %% As `dbus_proxy' answers what is not its own: nothing was done.

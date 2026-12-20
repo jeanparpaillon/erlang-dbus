@@ -1,6 +1,10 @@
 -module(dbus_method_return).
 -moduledoc """
-Functions for D-Bus messages of type `METHOD_RETURN`.
+Functions for D-Bus messages of type `METHOD_RETURN`, the reply of a method that succeeded.
+
+`build/3` makes one, in a process that serves an object. `cast/1` reads one, for a process that did
+not use `dbus_rpc:call/2`, which returns the values and not the message. A method that fails is
+answered with `m:dbus_error`.
 """.
 -include("dbus.hrl").
 
@@ -39,6 +43,13 @@ build(#dbus_message{} = Call, Signature, Args) when is_list(Signature), is_list(
     %% and one set by hand does not marshal.
     #dbus_message{header = Header, body_sig = Signature, body = Args}.
 
+-doc """
+The value that a reply holds, as `dbus_rpc:call/2` returns it: `undefined` when the method returned
+nothing, the bare value when it returned one, and a tuple for several.
+
+It is `dbus_message:get_body/1`. `dbus_message:get_args/1` always gives a list, where a tuple of two
+may also be one structure.
+""".
 -spec cast(dbus_message()) -> term().
 cast(Message) ->
     dbus_message:get_body(Message).

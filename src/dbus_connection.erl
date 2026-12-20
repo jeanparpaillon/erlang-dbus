@@ -127,21 +127,34 @@ to `send/2` are still open here when it returns.
 -type exports() :: #{{export_kind(), Path :: binary()} => pid()}.
 -type export_kind() :: exact | subtree.
 
+-doc """
+A connection: the pid that `dbus:get_conn/1` or `start_link/2` gives, or the name that it was
+registered with. `{dbus, Conn, Type, Serial, Message}` always has the pid.
+""".
 -type connection() :: gen_server:server_ref().
 %% Not opaque: a caller writes these options itself, and Dialyzer refuses a term
 %% built outside the module of an opaque type.
+-doc "An option of `start_link/2`, which explains each.".
 -type option() ::
     {server_ref, gen_server:server_ref()}
     %% Per-mechanism context, key is module name
     | {auth_ctx, map()}.
 
+-doc "An option of `export/3`: `subtree` is for a path and all those below it.".
 -type export_opt() :: subtree.
+-doc """
+Why a path was not exported: it is not a valid object path, or the process that is given exports it
+already.
+""".
 -type export_error() ::
     {invalid_path, term()}
     | {already_exported, pid()}.
 
-%% Why no address could be used: each that was tried, in order, with its reason. A server
-%% that was reached and did not authenticate this client is `{auth_error, _}'.
+-doc """
+Why no address could be used: each that was tried, in order, with its reason. A server that was
+reached and did not authenticate this client is `{auth_error, _}`. `no_addresses` is for an empty
+list.
+""".
 -type connect_error() ::
     {connect_failed, [{dbus_address(), {auth_error, term()} | term()}]}
     | no_addresses.
@@ -202,13 +215,23 @@ start_link(Addresses, Options) when is_list(Addresses) ->
             gen_server:start_link(Ref, ?MODULE, StartArgs, [])
     end.
 
+-doc """
+Close a connection that `start_link/1,2` made.
+
+What belongs to it goes with it: its names, its match rules and its exports. Who waits for a reply
+gets `{error, {connection_down, normal}}`, and each `m:dbus_proxy` on it stops. It exits if the
+connection is not there.
+
+One that `m:dbus` made is closed with `dbus:stop/1`: its supervisor would make it again.
+""".
 -spec stop(connection()) ->
     ok.
 stop(Connection) ->
     gen_server:stop(Connection).
 
 -doc """
-Returns peer GUID
+The identifier of the server, which it gave when it authenticated this client: 32 hexadecimal
+digits. Two connections with the same one are to the same server.
 """.
 -spec get_guid(connection()) ->
     {ok, binary()}.
@@ -405,6 +428,7 @@ abandon(Connection, Serial) ->
 %%%
 %%% Callbacks implementation
 %%%
+-doc false.
 init(
     #{
         addresses := Addresses,
@@ -416,6 +440,7 @@ init(
     State = #state{auth_ctx = AuthCtx, callers = Callers},
     try_connect(Addresses, [], State).
 
+-doc false.
 handle_call(get_guid, _From, #state{guid = Guid} = State) ->
     {reply, {ok, Guid}, State};
 %% Refused before a serial is allocated: nothing was written, so nothing was
@@ -466,6 +491,7 @@ handle_call({children, Path}, _From, #state{exports = Exports} = State) ->
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+-doc false.
 handle_cast({subscribe, Subscriber}, State) ->
     {noreply, add_subscriber(Subscriber, State)};
 handle_cast(_Request, State) ->
@@ -474,6 +500,7 @@ handle_cast(_Request, State) ->
 %% Descriptors on a connection that never negotiated them: the peer is not
 %% speaking the protocol it agreed to, so the connection stops rather than
 %% carrying on with a queue it has no rule for.
+-doc false.
 handle_info(
     {data, _Data, [_ | _] = Fds, From},
     #state{reader = From, agree_unix_fd = false} = State
@@ -502,6 +529,7 @@ handle_info(
 handle_info(_Info, State) ->
     {noreply, State}.
 
+-doc false.
 terminate(Reason, #state{fds = Fds}) ->
     discard_fds(Fds, {connection_terminated, Reason}),
     ok.

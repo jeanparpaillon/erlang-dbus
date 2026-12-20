@@ -21,6 +21,10 @@ nothing can take it. `cast/1` reads an error received.
     cast/1
 ]).
 
+-doc """
+An error that was received: its name and its text, `{<<"org.example.Error.NoPaper">>, <<"Tray 2">>}`,
+or its name alone when it has no text.
+""".
 -type t() :: binary() | {binary(), binary()}.
 -export_type([t/0]).
 
@@ -95,7 +99,10 @@ unknown_method(Call) ->
     build(Call, ?DBUS_ERROR_UNKNOWN_METHOD, Text).
 
 -doc """
-Given message, returns error as a `dbus_error:t()`.
+The name and the text of an error that was received.
+
+`dbus_rpc:call/2` returns this already, as `{error, Error}`. It raises
+`error(invalid_error_message)` for a message that is not an error.
 """.
 -spec cast(dbus_message()) -> t().
 cast(Message) ->

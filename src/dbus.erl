@@ -33,15 +33,22 @@ Conn = dbus:get_conn(my_app).
 
 -export([init/1]).
 
-% Bus address, for instance from DBUS_SYSTEM_BUS env var
+-doc """
+The bus to connect to: that of the session of the user, that of the system, or the address of any
+other server, such as `<<"unix:path=/run/user/1000/bus">>`.
+
+`session` and `system` are found where the specification says: in the environment variables
+`DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS`, or at their usual place.
+""".
 -type address() ::
     system
     | session
     | binary().
 
-%% What `start_link/1,2' started: the address, or the name if it was given one.
+-doc "What `start_link/1,2` started: the address, or the name if it was given one.".
 -type instance() :: address() | atom().
 
+-doc "An option of `start_link/2`, which explains each.".
 -type option() ::
     {name, atom()}
     | {reconnect, boolean()}
@@ -202,6 +209,7 @@ stop(Instance) ->
 %%%
 %%% gen_server callbacks
 %%%
+-doc false.
 init(#{reconnect := true, wait_ref := WaitRef} = Args) ->
     Permits = dbus_reconnect:permits(),
     Wait = #{

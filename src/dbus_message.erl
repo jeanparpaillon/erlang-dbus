@@ -1,6 +1,27 @@
 -module(dbus_message).
 -moduledoc """
-Reading a message.
+Reading a message: what a process gets from a connection, and what
+`dbus_rpc:call_message/2` returns.
+
+- `get_args/1` gives the arguments, always as a list. `get_typed_args/1` also says the type of
+  each variant.
+- `find_field/2` gives the path, the interface, the member, the sender and the other fields of the
+  header.
+- `fd/2` gives the file descriptor that a `unix_fd` stands for.
+
+```erlang
+handle_dbus_signal(Signal, State) ->
+    case dbus_message:find_field(?FIELD_MEMBER, Signal) of
+        <<"JobDone">> ->
+            [JobId] = dbus_message:get_args(Signal),
+            {noreply, State#{last => JobId}};
+        _ ->
+            {noreply, State}
+    end.
+```
+
+A message is built elsewhere: with `m:dbus_method_call`, `m:dbus_method_return`, `m:dbus_error` or
+`m:dbus_signal`. And `dbus_rpc:call/2` needs neither: it returns the values of the reply.
 
 `as_received/2` gives a message that was built as its receiver would see it, for a
 test without a bus. `parse_signature/1` reads a signature written as D-Bus writes it.
@@ -16,6 +37,7 @@ test without a bus. `parse_signature/1` reads a signature written as D-Bus write
 -include_lib("eunit/include/eunit.hrl").
 -endif.
 
+-doc "The same as `t:dbus_method_call:method_opt/0`, which is the one to use.".
 -type method_opt() ::
     {interface, binary()}
     | {destination, binary()}
@@ -40,23 +62,30 @@ test without a bus. `parse_signature/1` reads a signature written as D-Bus write
     parse_signature/1
 ]).
 
--doc "Get serial number from message.".
+-doc """
+The serial of a message. A received one has that of its sender, which is also in
+`{dbus, Conn, Type, Serial, Message}`. One that was built has 0: `dbus_connection:send/2` returns
+the serial that it is sent with.
+""".
 -spec get_serial(dbus_message()) -> dbus_serial().
 get_serial(#dbus_message{header = #dbus_header{serial = Serial}}) ->
     Serial.
 
--doc "Set serial number of a message.".
+-doc false.
 -spec set_serial(dbus_serial(), dbus_message()) -> dbus_message().
 set_serial(Serial, #dbus_message{header = Header} = Message) ->
     Header2 = Header#dbus_header{serial = Serial},
     Message#dbus_message{header = Header2}.
 
--doc "Returns message type".
+-doc "The type of a message: a method call, one of its two replies, or a signal.".
 -spec get_type(dbus_message()) -> dbus_message_type().
 get_type(#dbus_message{header = #dbus_header{type = Type}}) ->
     type_name(Type).
 
--doc "Returns message body".
+-doc """
+The body of a message. `get_args/1` is most often what is wanted: the body of a received message is
+`undefined`, a bare value or a tuple, for no argument, one or several.
+""".
 -spec get_body(dbus_message()) -> term().
 get_body(#dbus_message{body = Body}) ->
     Body.
@@ -157,35 +186,58 @@ get_signature(#dbus_message{body_sig = Types}) ->
     iolist_to_binary(dbus_marshaller:signature_bytes(Types)).
 
 -doc """
-Find a specific field of a message, or of a message header.
-
-The header form is what the marshaller needs: while unmarshaling, the header is
-decoded before the body, so there is no message to look the signature field up in
-yet.
-
-Returns `Default` if not found.
+The value of a field of the header of a message, as `find_field/2` gives it, or `Default` if it has
+none.
 """.
 -spec find_field(Code :: integer(), dbus_message() | dbus_header(), Default) ->
     Default.
 find_field(Code, #dbus_message{header = Header}, Default) ->
     find_field(Code, Header, Default);
+%% For the marshaller, which decodes the header before the body, and looks the signature up in
+%% it when there is no message yet.
 find_field(Code, #dbus_header{fields = Fields}, Default) ->
     proplists:get_value(Code, Fields, Default).
 
+-doc """
+The value of a field of the header of a message, or `undefined` if it has none.
+
+The fields have macros in `dbus.hrl`:
+
+| Field | Macro |
+|---|---|
+| The object that is called, or that a signal comes from | `?FIELD_PATH` |
+| The interface of the method or of the signal | `?FIELD_INTERFACE` |
+| The name of the method or of the signal | `?FIELD_MEMBER` |
+| The name of an error | `?FIELD_ERROR_NAME` |
+| The serial of the call that a reply answers | `?FIELD_REPLY_SERIAL` |
+| The name of who the message is for | `?FIELD_DESTINATION` |
+| The unique name of who sent it, which the bus writes | `?FIELD_SENDER` |
+| The signature of the arguments | `?FIELD_SIGNATURE` |
+| The number of file descriptors | `?FIELD_UNIX_FDS` |
+
+```erlang
+<<"Ping">> = dbus_message:find_field(?FIELD_MEMBER, Call).
+```
+
+That is for a message that was received. In one that a builder made and that was not sent, the value
+is a `#dbus_variant{}`; `as_received/2` gives it as its receiver sees it.
+
+`get_signature/1` gives the signature in any case. A method call may have no interface.
+""".
+-spec find_field(Code :: integer(), dbus_message() | dbus_header()) -> term().
 find_field(Code, MessageOrHeader) ->
     find_field(Code, MessageOrHeader, undefined).
 
--doc """
-The header fields every reply to `Call` carries, whatever its type.
-
-`REPLY_SERIAL` is what makes the message a reply to this call and to no other.
-`DESTINATION` is the `SENDER` of the call: on a bus it is what routes the reply
-back, and the bus sets `SENDER` on everything it delivers. A call with no
-`SENDER` came over a connection with no bus, and its reply is not addressed.
-
-`Call` is the message as delivered. `m:dbus_method_return` and `m:dbus_error`
-add what is their own.
-""".
+%% The header fields every reply to `Call' carries, whatever its type.
+%%
+%% `REPLY_SERIAL' is what makes the message a reply to this call and to no other.
+%% `DESTINATION' is the `SENDER' of the call: on a bus it is what routes the reply
+%% back, and the bus sets `SENDER' on everything it delivers. A call with no
+%% `SENDER' came over a connection with no bus, and its reply is not addressed.
+%%
+%% `Call' is the message as delivered. `m:dbus_method_return' and `m:dbus_error'
+%% add what is their own.
+-doc false.
 -spec reply_fields(Call :: dbus_message()) -> [dbus_header_field()].
 reply_fields(#dbus_message{} = Call) ->
     ReplySerial = {?FIELD_REPLY_SERIAL, #dbus_variant{type = uint32, value = get_serial(Call)}},

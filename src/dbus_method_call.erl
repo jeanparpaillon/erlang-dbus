@@ -1,9 +1,37 @@
 -module(dbus_method_call).
 -moduledoc """
-Defines a method call struct
+Building a message of type `METHOD_CALL`, which calls a method of an object.
+
+`build/4` makes the message, and nothing is sent. `dbus_rpc:call/2` sends it and waits for the
+reply, which is what most calls want. `dbus_connection:send/2` sends it and returns at once: the
+reply then comes to the process that sent it, as a message.
+
+```erlang
+Call = dbus_method_call:build(
+    <<"Print">>, <<"/com/example/Printer">>, {[string, uint32], [<<"a.pdf">>, 2]}, [
+        {interface, <<"com.example.Printer">>},
+        {destination, <<"com.example.Printer">>}
+    ]
+),
+{ok, JobId} = dbus_rpc:call(dbus:get_conn(session), Call).
+```
+
+A process that receives a call reads it with `m:dbus_message`, and answers it with
+`dbus_method_return:build/3` or with `m:dbus_error`.
 """.
 -include("dbus.hrl").
 
+-doc """
+An option of a method call.
+
+- `{destination, Name}`: the name of who is called, on a bus. It is not needed on a connection
+  without a bus, where there is one peer only;
+- `{interface, Name}`: the interface of the method. D-Bus lets it out, but some services refuse a
+  call without it, and an object may have the same method in two interfaces;
+- `no_reply_expected`: the reply is not wanted, and an error is not either. `dbus_rpc:call/2` does
+  not wait, and returns `ok`;
+- `no_auto_start`: if nobody has the name, the bus is not to start the service that would.
+""".
 -type method_opt() ::
     {interface, binary()}
     | {destination, binary()}
@@ -19,6 +47,12 @@ Defines a method call struct
     no_reply_expected/1
 ]).
 
+-doc """
+Build a call without arguments and without options.
+
+It names nobody to call, so it is for a connection without a bus. On a bus, `build/3` has the
+`destination`.
+""".
 -spec build(
     MethodName :: binary(),
     ObjectPath :: binary()
@@ -26,6 +60,11 @@ Defines a method call struct
 build(MethodName, ObjectPath) ->
     build(MethodName, ObjectPath, [], []).
 
+-doc """
+Build a call without arguments.
+
+**The third argument is the options**, and not the arguments of the method, which `build/4` takes.
+""".
 -spec build(
     MethodName :: binary(),
     ObjectPath :: binary(),
@@ -35,7 +74,20 @@ build(MethodName, ObjectPath, Options) ->
     build(MethodName, ObjectPath, {[], []}, Options).
 
 -doc """
-Build a message of type METHOD_CALL.
+Build a call.
+
+`InArgs` is `{Signature, Args}`: the types of the arguments, and their values, one for each type.
+One string is `{[string], [<<"text">>]}`. Without arguments, it is `[]` or `{[], []}`. A variant
+says its type with `#dbus_variant{}`.
+
+An option that is not known is ignored.
+
+Nothing is checked here. `dbus_connection:send/2`, and so `dbus_rpc:call/2`, returns
+`{error, {marshal, Reason}}` for a path or a name that is not valid, and for values that do not fit
+their types.
+
+To send file descriptors, set `#dbus_message.fds` on the result: the value of a `unix_fd` is an
+index in that list.
 """.
 -spec build(
     MethodName :: binary(),
@@ -79,6 +131,12 @@ build(MethodName, ObjectPath, {Signature, InArgs}, Options) ->
     },
     #dbus_message{header = Header, body_sig = Signature, body = InArgs}.
 
+-doc """
+Whether a call was made with `no_reply_expected`.
+
+A process that serves an object need not ask: `dbus_connection:reply/3` sends nothing for such a
+call. It is for one that would work for the reply alone.
+""".
 -spec no_reply_expected(dbus_message()) -> boolean().
 no_reply_expected(#dbus_message{header = #dbus_header{flags = Flags}}) ->
     (Flags band ?NO_REPLY_EXPECTED) =/= 0.

@@ -37,8 +37,21 @@ on top, is the bus's to refuse: it answers
 
 -export_type([rule/0, error/0]).
 
+-doc """
+A match rule: its restrictions, all of which a message has to fit, or the string that the bus takes,
+already written.
+""".
 -type rule() :: [dbus_match_rule()] | binary().
 
+-doc """
+Why a rule cannot be written:
+
+- `{bad_match_rule, Rule}`: it is neither a list nor a binary;
+- `{bad_match_key, Entry}`: the entry is not a `t:dbus_match_rule/0`, or its value is not of the
+  right type, or the index of its argument is over 63;
+- `{duplicate_match_key, Key}`: the key is there twice;
+- `path_and_path_namespace`: both are there, which the specification forbids.
+""".
 -type error() ::
     {bad_match_rule, term()}
     | {bad_match_key, term()}

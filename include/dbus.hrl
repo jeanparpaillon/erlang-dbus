@@ -53,12 +53,13 @@
 %% 16.
 -define(MAX_UNIX_FDS, 16).
 
+-doc "Internal. The byte order of a message: `$l` for little-endian, `$B` for big-endian.".
 -type endianness() ::
     $l
     | $B.
 
-%% The types the specification defines. The header of a received message may hold
-%% another one.
+%% The header of a received message may hold another one.
+-doc "Internal. The number of each type of message that the specification defines.".
 -type dbus_message_type_code() ::
     ?TYPE_INVALID
     | ?TYPE_METHOD_CALL
@@ -66,6 +67,10 @@
     | ?TYPE_ERROR
     | ?TYPE_SIGNAL.
 
+-doc """
+The type of a message, as `dbus_message:get_type/1` gives it. A connection delivers the last
+four, and `invalid` is the type of none.
+""".
 -type dbus_message_type() ::
     invalid
     | method_call
@@ -73,8 +78,26 @@
     | error
     | signal.
 
+-doc """
+Internal. A header field: its number, which is one of the `FIELD_` macros of `dbus.hrl`, and its
+value. `dbus_message:find_field/2` reads one.
+""".
 -type dbus_header_field() :: {integer(), term()}.
 
+-doc """
+A type of D-Bus, as the builders take it.
+
+The types that hold others are:
+
+- `{array, Type}`: a list of values of one type, or a binary for `{array, byte}`;
+- `{struct, Types}`: a tuple, with a value for each type;
+- `{dict, KeyType, ValueType}`: a map. The key is of a type that holds no other;
+- `variant`: a value that says its own type, with `#dbus_variant{}` when it is sent.
+
+`dbus_message:parse_signature/1` gives the types of a signature that is written as D-Bus writes
+it. `empty` is no type of D-Bus: it is that of a `#dbus_variant{}` that was given none, which is
+refused when it is sent.
+""".
 -type dbus_type() ::
     byte
     | boolean
@@ -95,17 +118,46 @@
     | {dict, dbus_type(), dbus_type()}
     | empty.
 
+-doc "Which argument a match rule looks at, from 0 for the first one up to 63.".
 -type dbus_arg_index() :: non_neg_integer().
+-doc """
+The types of the arguments of a message: one for each argument, and `[]` for none. Two strings are
+`[string, string]`, and one structure of two strings is `[{struct, [string, string]}]`.
+""".
 -type dbus_signature() :: [dbus_type()].
 
 -record(dbus_variant, {
     type = empty :: dbus_type(),
     value :: term()
 }).
+-doc """
+The value of a variant, with its type: `#dbus_variant{type = uint32, value = 5}`.
+
+A builder takes it where the type is `variant`. A received variant is its bare value, unless it is
+read with `dbus_message:get_typed_args/1`.
+""".
 -type dbus_variant() :: #dbus_variant{}.
 
+-doc """
+The number of a message, which a reply refers to. The connection gives it when the message is sent,
+and no message that was sent has 0.
+""".
 -type dbus_serial() :: non_neg_integer().
 
+-doc """
+One restriction of a match rule. A message matches the rule when it fits all of them.
+
+- `type`, `sender`, `interface`, `member`, `path` and `destination`: the message has that type, or
+  that value in its header. A `sender` may be any name of who sends it, not its unique name alone;
+- `path_namespace`: its path is this one, or is below it;
+- `{arg, {N, Value}}`: its argument `N` is the string `Value`;
+- `{arg_path, {N, Value}}`: its argument `N` is a string or an object path that is `Value`, or one
+  of the two ends with `/` and the other starts with it;
+- `arg0_namespace`: its first argument is this name, or starts with it and a dot;
+- `eavesdrop`: with `true`, the messages that are for other connections too, if the bus allows it.
+
+`m:dbus_match` has an example, and the "Match Rules" of the specification the details.
+""".
 -type dbus_match_rule() ::
     {type, dbus_message_type()}
     | {sender, binary()}
@@ -128,6 +180,7 @@
     serial = 0 :: dbus_serial(),
     fields = [] :: [dbus_header_field()]
 }).
+-doc "Internal. The header of a message. Its fields are read with `dbus_message:find_field/2`.".
 -type dbus_header() :: #dbus_header{}.
 
 -record(dbus_message, {
@@ -149,17 +202,28 @@
     errors = #{} :: map()
 }).
 
+-doc """
+A message, built or received.
+
+`dbus_method_call:build/4`, `dbus_method_return:build/3`, `dbus_error:build/3` and
+`dbus_signal:build/4` make one, and the functions of `m:dbus_message` read it. The only field of the
+record to use is `fds`, the file descriptors that go with the message: a list in which the value of
+a `unix_fd` is an index, from 0. The other fields are internal.
+""".
 -type dbus_message() :: #dbus_message{}.
 
-%% The transport name, verbatim, as written in the address. Known names are
-%% `unix', `launchd', `systemd', `tcp', `nonce-tcp', `unixexec' and
-%% `autolaunch', but the format is extensible and dbus_address only checks
-%% syntax, so any name matching the literal set may appear here.
+-doc """
+The transport of an address, as it is written there: `<<"unix">>`, `<<"tcp">>` and
+`<<"nonce-tcp">>` can be connected to. `dbus_address:parse/1` looks at the syntax only, so it may be
+any other name.
+""".
 -type scheme() :: binary().
 
-%% A key that the specification names is an atom: `path', `host'... Any other is kept as it
-%% was written, a binary, the `argv1' of `unixexec' among them: what an address holds makes
-%% no atom.
+-doc """
+The key of an option of an address. One that the specification names is an atom, as `path` or
+`host`. Any other is kept as it was written, a binary, the `argv1` of `unixexec` among them: what
+an address holds makes no atom.
+""".
 -type dbus_address_option() :: atom() | binary().
 
 -record(dbus_address, {
@@ -167,12 +231,19 @@
     guid = undefined :: binary() | undefined,
     options = [] :: [{dbus_address_option(), binary()}]
 }).
+-doc """
+One address, as `dbus_address:parse/1` gives it and `dbus_connection:start_link/2` takes it.
+
+`scheme` is the transport, and `options` the rest of the address, with its values unescaped. `guid`
+is that of the server, or `undefined` when the address has none.
+""".
 -type dbus_address() :: #dbus_address{}.
 
 -record(dbus_auth, {
     guid :: binary() | undefined,
     agree_unix_fd = false :: boolean()
 }).
+-doc "Internal. What the authentication of a connection gave.".
 -type dbus_auth() :: #dbus_auth{}.
 
 -endif.

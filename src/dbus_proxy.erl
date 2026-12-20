@@ -79,6 +79,17 @@ They go to `c:handle_info/2`, if the callback module has it.
 
 -behaviour(gen_server).
 
+-doc """
+Start the callback module, in the process of the proxy.
+
+It is given the pid of the connection, to which the proxy has subscribed already, and the
+`CbArgs` of `start_link/4`. This is where a module exports its paths, adds its match rules and
+requests its names, in this order: a peer that sees the name can call. It may call methods, with
+`dbus_rpc:call/2`. `start_link/4` returns once this does, and messages wait until then.
+
+`{ok, State}` starts the proxy. `{error, Reason}` does not: `start_link/4` returns
+`{error, {callback_init, Reason}}`.
+""".
 -callback init(dbus_connection:connection(), term()) -> {ok, term()} | {error, term()}.
 -doc """
 A method call to a path the proxy exported, with `dbus_connection:export/2,3`.
@@ -98,12 +109,48 @@ answered `{reply, dbus_error:unknown_method(Call), State}`.
 -callback handle_dbus_method_call(dbus_message(), State) ->
     {reply, dbus_message(), State}
     | {noreply, State}.
+-doc """
+A reply that no `dbus_rpc:call/2` waits for.
+
+It answers a call that this callback module sent itself, with `dbus_connection:send/2`, to go on
+without waiting. `dbus_message:find_field(?FIELD_REPLY_SERIAL, Message)` is then the serial that
+`send/2` returned. Or it answers no call at all, and then each process that subscribed to the
+connection gets it: one with a serial that is not known is to be ignored.
+
+A module that makes its calls with `m:dbus_rpc` has nothing to do here but return
+`{noreply, State}`.
+""".
 -callback handle_dbus_method_return(dbus_message(), State) ->
     {noreply, State}.
+-doc """
+An error in place of a reply, when no `dbus_rpc:call/2` waits for it.
+
+It comes for the same calls as `c:handle_dbus_method_return/2`, and its serial is found in the same
+way. `dbus_error:cast/1` gives its name and its text.
+""".
 -callback handle_dbus_error(dbus_message(), State) ->
     {noreply, State}.
+-doc """
+A signal that the connection received.
+
+**It may be one that this module did not ask for.** A match rule belongs to the connection, so each
+proxy on it gets what the rules of all the others match, and the signals of the bus itself, such as
+`NameAcquired`. So it looks at the interface and the member, and at the path if it follows one
+object, with `dbus_message:find_field/2`, and ignores the rest in a last clause.
+
+`dbus_message:get_args/1` gives the arguments of the signal.
+""".
 -callback handle_dbus_signal(dbus_message(), State) ->
     {noreply, State}.
+-doc """
+A request that another process of the application made, with `call/2,3`.
+
+`{reply, Reply, State}` answers it. With `{noreply, State}`, the answer comes later, from any
+process, with `gen_server:reply/2`. `{stop, Reason, State}` stops the proxy with that reason, and
+the caller exits, as it got no answer.
+
+Nothing of D-Bus comes here: `c:handle_dbus_method_call/2` is for the calls of the peers.
+""".
 -callback handle_call(term(), gen_server:from(), State) ->
     {reply, term(), State}
     | {noreply, State}
@@ -138,8 +185,11 @@ not come here: the proxy stops.
     terminate/2
 ]).
 
-%% `outlive_connection' is internal, for the one proxy `dbus' starts: see
-%% `monitor_conn/2'.
+%% `outlive_connection' is for the one proxy `dbus' starts: see `monitor_conn/2'.
+-doc """
+An option of `start_link/4`. `{server_ref, {local, Name}}` registers the proxy, as
+`gen_server:start_link/4` does with any of its names. `outlive_connection` is internal.
+""".
 -type server_option() :: {server_ref, gen_server:server_ref()} | outlive_connection.
 
 -record(state, {
@@ -149,6 +199,7 @@ not come here: the proxy stops.
     cb_state = undefined :: term() | undefined
 }).
 
+-doc "A proxy: the pid that `start_link/4` returned, or the name that it was registered with.".
 -type proxy() :: gen_server:server_ref().
 -export_type([proxy/0]).
 
@@ -173,26 +224,65 @@ start_link(CbMod, CbArgs, Conn, Opts) ->
             gen_server:start_link(Ref, ?MODULE, Args, [])
     end.
 
+-doc """
+Send a request to the callback module of a proxy, and wait 5 seconds for the answer. See `call/3`.
+""".
 -spec call(proxy(), term()) -> term().
 call(Proxy, Request) ->
     gen_server:call(Proxy, {proxy, Request}).
 
+-doc """
+Send a request to the callback module of a proxy, and wait `Timeout` milliseconds for the answer.
+
+`c:handle_call/3` gets the request, and what it answers is returned. This is how a process of the
+application talks to one that is on a connection. It calls no method of D-Bus, which `rpc_call/2`
+does.
+
+As `gen_server:call/3`, it exits if the proxy is not there, stops before it answers, or takes too
+long.
+""".
 -spec call(proxy(), term(), timeout()) -> term().
 call(Proxy, Request, Timeout) ->
     gen_server:call(Proxy, {proxy, Request}, Timeout).
 
+-doc """
+Call a method on the connection of a proxy, and wait 5 seconds for the reply. See `rpc_call/3`.
+""".
 -spec rpc_call(proxy(), dbus_message()) -> term().
 rpc_call(Proxy, Call) ->
     with_conn(Proxy, fun(Conn) -> dbus_rpc:call(Conn, Call) end).
 
+-doc """
+Call a method on the connection of a proxy, and wait `Timeout` milliseconds for the reply.
+
+It is `dbus_rpc:call/3`, and returns the same, on the connection that `get_conn/1` gives. The call
+is made in the process that calls this function: the proxy does not wait for the reply, and goes on
+meanwhile.
+
+It exits, as `get_conn/1` does, if the proxy is not there. **A callback module does not use it on
+its own proxy**, which would wait for itself: it has the connection since `c:init/2`, and uses
+`dbus_rpc:call/3`.
+""".
 -spec rpc_call(proxy(), dbus_message(), timeout()) -> term().
 rpc_call(Proxy, Call, Timeout) ->
     with_conn(Proxy, fun(Conn) -> dbus_rpc:call(Conn, Call, Timeout) end).
 
+-doc """
+The connection that a proxy is on, to send a message with `dbus_connection:send/2` for instance.
+
+It is always the same one for a proxy, which stops when that connection ends. It exits if the proxy
+is not there, or does not answer within 5 seconds.
+""".
 -spec get_conn(proxy()) -> dbus_connection:connection().
 get_conn(Proxy) ->
     gen_server:call(Proxy, get_conn).
 
+-doc """
+Stop a proxy, and not its connection.
+
+The paths that it exported are exported no more. The names and the match rules stay: they are the
+connection's, whoever asked for them. It exits if the proxy is not there.
+""".
 -spec stop(proxy()) -> ok.
 stop(Proxy) ->
     gen_server:stop(Proxy).
@@ -200,6 +290,7 @@ stop(Proxy) ->
 %%%
 %%% gen_server callbacks
 %%%
+-doc false.
 init([CbMod, CbArgs, ConnRef, Outlive]) ->
     Conn = resolve(ConnRef),
     %% Before anything is asked of it: a connection that ends from here on is
@@ -215,6 +306,7 @@ init([CbMod, CbArgs, ConnRef, Outlive]) ->
             {stop, {callback_init, Reason}}
     end.
 
+-doc false.
 handle_call({proxy, Request}, From, State) ->
     CbMod = State#state.cb_mod,
     CbState = State#state.cb_state,
@@ -233,9 +325,11 @@ handle_call(get_conn, _From, State) ->
 handle_call(_Call, _From, State) ->
     {reply, {error, unknown_request}, State}.
 
+-doc false.
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+-doc false.
 handle_info({dbus, Conn, Type, _Serial, Message}, #state{conn = Conn} = State) ->
     %% Whatever the callback does with the message, and if it fails too: anybody can
     %% send descriptors, and a callback module that expects none would leave them
@@ -261,6 +355,7 @@ handle_info(Info, #state{cb_mod = CbMod, cb_state = CbState} = State) ->
             {noreply, State}
     end.
 
+-doc false.
 terminate(_Reason, _State) ->
     ok.
 

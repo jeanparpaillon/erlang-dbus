@@ -51,9 +51,11 @@ package:
 	tools/package.sh
 
 # What HexDocs would show: the public modules alone, and no reference that leads nowhere, in
-# `usage-rules.md' either. The pages are then in `doc/'.
+# `usage-rules.md' either. The pages are then in `doc/'. Then the functions on those pages, which
+# are those of `docs/public-api.md', each with a documentation.
 docs-check:
 	tools/check-docs.sh
+	tools/check-api.escript
 
 # What `docs/specification.md' says is covered of the D-Bus specification: each section has its
 # line, and each test that it names exists.

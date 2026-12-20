@@ -17,6 +17,7 @@ called `dbus_connection:subscribe/1`.
     build/5
 ]).
 
+-doc "An option of a signal: the one connection that is to get it. See `build/5`.".
 -type signal_opt() :: {destination, binary()}.
 
 -export_type([signal_opt/0]).

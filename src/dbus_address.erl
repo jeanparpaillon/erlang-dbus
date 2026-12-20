@@ -1,4 +1,21 @@
 -module(dbus_address).
+-moduledoc """
+Reading the address of a D-Bus server, such as `unix:path=/run/user/1000/bus`.
+
+`dbus:start_link/2` takes an address as it is written, so an application that connects with `m:dbus`
+has no use for this module. It is for who starts a connection with `dbus_connection:start_link/2`,
+which takes what `parse/1` gives:
+
+```erlang
+{ok, Addresses} = dbus_address:parse(<<"unix:path=/tmp/peer">>),
+{ok, Conn} = dbus_connection:start_link(Addresses).
+```
+
+and for who writes an address, with a value that `escape/1` makes fit for it.
+
+Only the syntax is looked at. Whether the transport is one that this library has, and whether its
+options are right, is for the connection to say.
+""".
 
 -include("dbus.hrl").
 
@@ -17,14 +34,17 @@
         C =:= $/ orelse C =:= $. orelse C =:= $*)
 ).
 
--doc "Returns address' scheme".
+-doc false.
 -spec scheme(dbus_address()) -> scheme().
 scheme(Address) ->
     Address#dbus_address.scheme.
 
 -doc """
-Parse a D-Bus address string into a list of `dbus_address()` records.
-At this point, options are not validated against scheme.
+Parse an address, or several separated by `;`, into a list of `#dbus_address{}`.
+
+The options are not checked against the transport. What does not have the form of an address is
+`{error, Reason}`, with a reason for a person to read, and then no address is returned, even if the
+others of the list are well-formed.
 
 The key of an option is an atom when the D-Bus specification names it, as `path` or `host`,
 and a binary otherwise. An address with a key of the second kind cannot be connected to, and
