@@ -39,7 +39,7 @@ under which `dbus` registers the processes it starts. Ask `dbus:get_conn/1` and
 
 | Module | For | Public | Internal |
 |---|---|---|---|
-| `dbus` | Connecting to a bus | `start_link/1`, `start_link/2`, `stop/1`, `get_conn/1`, `get_proxy/1` | |
+| `dbus` | Connecting to a bus | `start_link/1`, `start_link/2`, `stop/1`, `get_conn/1`, `get_proxy/1`, `watch/1` | |
 | `dbus_bus` | Names and match rules | `start_link/2`, `request_name/2`, `request_name/3`, `release_name/2`, `unique_name/1`, `add_match/2`, `remove_match/2` | |
 | `dbus_connection` | Sending, receiving and serving | `start_link/1`, `start_link/2`, `stop/1`, `get_guid/1`, `subscribe/1`, `export/2`, `export/3`, `unexport/2`, `children/2`, `send/2`, `reply/3` | `abandon/2` |
 | `dbus_proxy` | A process on a connection, with a callback module | `start_link/4`, `stop/1`, `call/2`, `call/3`, `rpc_call/2`, `rpc_call/3`, `get_conn/1` | |
@@ -60,10 +60,19 @@ The types that these modules export are public.
 
 ## The options of `dbus:start_link/2`
 
-`{name, Name}`, and `{auth_ctx, Map}` of `dbus_connection:start_link/2`. With a name, an
+`{name, Name}`, `{reconnect, boolean()}`, and `{auth_ctx, Map}` of
+`dbus_connection:start_link/2`. With a name, an
 application has a connection to itself, whoever else in the VM uses `dbus` on the same bus:
 `get_conn/1`, `get_proxy/1` and `stop/1` take the name in place of the address. Without one, an
 address is started once in a VM.
+
+With `{reconnect, true}`, a lost connection is made again however long the bus is away, and the
+supervisor that `start_link/2` returns goes on meanwhile. `get_conn/1` and `get_proxy/1` are then
+`undefined`. The process that called `watch/1`, which returned `{ok, Ref}`, receives
+`{dbus_up, Ref, Conn}` for each connection. The delays between two attempts may change.
+
+A child that an application adds to that supervisor is stopped and started with the connection.
+It returns `ignore` from its start when there is none.
 
 ## The error of a connection that did not start
 

@@ -150,6 +150,8 @@ The layers, bottom up. Each one only knows the one below it.
 7. **Entry point** — `dbus:start_link/1,2` is a `rest_for_one` supervisor
    starting a `dbus_connection` then a `dbus_bus`, both registered under names
    derived from the address (`dbus_session_conn`, `dbus_session_proxy`, …).
+   With `{reconnect, true}`, `dbus_reconnect` is started before them, and makes a lost
+   connection again, with a delay, in place of the supervisor.
    `dbus.app.src` has no `mod`: the application starts nothing by itself, the
    user embeds this supervisor.
 

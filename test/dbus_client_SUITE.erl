@@ -37,6 +37,10 @@ The suite skips rather than fails without a `unix:` session bus.
     stopping_one_bus_leaves_the_other/1,
     two_applications_on_one_bus/1,
     a_name_is_started_once/1,
+    bus_that_comes_back_is_found_again/1,
+    connection_lost_again_and_again_is_made_again/1,
+    waiting_for_a_bus_can_be_stopped/1,
+    first_connection_is_not_waited_for/1,
     one_lost_connection_is_one_restart/1,
     supervised_service_comes_back/1,
     unknown_addresses_leave_the_next_one/1,
@@ -50,6 +54,9 @@ The suite skips rather than fails without a `unix:` session bus.
 
 %% `application': those of `two_applications_on_one_bus/1'.
 -export([start/2, stop/1]).
+
+%% A child that `bus_that_comes_back_is_found_again/1' adds to the supervisor of `dbus'.
+-export([start_dependent/3]).
 
 -define(CALL_TIMEOUT, 5000).
 
@@ -66,6 +73,10 @@ all() ->
         stopping_one_bus_leaves_the_other,
         two_applications_on_one_bus,
         a_name_is_started_once,
+        bus_that_comes_back_is_found_again,
+        connection_lost_again_and_again_is_made_again,
+        waiting_for_a_bus_can_be_stopped,
+        first_connection_is_not_waited_for,
         one_lost_connection_is_one_restart,
         supervised_service_comes_back,
         unknown_addresses_leave_the_next_one,
@@ -192,6 +203,192 @@ a_name_is_started_once(_Config) ->
         ]
     ).
 
+%% The bus is stopped, and started again at the same address once the connection has been
+%% looked for in vain. The supervisor above `dbus' allows no restart: it would have ended.
+%%
+%% ex_dbus adds children to the supervisor of `dbus'. They go and come back with the connection,
+%% after it.
+bus_that_comes_back_is_found_again(Config) ->
+    with_private_bus(Config, fun(Address, Stop, Start) ->
+        {ok, Above} = supervisor:start_link(?MODULE, {reconnect, Address}),
+        [{bus, Sup, _, _}] = supervisor:which_children(Above),
+        {ok, Ref} = dbus:watch(waiting),
+        First = next_connection(Ref),
+        ?assertEqual({First, dbus:get_proxy(waiting)}, instance(waiting)),
+        {registered_name, ConnName} = process_info(First, registered_name),
+        Added = [added_first, added_second],
+        lists:foreach(
+            fun(Id) ->
+                Start1 = {?MODULE, start_dependent, [self(), Id, ConnName]},
+                {ok, _} = supervisor:start_child(Sup, #{id => Id, start => Start1})
+            end,
+            Added
+        ),
+        ?assertEqual([{Id, First} || Id <- Added], next_dependents(Added)),
+        ?assertEqual({ok, primary_owner}, request_own_name(waiting)),
+
+        Monitor = monitor(process, First),
+        Stop(),
+        receive
+            {'DOWN', Monitor, process, First, _} -> ok
+        end,
+        %% The supervisor's own restart, which starts nothing.
+        ?assertEqual([{Id, undefined} || Id <- Added], next_dependents(Added)),
+        ?assertEqual({undefined, undefined}, instance(waiting)),
+        {error, {already_started, Sup}} = dbus:start_link(Address, [{name, waiting}]),
+
+        Start(),
+        Second = next_connection(Ref),
+        ?assertNotEqual(First, Second),
+        ?assertEqual([{Id, Second} || Id <- Added], next_dependents(Added)),
+        ?assertEqual({Second, dbus:get_proxy(waiting)}, instance(waiting)),
+        ?assertEqual({ok, primary_owner}, request_own_name(waiting)),
+        ?assertMatch([{bus, Sup, _, _}], supervisor:which_children(Above)),
+        ok = gen_server:stop(Above)
+    end).
+
+%% The bus is there, and the connection does not last. More losses than the supervisor of `dbus'
+%% allows without the option, and one is that of the proxy of the bus alone: the bus takes one
+%% `Hello' for each connection, so there is a new one.
+connection_lost_again_and_again_is_made_again(_Config) ->
+    {ok, Above} = supervisor:start_link(
+        ?MODULE, {reconnect, iolist_to_binary(os:getenv(?SESSION_VAR))}
+    ),
+    {ok, Ref} = dbus:watch(waiting),
+    Conns = lists:map(
+        fun(Lost) ->
+            Conn = next_connection(Ref),
+            Pid =
+                case Lost of
+                    connection -> Conn;
+                    proxy -> dbus:get_proxy(waiting)
+                end,
+            [killed] = kill_and_wait(Pid, [Pid]),
+            Conn
+        end,
+        [connection, proxy, connection, connection]
+    ),
+    Last = next_connection(Ref),
+    ?assertEqual(5, length(lists:usort([Last | Conns]))),
+    ?assertMatch(<<":", _/binary>>, unique_name(waiting)),
+    ?assertEqual(Last, dbus:get_conn(waiting)),
+    ok = gen_server:stop(Above).
+
+%% Nothing holds the supervisor while the bus is away, and who watches is told.
+waiting_for_a_bus_can_be_stopped(Config) ->
+    with_private_bus(Config, fun(Address, Stop, _Start) ->
+        {ok, _} = dbus:start_link(Address, [{name, waiting}, {reconnect, true}]),
+        {ok, Ref} = dbus:watch(waiting),
+        Conn = next_connection(Ref),
+        Monitor = monitor(process, Conn),
+        Stop(),
+        receive
+            {'DOWN', Monitor, process, Conn, _} -> ok
+        end,
+        ok = dbus:stop(waiting),
+        receive
+            {'DOWN', Ref, process, _, _} -> ok
+        end,
+        ?assertEqual({error, no_reconnect}, dbus:watch(waiting))
+    end).
+
+first_connection_is_not_waited_for(_Config) ->
+    Nowhere = <<"unix:path=/nonexistent/erlang-dbus.sock">>,
+    Trap = process_flag(trap_exit, true),
+    Start = fun(Reconnect) ->
+        {error, {shutdown, {failed_to_start_child, dbus_connection, Reason}}} =
+            dbus:start_link(Nowhere, [{name, waiting}, {reconnect, Reconnect}]),
+        Reason
+    end,
+    ?assertEqual(Start(false), Start(true)),
+    process_flag(trap_exit, Trap),
+    {ok, _} = dbus:start_link(session, [{name, waiting}, {reconnect, false}]),
+    ?assertEqual({error, no_reconnect}, dbus:watch(waiting)),
+    ok = dbus:stop(waiting).
+
+next_connection(Ref) ->
+    receive
+        {dbus_up, Ref, Conn} -> Conn
+    end.
+
+%% It is called in the supervisor.
+start_dependent(Test, Id, ConnName) ->
+    Conn = whereis(ConnName),
+    Test ! {dependent, {Id, Conn}},
+    case Conn of
+        undefined ->
+            ignore;
+        _ ->
+            {ok, spawn_link(fun() -> receive
+                after infinity -> ok
+                end end)}
+    end.
+
+%% As many as there are, in the order they were started.
+next_dependents(Added) ->
+    [
+        receive
+            {dependent, Start} -> Start
+        end
+     || _ <- Added
+    ].
+
+%% A bus of the case's own, that it can stop, and start again at the same address. The path of a
+%% socket has 107 bytes at most, which the directory of a case may have already.
+with_private_bus(Config, Fun) ->
+    Exe = os:find_executable("dbus-daemon"),
+    case Exe of
+        false ->
+            {skip, "dbus-daemon not found in PATH"};
+        _ ->
+            Socket = "/tmp/erlang-dbus-" ++ os:getpid() ++ ".sock",
+            File = filename:join(?config(priv_dir, Config), "private-bus.conf"),
+            ok = file:write_file(File, private_bus_config(Socket)),
+            Start = fun() -> put(private_bus, start_daemon(Exe, File)) end,
+            Stop = fun() -> stop_daemon(erase(private_bus)) end,
+            Start(),
+            try
+                Fun(iolist_to_binary(["unix:path=", Socket]), Stop, Start),
+                ok
+            after
+                Stop(),
+                file:delete(Socket)
+            end
+    end.
+
+%% It listens once it has printed its address.
+start_daemon(Exe, File) ->
+    Port = open_port({spawn_executable, Exe}, [
+        {args, ["--config-file=" ++ File, "--print-address", "--nofork"]},
+        binary,
+        exit_status,
+        stderr_to_stdout,
+        {line, 4096}
+    ]),
+    {os_pid, OsPid} = erlang:port_info(Port, os_pid),
+    receive
+        {Port, {data, {eol, <<"unix:", _/binary>>}}} -> {Port, OsPid}
+    end.
+
+stop_daemon(undefined) ->
+    ok;
+stop_daemon({Port, OsPid}) ->
+    _ = os:cmd("kill " ++ integer_to_list(OsPid)),
+    receive
+        {Port, {exit_status, _}} -> ok
+    end.
+
+private_bus_config(Socket) ->
+    [
+        "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n",
+        " \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n",
+        "<busconfig><type>session</type><listen>unix:path=",
+        Socket,
+        "</listen><apparmor mode=\"disabled\"/><policy context=\"default\">",
+        "<allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/>",
+        "<allow own=\"*\"/></policy></busconfig>\n"
+    ].
+
 %% The supervisor of `dbus' allows one restart in 5 seconds. A bus proxy that
 %% stopped by itself with its connection could be counted as a second one, and the
 %% bus be lost for good, if the supervisor heard of it first. That order is the
@@ -301,6 +498,14 @@ no_bus_gives_the_reason(_Config) ->
         Error
     ).
 
+%% No restart is allowed.
+init({reconnect, Address}) ->
+    Bus = #{
+        id => bus,
+        type => supervisor,
+        start => {dbus, start_link, [Address, [{name, waiting}, {reconnect, true}]]}
+    },
+    {ok, {#{intensity => 0}, [Bus]}};
 init({application, App}) ->
     Bus = #{
         id => bus,

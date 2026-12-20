@@ -20,6 +20,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   bus, for `m:dbus_bus`. Either may be `undefined` or `restarting`. Ask each time, and do not keep the pid.
 - A lost connection takes its exports, names and match rules with it, and stops each `m:dbus_proxy`. Make them in
   `init/2`, look the connection up in `start_link`, and allow the supervisor several restarts.
+- To outlive a bus that is restarted, give `{reconnect, true}` to `dbus:start_link/2`, and call `dbus:watch/1` from
+  a process that makes names, exports and match rules each time it receives `{dbus_up, Ref, Conn}`.
 
 ## Values
 

@@ -111,6 +111,24 @@ Conn = dbus:get_conn(my_app),
 BusProxy = dbus:get_proxy(my_app).
 ```
 
+## When the bus goes away
+
+A lost connection is made again at once. If the bus is not back by then, the supervisor that
+`dbus:start_link/1,2` started stops, and the one above it has to deal with that. With
+`{reconnect, true}`, it goes on and waits for the bus, however long that takes:
+
+```erlang
+dbus:start_link(system, [{name, my_app}, {reconnect, true}]),
+{ok, Ref} = dbus:watch(my_app),
+receive
+    {dbus_up, Ref, Conn} -> Conn  % now, and again for each new connection
+end.
+```
+
+`dbus:get_conn/1` is `undefined` while the bus is away. The names, exports and match rules of a
+connection end with it: the process that watches makes them again when it receives `dbus_up`. The
+first connection is not waited for: without a bus, `dbus:start_link/2` is still an error.
+
 It has a connection to itself. Names, exports and match rules are not shared with the others on
 the same bus, and `dbus:stop(my_app)` leaves theirs alone.
 

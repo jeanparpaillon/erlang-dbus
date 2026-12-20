@@ -419,6 +419,7 @@ exceptions() ->
         {dbus, [{start_link, 1}], "called by the supervisors, from a child specification"},
         {dbus, [{start_link, 2}], "start_link/1, with options that are not needed here"},
         {dbus, [{stop, 1}], "the supervisors stop it"},
+        {dbus, [{watch, 1}], "for the option reconnect, that is not needed here"},
         {dbus_bus, [{start_link, 2}], "dbus starts it"},
         {dbus_bus, [{request_name, 2}], "request_name/3, without options"},
         {dbus_bus, [{release_name, 2}], "the name goes with the connection"},

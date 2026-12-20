@@ -27,6 +27,7 @@ Conn = dbus:get_conn(my_app).
     start_link/2,
     get_conn/1,
     get_proxy/1,
+    watch/1,
     stop/1
 ]).
 
@@ -43,6 +44,7 @@ Conn = dbus:get_conn(my_app).
 
 -type option() ::
     {name, atom()}
+    | {reconnect, boolean()}
     | dbus_connection:option().
 
 -type child_id() ::
@@ -62,7 +64,15 @@ The options:
 - `{name, Name}`: an atom, which `get_conn/1`, `get_proxy/1` and `stop/1` then take in place of
   the address. Two names are two connections, to the same bus or not: each has its own unique
   name, bus names, exports and match rules, and ends without the other.
+- `{reconnect, true}`: a connection that is lost is made again however long the bus takes to
+  come back. `false` is the default: the supervisor starts it again at once, and stops if the
+  bus is not there, which the supervisor above then has to deal with.
 - those of `dbus_connection:start_link/2`.
+
+With `{reconnect, true}`, the bus is asked again after 100 ms, then after twice as long each
+time, up to 10 seconds, without a last time. There is no connection meanwhile: `get_conn/1` and
+`get_proxy/1` give `undefined`. `watch/1` says when there is one. The first connection is not
+waited for: an address where there is no bus is an error here, with or without the option.
 
 Without a name, the address is what is started, and a second start of it in the same VM is
 `{error, {already_started, Pid}}`. So is a second start with the same name, whatever its
@@ -84,19 +94,21 @@ seconds, or 10 when it is reached over TCP. Then the next address is tried.
 start_link(Address, Options) ->
     case instance(Address, Options) of
         {ok, Instance} ->
-            start_instance(Instance, Address, proplists:delete(name, Options));
+            start_instance(Instance, Address, Options);
         {error, Reason} ->
             {error, Reason}
     end.
 
-start_instance(Instance, Address, ConnOpts) ->
+start_instance(Instance, Address, Options) ->
     case dbus_address:parse(resolve_address(Address)) of
         {ok, Addresses} ->
             Args = #{
                 addresses => Addresses,
                 conn_ref => conn_ref(Instance),
                 proxy_ref => proxy_ref(Instance),
-                conn_opts => ConnOpts
+                wait_ref => wait_ref(Instance),
+                reconnect => proplists:get_value(reconnect, Options, false),
+                conn_opts => proplists:delete(reconnect, proplists:delete(name, Options))
             },
             supervisor:start_link({local, sup_ref(Instance)}, ?MODULE, Args);
         {error, Reason} ->
@@ -110,7 +122,8 @@ else the address.
 It is not always a pid:
 
 - `undefined`: there is none. `start_link/1,2` was not called for this instance,
-  or the supervisor it started has stopped.
+  or the supervisor it started has stopped. Or, with the option `{reconnect, true}`,
+  the bus is away, and `watch/1` says when it is back.
 - `restarting`: the connection ended, and the attempt to make it again failed.
   The supervisor is about to try once more, or to give up.
 
@@ -135,6 +148,49 @@ get_proxy(Instance) ->
     get_children(Instance, dbus_bus).
 
 -doc """
+Have the calling process told of each connection that `start_link/2` makes, with the option
+`{reconnect, true}`.
+
+It receives `{dbus_up, Ref, Conn}` when there is a connection: at once if there is one now, and
+then each time that it was lost and is made again. `get_proxy/1` gives the proxy of the bus from
+then on. A connection has none of the names, exports and match rules of the one before, so this
+is where a process makes them, each time:
+
+```erlang
+init([]) ->
+    {ok, Ref} = dbus:watch(my_app),
+    {ok, Ref}.
+
+handle_info({dbus_up, Ref, Conn}, Ref) ->
+    ok = dbus_connection:export(Conn, <<"/com/example/Greeter">>),
+    {ok, primary_owner} = dbus_bus:request_name(dbus:get_proxy(my_app), <<"com.example.Greeter">>),
+    {noreply, Ref};
+```
+
+Such a process goes on while the bus is away. One that stops with its connection, as a
+`m:dbus_proxy` does, is for a process like this one to start: a supervisor that starts it again
+without a connection gives up after a few times.
+
+A connection that ends is not told of: monitor `Conn`. It may have ended by the time the message
+is read, and then another message follows.
+
+`Ref` is a monitor. `{'DOWN', Ref, process, _, _}` says that no other message will come: the
+instance was stopped, as by `stop/1`.
+
+`{error, no_reconnect}` is for an instance without the option, or that is not started.
+""".
+-spec watch(instance()) -> {ok, reference()} | {error, no_reconnect}.
+watch(Instance) ->
+    case whereis(wait_ref(Instance)) of
+        undefined ->
+            {error, no_reconnect};
+        Pid ->
+            Ref = monitor(process, Pid),
+            ok = dbus_reconnect:watch(Pid, Ref),
+            {ok, Ref}
+    end.
+
+-doc """
 Close the connection that `start_link/1,2` made. `Instance` is the name it was given,
 or else the address. The connections of the other instances go on.
 """.
@@ -146,7 +202,29 @@ stop(Instance) ->
 %%%
 %%% gen_server callbacks
 %%%
-init(#{
+init(#{reconnect := true, wait_ref := WaitRef} = Args) ->
+    Permits = dbus_reconnect:permits(),
+    Wait = #{
+        id => dbus_reconnect,
+        start => {dbus_reconnect, start_link, [WaitRef, self(), Permits]}
+    },
+    Children = [
+        Child#{start := {dbus_reconnect, start_child, [Id, Permits, Start]}}
+     || #{id := Id, start := Start} = Child <- children(Args)
+    ],
+    %% A loss of the connection counts for one restart or two, though nothing is started then.
+    %% The delays of `dbus_reconnect' keep them under this.
+    {ok, {#{strategy => rest_for_one, intensity => 20, period => 5}, [Wait | Children]}};
+init(#{reconnect := false} = Args) ->
+    % Use a rest_for_one strategy so that if the connection process crashes,
+    % the bus proxy process is also restarted.
+    SupFlags = #{strategy => rest_for_one},
+    {ok, {SupFlags, children(Args)}}.
+
+%%%
+%%% Priv
+%%%
+children(#{
     conn_ref := ConnRef,
     proxy_ref := ProxyRef,
     addresses := Addresses,
@@ -155,7 +233,7 @@ init(#{
     %% Registration takes the `{local, Name}' form; the refs themselves are
     %% plain names, because that is what `gen_server:call/2' accepts.
     ConnOpts1 = [{server_ref, {local, ConnRef}} | ConnOpts],
-    Children = [
+    [
         #{
             id => dbus_connection,
             start => {dbus_connection, start_link, [Addresses, ConnOpts1]}
@@ -169,15 +247,8 @@ init(#{
                     dbus_bus, [], ConnRef, [{server_ref, {local, ProxyRef}}, outlive_connection]
                 ]}
         }
-    ],
-    % Use a rest_for_one strategy so that if the connection process crashes,
-    % the bus proxy process is also restarted.
-    SupFlags = #{strategy => rest_for_one},
-    {ok, {SupFlags, Children}}.
+    ].
 
-%%%
-%%% Priv
-%%%
 -spec instance(address(), [option()]) -> {ok, instance()} | {error, {bad_name, term()}}.
 instance(Address, Options) ->
     case lists:keyfind(name, 1, Options) of
@@ -209,6 +280,9 @@ proxy_ref(Instance) ->
 
 conn_ref(Instance) ->
     derive_name(Instance, <<"_conn">>).
+
+wait_ref(Instance) ->
+    derive_name(Instance, <<"_wait">>).
 
 -spec resolve_address(address()) -> binary().
 resolve_address(system) ->
@@ -322,6 +396,9 @@ no_bus_started_test() ->
 no_bus_started_under_a_name_test() ->
     ?assertEqual(undefined, get_conn(never_started)),
     ?assertEqual(undefined, get_proxy(never_started)).
+
+no_bus_to_watch_test() ->
+    ?assertEqual({error, no_reconnect}, watch(never_started)).
 
 %% Refused before anything is started: no bus is needed to say so.
 name_that_is_refused_test_() ->
