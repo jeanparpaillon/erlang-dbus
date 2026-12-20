@@ -41,6 +41,7 @@ The suite skips rather than fails without a `unix:` session bus, the group
     short_struct_is_received/1,
     array_of_dicts_is_received/1,
     nested_mix_is_received/1,
+    bytes_are_received/1,
     special_doubles_are_received/1,
     shapes_are_sent/1,
     integer_ends_are_sent/1,
@@ -66,7 +67,8 @@ groups() ->
         {received, [], [
             short_struct_is_received,
             array_of_dicts_is_received,
-            nested_mix_is_received
+            nested_mix_is_received,
+            bytes_are_received
         ]},
         {received_from_libdbus, [], [
             special_doubles_are_received
@@ -129,6 +131,9 @@ array_of_dicts_is_received(Config) ->
 
 nested_mix_is_received(Config) ->
     receives(Config, nested_mix()).
+
+bytes_are_received(Config) ->
+    receives(Config, bytes()).
 
 receives(Config, #{busctl := Args, decoded := Decoded}) ->
     {Conn, _Bus} = ?config(receiver, Config),
@@ -194,7 +199,7 @@ shapes_are_sent(Config) ->
         fun(#{types := Types, args := Args, decoded := Decoded}) ->
             sends(Config, Types, Args, Decoded)
         end,
-        [short_struct(), array_of_dicts(), nested_mix()]
+        [short_struct(), array_of_dicts(), nested_mix(), bytes()]
     ),
     still_connected(Config).
 
@@ -223,7 +228,7 @@ special_doubles_are_sent(Config) ->
     ),
     still_connected(Config).
 
-%% The value alone would not do: an array of bytes decodes too. The type is what a
+%% The value alone would not do: an array of bytes is a binary too. The type is what a
 %% peer goes by.
 bare_string_in_a_variant_is_sent(Config) ->
     {Receiver, _Bus} = ?config(receiver, Config),
@@ -291,6 +296,15 @@ nested_mix() ->
         decoded => {
             #{<<"k">> => {7, #{<<"list">> => [<<"a">>, <<"b">>], <<"count">> => -3}}}, -1
         }
+    }.
+
+%% No text, so that they are not taken for a string.
+bytes() ->
+    #{
+        types => [{array, byte}, {dict, string, variant}],
+        args => [<<0, 255>>, #{<<"k">> => #dbus_variant{type = {array, byte}, value = <<254, 1>>}}],
+        busctl => ["aya{sv}", "2", "0", "255", "1", "k", "ay", "2", "254", "1"],
+        decoded => {<<0, 255>>, #{<<"k">> => <<254, 1>>}}
     }.
 
 %%%

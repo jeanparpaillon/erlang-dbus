@@ -893,7 +893,7 @@ Every clause here is an asymmetry between the two directions, read off
 `dbus_marshaller':
 
 - the string-like types accept atoms and iolists, and return binaries;
-- a byte array accepts a binary, and returns a list of bytes;
+- a byte array accepts a list of bytes, and returns a binary;
 - a struct accepts a list or a tuple, and returns a tuple;
 - a dict accepts a map, a proplist or a legacy `dict:dict()', and returns a map,
   so duplicate keys collapse;
@@ -909,7 +909,9 @@ canon(signature, V) ->
 canon(double, V) when is_integer(V) ->
     float(V);
 canon({array, byte}, V) when is_binary(V) ->
-    binary_to_list(V);
+    V;
+canon({array, byte}, V) when is_list(V) ->
+    list_to_binary([canon(byte, E) || E <- V]);
 canon({array, SubType}, V) when is_list(V) ->
     [canon(SubType, E) || E <- V];
 canon({struct, SubTypes}, V) when is_tuple(V) ->

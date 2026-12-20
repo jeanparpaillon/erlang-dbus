@@ -178,6 +178,9 @@
 	  #dbus_variant{type = {array, string}, value = List}, and text is
 	  written as a binary. Without it the list is refused, where 1.0.0-rc.1
 	  joined it into a string, and [<<"a">>, <<"b">>] was sent as ab (#118)
+	- An array of bytes is received as a binary, <<1, 2>>, at any depth, where
+	  it was a list, [1, 2]. In a variant, dbus_message:get_typed_args/1
+	  tells it from a string (#148)
 	- The file descriptors of a reply whose caller had ended stayed open (#117)
 	- sasl and xmerl are no longer started with dbus, which uses neither:
 	  an application that does lists them itself (#107)

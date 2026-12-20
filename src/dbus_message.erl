@@ -79,6 +79,10 @@ the `SIGNATURE` header field says which.
 
 A `double` is a float, or one of the atoms `nan`, `infinity` and `neg_infinity`, which
 Erlang has no float for. The sign and the payload of a NaN are not kept.
+
+An array of bytes is a binary, where any other array is a list. Like a string, it keeps the
+bytes of the whole message in memory for as long as it lives: `binary:copy/1` is for a
+process that keeps a small part of a large message.
 """.
 -spec get_args(dbus_message()) -> [term()].
 get_args(#dbus_message{body_sig = undefined, body = Body} = Message) ->
@@ -102,13 +106,14 @@ The arguments of a message, as `get_args/1` gives them, with the type of each
 variant.
 
 A variant says its type on the wire, and decodes to its bare value: an `int32` 5
-and a `uint32` 5 are both `5`, a string and an object path are both a binary, and
-the signature of the message says `v`. Here each variant, at any depth, is the
+and a `uint32` 5 are both `5`, a string, an object path and an array of bytes are all
+a binary, and the signature of the message says `v`. Here each variant, at any depth, is the
 `#dbus_variant{type, value}` a builder takes.
 
 | Message | `get_args/1` | `get_typed_args/1` |
 |---|---|---|
 | decoded, `v` holding an `int32` | `[5]` | `[#dbus_variant{type = int32, value = 5}]` |
+| decoded, `v` holding an `ay` | `[<<1>>]` | `[#dbus_variant{type = {array, byte}, value = <<1>>}]` |
 | decoded, `a{sv}` | `[#{<<"k">> => 5}]` | `[#{<<"k">> => #dbus_variant{type = int32, value = 5}}]` |
 | decoded, `su` | `[<<"a">>, 5]` | the same |
 | built, with a builder | the list given to the builder | that list |
@@ -391,6 +396,9 @@ typed_args_tell_the_types_of_one_value_test() ->
     ?assertEqual(?INT32(5), Typed(int32, 5)),
     ?assertEqual(#dbus_variant{type = uint32, value = 5}, Typed(uint32, 5)),
     ?assertEqual(#dbus_variant{type = string, value = <<"/a">>}, Typed(string, <<"/a">>)),
+    ?assertEqual(
+        #dbus_variant{type = {array, byte}, value = <<"/a">>}, Typed({array, byte}, <<"/a">>)
+    ),
     ?assertEqual(#dbus_variant{type = object_path, value = <<"/a">>}, Typed(object_path, <<"/a">>)).
 
 %% One per container that can hold a variant, the variant itself first.

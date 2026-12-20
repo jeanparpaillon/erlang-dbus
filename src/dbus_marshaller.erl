@@ -1339,6 +1339,13 @@ unmarshal_struct([SubType | S], Data, Acc, Pos, Endian, Variants, Depth) ->
 
 unmarshal_array(_SubType, Length, _Data, _Pos, _, _, _) when Length > ?MAX_ARRAY_LENGTH ->
     error({array_too_long, Length});
+%% Bytes are what a large message most often holds: they are a part of it, and not a list of
+%% integers, each 16 times the size of what it says.
+unmarshal_array(byte, Length, Data, Pos, _Endian, _Variants, _Depth) ->
+    case Data of
+        <<Bytes:Length/binary, Rest/binary>> -> {ok, Bytes, Rest, Pos + Length};
+        _ -> more
+    end;
 unmarshal_array(SubType, Length, Data, Pos, Endian, Variants, Depth) ->
     Pad = pad(padding(SubType), Pos),
     case byte_size(Data) < Pad / 8 of
@@ -1923,6 +1930,30 @@ every_cut_is_more_test_() ->
 %% `aa{sv}', laid out by hand from "Marshalling containers": a dict is aligned to
 %% 4 by its length word and its entries to 8. The padding between the two is in
 %% the length of the outer array, and not in that of the dict.
+received_bytes_test_() ->
+    Bytes = {array, byte},
+    %% The key of the dict, and the padding before its value.
+    Dict = fun(U) -> [U(13), <<0:32>>, U(1), "k", 0, <<0:16>>, U(1), 9] end,
+    Cases = [
+        {[Bytes], fun(U) -> [U(2), 1, 255] end, {<<1, 255>>}},
+        {[Bytes], fun(U) -> [U(0)] end, {<<>>}},
+        {[Bytes, byte], fun(U) -> [U(1), 1, 2] end, {<<1>>, 2}},
+        {[{array, Bytes}], fun(U) -> [U(13), U(1), 1, <<0:24>>, U(1), 2] end, {[<<1>>, <<2>>]}},
+        {[{struct, [Bytes]}], fun(U) -> [U(1), 1] end, {{<<1>>}}},
+        {[{dict, string, Bytes}], Dict, {#{<<"k">> => <<9>>}}},
+        {[variant], fun(U) -> [2, "ay", 0, U(1), 9] end, {<<9>>}}
+    ],
+    Orders = [
+        {$l, fun(N) -> <<N:32/little>> end},
+        {$B, fun(N) -> <<N:32/big>> end}
+    ],
+    [
+        ?_assertMatch(
+            {ok, Values, <<>>, _}, unmarshal_tuple(Types, iolist_to_binary(Write(UInt32)), Endian)
+        )
+     || {Types, Write, Values} <- Cases, {Endian, UInt32} <- Orders
+    ].
+
 array_of_dicts_test_() ->
     Type = {array, {dict, string, variant}},
     Seven = #{<<"a">> => #dbus_variant{type = byte, value = 7}},
@@ -3094,7 +3125,7 @@ glib_messages() ->
                 "612e620000000000080167000464626f670000000000000003017300000000014300000000000000"
                 "3ff800000000000000000001000000042f612f620005617b73767d00"
             >>},
-        {<<"yaxay">>, {1, [-1, 2], [3, 4, 5]},
+        {<<"yaxay">>, {1, [-1, 2], <<3, 4, 5>>},
             <<
                 "6c0401011f000000010000003a00000001016f00020000002f610000000000000201730003000000"
                 "612e6200000000000801670005796178617900000000000003017300010000004300000000000000"

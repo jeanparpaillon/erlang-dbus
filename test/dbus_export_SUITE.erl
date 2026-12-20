@@ -44,6 +44,7 @@ The suite skips rather than fails without a `unix:` session bus.
     built_return_reaches_the_caller/1,
     built_error_reaches_the_caller/1,
     large_string_comes_in_time/1,
+    large_bytes_come_in_time/1,
     args_are_a_list/1,
     call_reaches_the_exporting_process/1,
     unknown_path_gets_unknown_object/1,
@@ -86,6 +87,7 @@ all() ->
         built_return_reaches_the_caller,
         built_error_reaches_the_caller,
         large_string_comes_in_time,
+        large_bytes_come_in_time,
         args_are_a_list,
         call_reaches_the_exporting_process,
         unknown_path_gets_unknown_object,
@@ -178,18 +180,20 @@ built_error_reaches_the_caller(Config) ->
 %% `dbus_rpc:call/2' waits 5 seconds. The time to receive a message grew with the square of
 %% its size, and one of 32 MiB took half a minute. It takes a fraction of a second, so that
 %% this says nothing of how fast the machine is.
-%%
-%% The sizes are compared and not the strings, which would be printed.
 large_string_comes_in_time(Config) ->
-    Size = 32 * 1024 * 1024,
-    serve(Config, fun(Call) ->
-        dbus_method_return:build(Call, [string], [binary:copy(<<"a">>, Size)])
-    end),
+    comes_in_time(Config, string, binary:copy(<<"a">>, 32 * 1024 * 1024)).
+
+%% Each byte was decoded on its own: these took 9 seconds.
+large_bytes_come_in_time(Config) ->
+    comes_in_time(Config, {array, byte}, binary:copy(<<0, 255>>, 8 * 1024 * 1024)).
+
+%% Not with `?assertEqual', which would print them.
+comes_in_time(Config, Type, Value) ->
+    serve(Config, fun(Call) -> dbus_method_return:build(Call, [Type], [Value]) end),
     {Conn, _Bus} = ?config(caller, Config),
     Call = dbus_method_call:build(<<"Read">>, ?PATH, [], [{destination, ?config(name, Config)}]),
-    {ok, String} = dbus_rpc:call(Conn, Call),
-    ?assertEqual(Size, byte_size(String)),
-    ?assert(String =:= binary:copy(<<"a">>, Size)).
+    {ok, Received} = dbus_rpc:call(Conn, Call),
+    ?assert(Received =:= Value).
 
 %% Two strings, then one structure of two strings: the same body once decoded,
 %% and the signature the bus forwarded is all that tells the serving process

@@ -32,7 +32,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
 - Types and arguments are two lists of the same length, even for one: `{[string], [<<"a">>]}`.
 - State the type of a variant: `#dbus_variant{type = uint32, value = 1}`. Without it, a binary is sent as a string,
   an integer with the type its size suggests, and a map or a list is refused, `"text"` included. Bytes need
-  `{array, byte}`. A received variant is its bare value; `dbus_message:get_typed_args/1` keeps the type.
+  `{array, byte}`. Received bytes are a binary, where any other array is a list. A received variant is its bare
+  value; `dbus_message:get_typed_args/1` keeps the type, and tells bytes from a string.
 - A `double` is a float, or the atom `nan`, `infinity` or `neg_infinity`: check before any arithmetic. In a variant,
   a bare `nan` is sent as a string: write `#dbus_variant{type = double, value = nan}`. To send back a variant that
   was received, take it from `dbus_message:get_typed_args/1`, not from `get_args/1`.

@@ -110,6 +110,12 @@ Erlang has no float for. A message gives them, and a builder takes them where th
 is stated: a bare atom in a variant is a string. The sign and the payload of a NaN are
 not kept.
 
+## The value of an array of bytes
+
+A binary, at any depth, where any other array is a list. A builder takes a binary or a list of
+bytes, where the type is stated: a bare binary in a variant is a string.
+`dbus_message:get_typed_args/1` tells one from the other in a variant that was received.
+
 ## `dbus.hrl`
 
 | | Public |
