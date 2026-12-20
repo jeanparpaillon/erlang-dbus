@@ -111,6 +111,12 @@ From `docs/janitoring.md`, §2.6 and §5.
   what it was for, through `unmarshal_data/1` or `send/2` and not only the function itself.
 - **The array of the header fields is cut out at its length**: an item cannot go past it, and
   `array_overrun` is for a body.
+- **The text of a header field that has a rule is checked by the rule alone**
+  (`dbus_valid:has_rule/1`), sent or received. A rule added to `dbus_valid:field/1` allows only
+  what "Valid Strings" allows, and a field without one is still checked as a value.
+- **`valid_fields/3` failing is no error**: the header is read again by the code that says why.
+  A fault there makes every header read twice, and no answer changes: the test is
+  `valid_header_is_read_once_test_`.
 
 ## Order and checks
 

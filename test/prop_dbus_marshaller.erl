@@ -32,7 +32,9 @@ The laws, in the order they are stated below:
 14. a message with a name that breaks one rule is refused, and the error says
    which field has it;
 15. an array of numbers, which is read and written in one pass, is the bytes that its
-   items make one after the other, in either byte order and wherever it starts.
+   items make one after the other, in either byte order and wherever it starts;
+16. a text that is not valid is refused in a header field of an unknown code too, which no
+   rule of "Header Fields" says anything of.
 
 3 to 6 are the reason this is not just a round-trip suite: a padding rule that
 is wrong symmetrically on both sides satisfies law 2 and fails them. Laws 4 and
@@ -74,7 +76,8 @@ and every 8 lowered, is caught.
     prop_integer_range/0,
     prop_typed_args_rebuild/0,
     prop_invalid_text_refused/0,
-    prop_invalid_name_refused/0
+    prop_invalid_name_refused/0,
+    prop_invalid_text_of_unknown_field_refused/0
 ]).
 
 %% The ten types the specification gives a fixed width, in the order of its
@@ -622,6 +625,42 @@ prop_invalid_name_refused() ->
                 _Bin -> false
             catch
                 error:{bad_header_field, Code} -> true
+            end
+        end
+    ).
+
+%%%
+%%% 16. The text of a field that no rule is for
+%%%
+
+%% The text of a field of "Header Fields" is checked with the rule of that field, and
+%% written as it is. A field of another code has no rule: its text is checked as a value
+%% of a body is, or the bus closes the connection of whoever sends it. The field is
+%% anywhere among the others.
+prop_invalid_text_of_unknown_field_refused() ->
+    ?FORALL(
+        {{#dbus_message{header = Header} = Message, _Decoded}, Code, {Type, Value}, At},
+        {
+            dbus_marshaller_gen:message(),
+            integer(?FIELD_UNIX_FDS + 1, 255),
+            union([
+                {string, dbus_marshaller_gen:invalid_string()},
+                {object_path, dbus_marshaller_gen:invalid_object_path()},
+                {signature, dbus_marshaller_gen:invalid_signature()}
+            ]),
+            non_neg_integer()
+        },
+        begin
+            Others = lists:keydelete(Code, 1, Header#dbus_header.fields),
+            {Before, After} = lists:split(At rem (length(Others) + 1), Others),
+            Field = {Code, #dbus_variant{type = Type, value = Value}},
+            Bad = Message#dbus_message{
+                header = Header#dbus_header{fields = Before ++ [Field] ++ After}
+            },
+            try dbus_marshaller:marshal_message(Bad) of
+                _Bin -> false
+            catch
+                error:{marshaling, Type, Value} -> true
             end
         end
     ).

@@ -54,9 +54,13 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     signature_bytes/1
 ]).
 
--define(HEADER_SIGNATURE, [
-    byte, byte, byte, byte, uint32, uint32, {array, {struct, [byte, variant]}}
-]).
+%% What a header starts with: its endianness, the type of the message, its flags, the
+%% version of the protocol, the length of the body and the serial. The fields come next,
+%% an array of `(yv)' whose length is at 12 and whose first item is at
+%% `?FIXED_HEADER_SIZE', a multiple of 8 as the alignment of a struct wants.
+-define(HEADER_SIGNATURE, [byte, byte, byte, byte, uint32, uint32]).
+-define(HEADER_FIELDS_TYPE, {array, {struct, [byte, variant]}}).
+-define(HEADER_FIELDS_LENGTH, 12).
 
 %% The limits the specification's "Valid Signatures" section puts on the
 %% signature language. The length is not a decorative one: a signature is
@@ -425,22 +429,70 @@ whole_message(#dbus_header{size = BodySize} = Header, Body) ->
         _Size -> iolist_to_binary([HeaderBin, Body])
     end.
 
+%% The header of `sent_header/1', with the two fields that are written here.
 -spec marshal_header(dbus_header()) -> binary().
-marshal_header(#dbus_header{} = Header) ->
-    HeaderFields = [
+marshal_header(#dbus_header{fields = Fields} = Header) ->
+    Start = [
         Header#dbus_header.endian,
         Header#dbus_header.type,
         Header#dbus_header.flags,
         Header#dbus_header.version,
         Header#dbus_header.size,
-        Header#dbus_header.serial,
-        Header#dbus_header.fields
+        Header#dbus_header.serial
     ],
-    {Value, Pos} = marshal_list(?HEADER_SIGNATURE, HeaderFields),
-    case pad(8, Pos) of
-        0 -> iolist_to_binary(Value);
-        Pad -> iolist_to_binary([Value, <<0:Pad>>])
+    {Value, ?HEADER_FIELDS_LENGTH} = marshal_list(?HEADER_SIGNATURE, Start),
+    {Items, Pos} = marshal_header_fields(Fields, ?FIXED_HEADER_SIZE, []),
+    Length = Pos - ?FIXED_HEADER_SIZE,
+    case Length > ?MAX_ARRAY_LENGTH of
+        true -> error({marshaling, ?HEADER_FIELDS_TYPE, Fields});
+        false -> ok
+    end,
+    Pad = pad(8, Pos),
+    iolist_to_binary([Value, <<Length:32/little>>, Items, <<0:Pad>>]).
+
+%% The array of the fields, item after item: what `marshal/3' writes for `a(yv)', by
+%% another way.
+%%
+%% It is not written by `marshal/3' because of what a field holds. `dbus_valid:header/2'
+%% has checked the text of each field that it has a rule for, with a rule that allows
+%% less than "Valid Strings" does, and `marshal_basic/3' would check that text again. For
+%% a signal with one string, that and the way through an array, a struct and a variant
+%% were a third of the time `marshal_message/1' takes.
+marshal_header_fields([], Pos, Res) ->
+    {Res, Pos};
+marshal_header_fields([{Code, Variant} | Fields], Pos, Res) ->
+    Pad = pad(8, Pos),
+    {Code1, Pos1} = marshal_basic(byte, Code, Pos + Pad div 8),
+    {Value, Pos2} = marshal_header_field(Code, Variant, Pos1),
+    marshal_header_fields(Fields, Pos2, [Res, <<0:Pad>>, Code1, Value]).
+
+%% The text of a field is written as it is when a rule says what it is: the rule has
+%% been applied, or the field is the `SIGNATURE' that `marshal_signature/1' made. A field
+%% of a code that nobody knows has no rule, and may hold anything: it is checked as any
+%% value is. Got wrong, a string that is not valid is sent, and the bus closes the
+%% connection.
+marshal_header_field(Code, #dbus_variant{type = Type, value = Value} = Variant, Pos) ->
+    case header_text(Type) andalso dbus_valid:has_rule(Code) of
+        true ->
+            %% The signature of the variant takes three bytes: its length, the code of
+            %% the type, and a nul.
+            {Text, Pos1} = marshal_string(text_length(Type), Value, Pos + 3),
+            {[1, text_code(Type), 0, Text], Pos1};
+        false ->
+            %% In an array and in a struct: two containers.
+            marshal(variant, Variant, Pos, 2)
     end.
+
+header_text(Type) ->
+    Type =:= string orelse Type =:= object_path orelse Type =:= signature.
+
+text_code(string) -> $s;
+text_code(object_path) -> $o;
+text_code(signature) -> $g.
+
+%% The type of the length of a text: "Summary of types".
+text_length(signature) -> byte;
+text_length(_StringOrPath) -> uint32.
 
 marshal_list([], [], Pos, Res) ->
     {Res, Pos};
@@ -968,28 +1020,86 @@ total_size(#dbus_header{size = Size}, Len) ->
 %% The fields are cut out with their length word, which is where their array
 %% starts: at 12, the position their alignment is counted from.
 unmarshal_header_fields(Bin, Len, #dbus_header{endian = Endian, size = Size} = Header) ->
-    ArraySize = 4 + Len,
     Pad = pad(8, ?FIXED_HEADER_SIZE + Len),
     case Bin of
-        <<_:12/binary, Array:ArraySize/binary, 0:Pad, Body:Size/binary, Rest/binary>> ->
-            case unmarshal({array, {struct, [byte, variant]}}, Array, 12, Endian, outer, 0) of
-                {ok, Fields, <<>>, _Pos} ->
-                    Fields1 = received_fields(Header#dbus_header.type, Fields),
-                    {ok, Header#dbus_header{fields = Fields1}, Body, Rest};
-                more ->
-                    error(bad_header)
-            end;
+        <<_:?HEADER_FIELDS_LENGTH/binary, Array:(4 + Len)/binary, 0:Pad, Body:Size/binary,
+            Rest/binary>> ->
+            Fields = received_fields(Header#dbus_header.type, Array, Endian),
+            {ok, Header#dbus_header{fields = Fields}, Body, Rest};
         _ ->
             error(bad_header)
     end.
 
 %% The fields as the rest of the library reads them, without the types that they were
 %% checked with.
-received_fields(Type, Fields) ->
+%%
+%% `valid_fields/3' reads them first, and leaves the text of a field that has a rule to
+%% `dbus_valid:header/2': of a valid header it gives what `unmarshal_any_fields/3' gives,
+%% in less time, and it fails on any other. That one is read again by the second, which
+%% checks every value in the order of the bytes, and so says what is wrong as it did when
+%% it was alone. The second reading costs nothing until a peer sends what is not valid, and
+%% the connection is closed for it.
+received_fields(Type, Array, Endian) ->
+    try
+        valid_fields(Type, Array, Endian)
+    catch
+        error:_ -> unmarshal_any_fields(Type, Array, Endian)
+    end.
+
+%% The fields of a header that is valid. Anything else fails a match here or below: what
+%% the fault is called is not said by this reading.
+valid_fields(Type, <<_Length:4/binary, Items/binary>>, Endian) ->
+    Fields = unmarshal_valid_fields(Items, ?FIXED_HEADER_SIZE, Endian, []),
+    ok = dbus_valid:header(Type, Fields),
+    bare_fields(Fields).
+
+%% Every value is checked as it is read, as any value of a body is, and the fields
+%% afterwards.
+unmarshal_any_fields(Type, Array, Endian) ->
+    Fields =
+        case unmarshal(?HEADER_FIELDS_TYPE, Array, ?HEADER_FIELDS_LENGTH, Endian, outer, 0) of
+            {ok, Read, <<>>, _Pos} -> Read;
+            more -> error(bad_header)
+        end,
     case dbus_valid:header(Type, Fields) of
-        ok -> [{Code, Value} || {Code, #dbus_variant{value = Value}} <- Fields];
+        ok -> bare_fields(Fields);
         {error, Reason} -> error(Reason)
     end.
+
+bare_fields(Fields) ->
+    [{Code, Value} || {Code, #dbus_variant{value = Value}} <- Fields].
+
+%% The items of the array, read as `unmarshal/6' reads an `a(yv)' but for the text of a
+%% field that `dbus_valid:header/2' has a rule for. It is taken as it is: "Valid Strings"
+%% allows whatever the rule allows, so that the rule is the one check that it needs.
+unmarshal_valid_fields(<<>>, _Pos, _Endian, Acc) ->
+    lists:reverse(Acc);
+unmarshal_valid_fields(Data, Pos, Endian, Acc) ->
+    Pad = pad(8, Pos),
+    <<0:Pad, Code, Data1/binary>> = Data,
+    {ok, Variant, Data2, Pos2} = unmarshal_valid_field(Code, Data1, Pos + Pad div 8 + 1, Endian),
+    unmarshal_valid_fields(Data2, Pos2, Endian, [{Code, Variant} | Acc]).
+
+%% A variant whose signature is one of the three types of text, in a field that has a
+%% rule. Any other is read as a variant is, at the depth of one that is in an array and
+%% in a struct.
+unmarshal_valid_field(Code, <<1, TypeCode, 0, Data/binary>> = Variant, Pos, Endian) when
+    TypeCode =:= $s; TypeCode =:= $o; TypeCode =:= $g
+->
+    case dbus_valid:has_rule(Code) of
+        true ->
+            Type = text_type(TypeCode),
+            {ok, Text, Data1, Pos1} = unmarshal_string(text_length(Type), Data, Pos + 3, Endian),
+            {ok, #dbus_variant{type = Type, value = Text}, Data1, Pos1};
+        false ->
+            unmarshal(variant, Variant, Pos, Endian, outer, 2)
+    end;
+unmarshal_valid_field(_Code, Variant, Pos, Endian) ->
+    unmarshal(variant, Variant, Pos, Endian, outer, 2).
+
+text_type($s) -> string;
+text_type($o) -> object_path;
+text_type($g) -> signature.
 
 %% The signature of a variant, which the specification restricts to a single
 %% complete type. Only `unmarshal/4' calls this, off a signature already read
@@ -1668,6 +1778,42 @@ nesting_test_() ->
         ]
     ].
 
+%% The value of a header field is in an array and in a struct already, which are two of
+%% the 64. The field has a code that nobody knows, so that it may hold a variant.
+field_nesting_test_() ->
+    Nested = fun(Count) ->
+        lists:foldl(
+            fun(_, Value) -> #dbus_variant{type = variant, value = Value} end,
+            #dbus_variant{type = byte, value = 1},
+            lists:seq(2, Count)
+        )
+    end,
+    Sent = fun(Count) -> outcome(fun() -> marshal_message(with_field(200, Nested(Count))) end) end,
+    [
+        ?_assertMatch({sent, _}, Sent(62)),
+        ?_assertEqual({refused, variant}, Sent(63))
+    ].
+
+%% "Header Fields" says what the text of its fields is, and `dbus_valid:header/2' checks
+%% it. It says nothing of a field of another code, whose text is checked as a value of a
+%% body is: a bus closes the connection of whoever sends one that is not valid.
+text_of_an_unknown_field_test_() ->
+    Sent = fun(Type, Value) ->
+        marshal_message(with_field(200, #dbus_variant{type = Type, value = Value}))
+    end,
+    [
+        ?_assertMatch({ok, [_], <<>>}, unmarshal_data(Sent(string, <<"any text">>))),
+        ?_assertError({marshaling, string, <<255>>}, Sent(string, <<255>>)),
+        ?_assertError({marshaling, string, <<0>>}, Sent(string, <<0>>)),
+        ?_assertError({marshaling, object_path, <<"a">>}, Sent(object_path, <<"a">>)),
+        ?_assertError({marshaling, signature, <<"(">>}, Sent(signature, <<"(">>))
+    ].
+
+%% A signal with a field more, after those that it requires.
+with_field(Code, Variant) ->
+    #dbus_header{fields = Fields} = Header = signal_header(),
+    #dbus_message{header = Header#dbus_header{fields = Fields ++ [{Code, Variant}]}}.
+
 %% What became of a value of many megabytes. The value is in neither answer: EUnit writes
 %% an unexpected one as text, which takes a hundred times its size in memory.
 outcome(Marshal) ->
@@ -2275,6 +2421,36 @@ verdict({error, _Reason}) -> refused.
 
 piece({Times, Hex}) -> binary:copy(binary:decode_hex(Hex), Times);
 piece(Hex) -> binary:decode_hex(Hex).
+
+%% A header that is valid is read once. One that fails the first reading is read again,
+%% and the answer is the same: no other test would say that every header is read twice.
+%% The headers are those that libdbus accepts and this library too, with fields of every
+%% kind, and those that GLib wrote in the two byte orders.
+valid_header_is_read_once_test_() ->
+    [
+        ?_assertMatch([_ | _], first_reading(Bin))
+     || Bin <-
+            [
+                iolist_to_binary([piece(Piece) || Piece <- Pieces])
+             || {Name, accepted, [Start | _] = Pieces} <- libdbus_messages(),
+                proplists:get_value(Name, ?UNLIKE_LIBDBUS, accepted) =:= accepted,
+                is_binary(Start),
+                byte_size(Start) > 32
+            ] ++
+                [
+                    binary:decode_hex(Hex)
+                 || {_Sig, _Body, Little, Big} <- glib_messages(), Hex <- [Little, Big]
+                ]
+    ].
+
+first_reading(<<Endian, Type, _:10/binary, Length:4/binary, _/binary>> = Bin) ->
+    Order =
+        case Endian of
+            $l -> little;
+            $B -> big
+        end,
+    Array = binary:part(Bin, ?HEADER_FIELDS_LENGTH, 4 + binary:decode_unsigned(Length, Order)),
+    valid_fields(Type, Array, Endian).
 
 %% The sizes are read in the first 16 bytes, which are all there is here. libdbus says the
 %% same of the size of a message (`dbus_message_demarshal_bytes_needed'), and waits for

@@ -195,6 +195,10 @@
 	- Migrate to modern edoc
 	- CI-tested with OTP 27-29
 	- Add property based testing for marshaller
+	- The text of a header field is checked once, by the rule of the
+	  field, and the fields are written and read without the way of a
+	  generic array: a small signal is sent in a fifth less time, and
+	  received in a third less (#141)
 
 0.8.0 Jean Parpaillon <jean.parpaillon@free.fr>
 

@@ -24,7 +24,8 @@ What is only forbidden to *send* is not here: the path and the interface
     member/1,
     bus_name/1,
     error_name/1,
-    header/2
+    header/2,
+    has_rule/1
 ]).
 
 %% "There is a maximum name length of 255 which applies to bus names, interfaces, and
@@ -182,6 +183,16 @@ header(Type, Fields) ->
         {error, _} = Error -> Error
     end.
 
+-doc """
+Whether `header/2` has a rule for the fields of this code.
+
+Once `header/2` has answered `ok`, the value of such a field is what the table gives it: there
+is nothing left to check of it. The value of a field of any other code was not looked at.
+""".
+-spec has_rule(Code :: term()) -> boolean().
+has_rule(Code) ->
+    field(Code) =/= unknown.
+
 required_fields([]) -> ok;
 required_fields([Code | _]) -> {error, {missing_header_field, Code}}.
 
@@ -332,6 +343,36 @@ not_a_binary_test_() ->
             fun error_name/1
         ],
         Value <- ['/a', "/a", undefined, 1]
+    ].
+
+%% The nine codes of "Header Fields" are written here again, from 1 to 9, and not taken from
+%% `?KNOWN_FIELDS': the marshaller leaves the text of these fields to `header/2', and of no
+%% other. 0 has a rule too, which is that no field has it.
+has_rule_test_() ->
+    [
+        [?_assert(has_rule(Code)) || Code <- lists:seq(0, 9)],
+        [?_assertNot(has_rule(Code)) || Code <- [10, 11, 200, 255]]
+    ].
+
+%% The marshaller does not ask `string/1' of the text of a field that has a rule here: the
+%% rule allows nothing that "Valid Strings" does not. Each byte is tried in a name that is
+%% valid without it. The rules of a path and of a signature are those of the values.
+rules_allow_only_strings_test_() ->
+    [
+        ?_assertEqual([], [
+            Text
+         || Byte <- lists:seq(0, 255),
+            Text <- [<<Before/binary, Byte, After/binary>>, <<Byte, After/binary>>],
+            Rule(Text),
+            not string(Text)
+        ])
+     || {Rule, Before, After} <- [
+            {fun interface/1, <<"a.b">>, <<"c">>},
+            {fun member/1, <<"a">>, <<"b">>},
+            {fun error_name/1, <<"a.b">>, <<"c">>},
+            {fun bus_name/1, <<"a.b">>, <<"c">>},
+            {fun bus_name/1, <<":1.">>, <<"2">>}
+        ]
     ].
 
 %% One field of each code, as "Header Fields" has it.

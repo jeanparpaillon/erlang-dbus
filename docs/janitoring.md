@@ -89,14 +89,31 @@ They differ by the reason, which the tests of `dbus_marshaller` hold already, an
 that is the connection's: whether the marshaller raises inside of its own `try` (the body) or
 outside (the signature, a header field).
 
-### 2.5 The text of a header is checked twice
+### 2.5 The text of a header was checked twice
 
-When a message is sent, `dbus_valid:header/2` checks the path and the names. Then
-`marshal_basic/3` checks each of them again as a string or a path, and parses the `SIGNATURE`
-that `marshal_message/1` has just written. For a signal with one string, those second checks
-take 0.37 µs of the 3.8 µs of `marshal_message/1`.
+When a message was sent, `dbus_valid:header/2` checked the path and the names. Then
+`marshal_basic/3` checked each of them again as a string or a path, and parsed the `SIGNATURE`
+that `marshal_message/1` had just written. Since 6.24 reception had the same shape, in the other
+order: each text as a value, then the fields.
 
-6.24 gives reception the same shape, which was not measured.
+Measured for 6.36, on a signal with one string, of 114 bytes: `dbus_connection:send/2` on a pair
+of sockets whose other end reads, and `handle_info/2` given the bytes, with no subscriber. Built
+in the default profile, the best of 30 runs of 20 000 messages, three times in turn, in ns for a
+message.
+
+| | `send/2` | of which `marshal_message/1` | `handle_info/2` | of which `unmarshal_data/1` |
+|---|---|---|---|---|
+| As it was | 8186, 8108, 8041 | 3743, 3780, 3805 | 3491, 3539, 3517 | 3250, 3239, 3257 |
+| Without the second checks, and nothing else | 7476, 7689, 7810 | 3392, 3390, 3473 | 3091, 3075, 3070 | 2714, 2784, 2793 |
+| As it is: §3.5 | 6500, 6401, 7003 | 2619, 2597, 2624 | 2355, 2336, 2369 | 2076, 2087, 2081 |
+
+The second line is a copy in which the text of a header field is not checked as a value, by the
+same code otherwise. The checks alone are 0.4 µs of a message sent, which is 5 % and less than
+`send/2` varies from a run to the next, and 0.45 µs of a message received, which is 13 %.
+Reception is over the 5 % that §3.5 gives, so the code changed. Most of what it gained is not the
+checks: it is the way to a field through an array, a struct and a variant, which a header with
+fields of a known shape does not need. A message is sent in a fifth less time, and received in a
+third less.
 
 ### 2.6 Checked, and stays
 
@@ -157,13 +174,29 @@ peer.
 
 ### 3.5 The text of a header, checked once
 
-First the measure, of `dbus_connection:send/2` on a pair of sockets, with and without the second
-checks: the best of 30 runs, three times. Under 5 %, nothing changes, and the line goes to §2.6.
+The measure came first: §2.5. Under 5 % for sending and for reception, nothing would have
+changed.
 
-Over it, the fields that `dbus_valid:header/2` has a rule for are written without a second
-check. A field of an unknown code has no rule there: its value is still checked when it is
-written. That difference is the price: got wrong, an invalid string is sent, and the bus closes
+**Sent.** `marshal_header/1` writes the array of the fields itself, an item after the other.
+The text of a field that `dbus_valid:header/2` has a rule for is written as it is, and so is the
+`SIGNATURE` that `marshal_signature/1` made. A field of an unknown code has no rule
+(`dbus_valid:has_rule/1`): it goes through `marshal/4`, which checks it as a value of a body.
+That difference is the price: got wrong, a string that is not valid is sent, and the bus closes
 the connection.
+
+**Received.** `valid_fields/3` reads the fields with the same difference, then asks
+`dbus_valid:header/2`. It gives the fields of a valid header, and fails on any other, which
+`unmarshal_any_fields/3` then reads as before: each value checked in the order of the bytes, and
+the fields afterwards. So a header that is not valid is refused for the reason that it always
+had, at the cost of reading it twice, when the connection is about to close.
+
+**What says that nothing else changed.** 170 242 messages to send and 46 435 to receive were
+given to the code as it was and as it is: every field code with every kind of value, valid or
+not, in each type of message and in the two byte orders, then each byte of 25 messages changed
+and each of them cut short. The answers are the same, reasons included. A rule of the table
+allows nothing that "Valid Strings" does not, which `rules_allow_only_strings_test_` of
+`dbus_valid` holds. That a valid header is read once and not twice is
+`valid_header_is_read_once_test_` of `dbus_marshaller`: no answer would tell.
 
 ## 4. Checked against the model
 
