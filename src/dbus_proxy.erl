@@ -228,8 +228,10 @@ handle_call({proxy, Request}, From, State) ->
     end;
 handle_call(get_conn, _From, State) ->
     {reply, State#state.conn, State};
+%% Not `ok': a request that nobody knows was not done, and one that is misspelt in this
+%% library would otherwise look as if it had been.
 handle_call(_Call, _From, State) ->
-    {reply, ok, State}.
+    {reply, {error, unknown_request}, State}.
 
 handle_cast(_Msg, State) ->
     {noreply, State}.
@@ -433,6 +435,15 @@ a_module_without_handle_info_is_not_disturbed_test() ->
         Proxy ! hello,
         Proxy ! {'DOWN', make_ref(), process, self(), done},
         ?assertEqual(ok, call(Proxy, anything))
+    end).
+
+%% A request that `call/2,3' did not wrap for the module, and that is not the proxy's own.
+%% The caller is told that nobody knows it, and not that it was done. The proxy answers
+%% the next one.
+unknown_request_is_an_error_test() ->
+    with_proxy(dbus_proxy_object, {forward, self()}, [], fun(Conn, Proxy) ->
+        ?assertEqual({error, unknown_request}, gen_server:call(Proxy, anything)),
+        ?assertEqual(Conn, get_conn(Proxy))
     end).
 
 %% The reason is the one the module gave, for a supervisor to show.

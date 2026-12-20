@@ -67,13 +67,13 @@ Every test passed without each of these, and the answers were the same.
 
 6.33 took them out: §3.2.
 
-### 2.3 A request that a proxy does not know is answered `ok`
+### 2.3 A request that a proxy did not know was answered `ok`
 
-`dbus_proxy:handle_call/3` and the `handle_call/3` of `dbus_bus` end with a clause that replies
-`ok` to anything. `dbus_proxy:call(Bus, anything)` is `ok`, as if it had been done.
+`dbus_proxy:handle_call/3` and the `handle_call/3` of `dbus_bus` ended with a clause that replied
+`ok` to anything. `dbus_proxy:call(Bus, anything)` was `ok`, as if it had been done.
 `dbus_connection` and `dbus_reconnect` reply `{error, unknown_request}`.
 
-This was read, and not run.
+This was read, and not run, until 6.34 wrote the two tests that said so: each got `ok`.
 
 ### 2.4 Four tests of `dbus_connection` say the same thing
 
@@ -161,8 +161,10 @@ code as it was.
 
 ### 3.3 A request that nobody knows
 
-The two clauses reply `{error, unknown_request}`, as the connection does. What
-`dbus_proxy:call/2,3` answers for a request that the callback module knows does not change.
+The two clauses reply `{error, unknown_request}`, as the connection does:
+`unknown_request_is_an_error_test` of `dbus_proxy`, and `unknown_request_is_an_error` of
+`dbus_bus_SUITE`. What `dbus_proxy:call/2,3` answers for a request that the callback module
+knows did not change, and nothing in `src/`, `test/` or the example counted on that `ok`.
 ex_dbus's default `handle_call/3` is its own, and is not this one.
 
 ### 3.4 One table for what `send/2` refuses

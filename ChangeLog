@@ -134,6 +134,9 @@
 	- An array whose last item ends after the length that it gives ended
 	  the connection with function_clause, as a fault of this library
 	  would: the reason is {array_overrun, Bytes} (#137)
+	- A request that a proxy does not know was answered ok, as if it had
+	  been done: gen_server:call(Proxy, Any), and dbus_proxy:call(Bus, Any)
+	  on the proxy of the bus, answer {error, unknown_request} (#139)
 	- The time to receive a message grew with the square of its size: 16 MiB
 	  took 10 seconds, so that a call with such a reply timed out. It is in
 	  proportion to the size (#147)

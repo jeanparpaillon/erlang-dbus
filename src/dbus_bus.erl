@@ -244,8 +244,9 @@ handle_dbus_signal(_Message, State) ->
 
 handle_call(unique_name, _From, State) ->
     {reply, State#state.unique_name, State};
+%% As `dbus_proxy' answers what is not its own: nothing was done.
 handle_call(_Call, _From, State) ->
-    {reply, ok, State}.
+    {reply, {error, unknown_request}, State}.
 
 %% A call to the bus driver itself: the one object, on the one interface, that
 %% every method of this module addresses.

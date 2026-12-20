@@ -55,6 +55,7 @@ The suite skips rather than fails without a `unix:` session bus.
     release_name_tells_the_replies_apart/1,
     released_name_goes_to_the_one_that_waits/1,
     unique_name_is_the_owner_the_bus_gives/1,
+    unknown_request_is_an_error/1,
     name_is_taken_from_an_owner_that_allows_it/1,
     name_is_not_taken_from_an_owner_that_does_not/1,
     bus_proxy_is_started_with_a_name/1,
@@ -93,6 +94,7 @@ all() ->
         release_name_tells_the_replies_apart,
         released_name_goes_to_the_one_that_waits,
         unique_name_is_the_owner_the_bus_gives,
+        unknown_request_is_an_error,
         name_is_taken_from_an_owner_that_allows_it,
         name_is_not_taken_from_an_owner_that_does_not,
         bus_proxy_is_started_with_a_name,
@@ -360,6 +362,16 @@ unique_name_is_the_owner_the_bus_gives(Config) ->
     ]),
     ?assertEqual({ok, dbus_bus:unique_name(EBus)}, dbus_proxy:rpc_call(RBus, GetOwner)),
     ?assertNotEqual(dbus_bus:unique_name(EBus), dbus_bus:unique_name(RBus)).
+
+%% `dbus_bus' has one request of its own, behind `unique_name/1'. Any other is told that
+%% nobody knows it: answered `ok', a request that is misspelt would look done. The proxy
+%% answers the next one.
+unknown_request_is_an_error(Config) ->
+    {_RConn, RBus} = ?config(receiver, Config),
+    Name = dbus_bus:unique_name(RBus),
+    ?assertEqual({error, unknown_request}, dbus_proxy:call(RBus, unique_nam)),
+    ?assertEqual({error, unknown_request}, dbus_proxy:call(RBus, {anything, at, all})),
+    ?assertEqual(Name, dbus_bus:unique_name(RBus)).
 
 %% It takes the option of each side: without `replace_existing' the name stays where it is,
 %% here, and without `allow_replacement' too, in the next case.
