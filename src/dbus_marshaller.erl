@@ -106,13 +106,11 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
     | invalid_type
     | dbus_valid:header_error()
     | {message_too_long, pos_integer()}
-    | {marshaling, dbus_type(), binary()}
+    | {marshaling, dbus_type(), term()}
     | {unmarshaling, dbus_type(), binary()}
     | {array_too_long, pos_integer()}
     | {array_overrun, pos_integer()}
     | too_deep
-    | {dbus_parse_error, term()}
-    | {bad_type_code, integer()}
     | {bad_signature, signature_error()}
     | {too_many_fds, non_neg_integer()}
     | dbus_parse_error
@@ -1117,9 +1115,9 @@ is_valid(string, Value) -> dbus_valid:string(Value);
 is_valid(object_path, Value) -> dbus_valid:object_path(Value);
 is_valid(signature, Value) -> dbus_valid:signature(Value).
 
-unmarshal_uint(Len, Data, _, _) when is_integer(Len) andalso byte_size(Data) < Len ->
+unmarshal_uint(Len, Data, _, _) when byte_size(Data) < Len ->
     more;
-unmarshal_uint(Len, Data, Pos, Endian) when is_integer(Len) ->
+unmarshal_uint(Len, Data, Pos, Endian) ->
     Bitlen = Len * 8,
     Pad = pad(Len, Pos),
     {Value, Data1} =
@@ -1147,7 +1145,7 @@ unmarshal_double(Bits) ->
         _ -> nan
     end.
 
-unmarshal_int(Len, Data, _, _) when is_integer(Len) andalso byte_size(Data) < Len ->
+unmarshal_int(Len, Data, _, _) when byte_size(Data) < Len ->
     more;
 unmarshal_int(Len, Data, Pos, Endian) ->
     Bitlen = Len * 8,
