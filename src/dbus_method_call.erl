@@ -16,6 +16,8 @@ Call = dbus_method_call:build(
 {ok, JobId} = dbus_rpc:call(dbus:get_conn(session), Call).
 ```
 
+[D-Bus types and Erlang values](types.md) says how each type is written, and which value it takes.
+
 A process that receives a call reads it with `m:dbus_message`, and answers it with
 `dbus_method_return:build/3` or with `m:dbus_error`.
 """.
@@ -78,7 +80,7 @@ Build a call.
 
 `InArgs` is `{Signature, Args}`: the types of the arguments, and their values, one for each type.
 One string is `{[string], [<<"text">>]}`. Without arguments, it is `[]` or `{[], []}`. A variant
-says its type with `#dbus_variant{}`.
+says its type with `#dbus_variant{}`. See [D-Bus types and Erlang values](types.md).
 
 An option that is not known is ignored.
 

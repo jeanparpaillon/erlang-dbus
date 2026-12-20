@@ -5,6 +5,8 @@ Functions for D-Bus messages of type `SIGNAL`.
 `build/4,5` builds a signal, which `dbus_connection:send/2` emits. A signal is
 received as `{dbus, Conn, signal, Serial, Message}` by the processes that
 called `dbus_connection:subscribe/1`.
+
+[D-Bus types and Erlang values](types.md) says how each type is written, and which value it takes.
 """.
 -include("dbus.hrl").
 

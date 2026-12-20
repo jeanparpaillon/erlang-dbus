@@ -244,6 +244,9 @@ Do not assume these exist; each has an open GitHub issue.
 - A message body with one argument decodes to the bare value, not a 1-tuple.
   A body given to a builder is always the list of its arguments, and
   `dbus_message:get_args/1` reads that list from any message.
+- `guides/types.md`, on HexDocs, says which Erlang value is which D-Bus type. The EUnit tests
+  `types_page_*` of `dbus_marshaller` read its tables and try each row: a change of what is sent or
+  received changes that page. A type added to `dbus_type()` wants its line there.
 - A builder never sets the `SIGNATURE` or `UNIX_FDS` header field: the
   marshaller writes both, and refuses those of a caller.
 - Code is formatted with `erlfmt`, and `src/` compiles without a warning. Only the

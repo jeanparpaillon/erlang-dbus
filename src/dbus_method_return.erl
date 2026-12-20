@@ -5,6 +5,8 @@ Functions for D-Bus messages of type `METHOD_RETURN`, the reply of a method that
 `build/3` makes one, in a process that serves an object. `cast/1` reads one, for a process that did
 not use `dbus_rpc:call/2`, which returns the values and not the message. A method that fails is
 answered with `m:dbus_error`.
+
+[D-Bus types and Erlang values](types.md) says how each type is written, and which value it takes.
 """.
 -include("dbus.hrl").
 

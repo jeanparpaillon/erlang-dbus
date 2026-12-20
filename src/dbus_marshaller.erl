@@ -3414,4 +3414,155 @@ glib_messages() ->
             >>}
     ].
 
+%%% `guides/types.md' says which Erlang value is which type, and nothing else does for who
+%%% uses this library. Each row of its tables is tried here, as the reader would: a message
+%%% is built, and read as its receiver reads it. A row that does not read is an error, and
+%%% not a row less.
+
+-define(TYPES_HEADER, "| D-Bus type | Signature | Type | Sent | Received |").
+
+types_page_has_each_type_test() ->
+    [Table | _] = types_tables(?TYPES_HEADER),
+    Shown = [type_name(Type) || [_Name, _Signature, Type | _] <- Table],
+    ?assertEqual([], (dbus_types() -- [empty]) -- Shown, "types without a line in guides/types.md").
+
+types_page_values_test_() ->
+    [
+        {title(Row), fun() ->
+            Call = received_args([term(Type)], [term(Sent)]),
+            ?assertEqual(
+                {unquoted(Signature), [term(Received)]},
+                {dbus_message:get_signature(Call), dbus_message:get_args(Call)}
+            ),
+            ?assertEqual({ok, [term(Type)]}, dbus_message:parse_signature(unquoted(Signature)))
+        end}
+     || Table <- types_tables(?TYPES_HEADER),
+        [_Name, Signature, Type, Sent, Received] = Row <- Table
+    ].
+
+types_page_ranges_test_() ->
+    [Table] = types_tables("| Type | From | To |"),
+    [
+        {title(Row), fun() ->
+            [Min, Max] = [term(From), term(To)],
+            Received = [received_args([term(Type)], [N]) || N <- [Min - 1, Min, Max, Max + 1]],
+            ?assertMatch([refused, #dbus_message{}, #dbus_message{}, refused], Received),
+            [_, First, Last, _] = Received,
+            ?assertEqual([Min, Max], lists:append([dbus_message:get_args(M) || M <- [First, Last]]))
+        end}
+     || [Type, From, To] = Row <- Table
+    ].
+
+types_page_guesses_test_() ->
+    [Table] = types_tables("| Sent | Type that is guessed | Received |"),
+    [
+        {title(Row), fun() ->
+            Call = received_args([variant], [term(Sent)]),
+            ?assertEqual([term(Received)], dbus_message:get_args(Call)),
+            ?assertEqual(
+                [#dbus_variant{type = term(Type), value = term(Received)}],
+                dbus_message:get_typed_args(Call)
+            )
+        end}
+     || [Sent, Type, Received] = Row <- Table
+    ].
+
+types_page_refusals_test_() ->
+    [Table] = types_tables("| Refused | What to write |"),
+    [
+        {title(Row), fun() ->
+            ?assertEqual(refused, received_args([variant], [term(Refused)])),
+            ?assertNotEqual(refused, received_args([variant], [term(Written)]))
+        end}
+     || [Refused, Written] = Row <- Table
+    ].
+
+types_page_arguments_test_() ->
+    [Table] = types_tables("| Types | Values | `dbus_message:get_args/1` | `dbus_rpc:call/2` |"),
+    [
+        {title(Row), fun() ->
+            Call = received_args(term(Types), term(Values)),
+            ?assertEqual(
+                {term(Args), term(Returned)},
+                %% The second is what `dbus_rpc:call/2' returns of a reply.
+                {dbus_message:get_args(Call), dbus_method_return:cast(Call)}
+            )
+        end}
+     || [Types, Values, Args, Returned] = Row <- Table
+    ].
+
+received_args(Types, Values) ->
+    Call = dbus_method_call:build(<<"C">>, <<"/a">>, {Types, Values}, []),
+    case dbus_message:as_received(Call, 1) of
+        {ok, Received} -> Received;
+        {error, {marshal, {invalid_parameters, Types}}} -> refused
+    end.
+
+%% The types of `dbus.hrl', read there so that one that is added wants its line.
+dbus_types() ->
+    {ok, Forms} = epp:parse_file(repository_file("include/dbus.hrl"), []),
+    [Union] = [T || {attribute, _, type, {dbus_type, {type, _, union, T}, []}} <- Forms],
+    [
+        case Type of
+            {atom, _, Name} -> Name;
+            {type, _, tuple, [{atom, _, Name} | _]} -> Name
+        end
+     || Type <- Union
+    ].
+
+type_name(Cell) ->
+    case term(Cell) of
+        Type when is_atom(Type) -> Type;
+        Type -> element(1, Type)
+    end.
+
+%% The rows of each table that has this header, as lists of cells. There is one at least.
+types_tables(Header) ->
+    {ok, Page} = file:read_file(repository_file("guides/types.md")),
+    [_ | Tables] = binary:split(Page, iolist_to_binary([Header, "\n"]), [global]),
+    ?assertNotEqual([], Tables, Header),
+    [table_rows(Table) || Table <- Tables].
+
+table_rows(Table) ->
+    [_Separator | Lines] = binary:split(Table, <<"\n">>, [global]),
+    Rows = lists:takewhile(fun(Line) -> binary:first(<<Line/binary, " ">>) =:= $| end, Lines),
+    ?assertNotEqual([], Rows),
+    [table_cells(Row) || Row <- Rows].
+
+table_cells(Row) ->
+    [<<>> | Cells] = binary:split(Row, <<"|">>, [global]),
+    [string:trim(Cell) || Cell <- lists:droplast(Cells)].
+
+title(Cells) ->
+    binary_to_list(iolist_to_binary(lists:join(" | ", Cells))).
+
+unquoted(Cell) ->
+    [<<>>, Text, <<>>] = binary:split(Cell, <<"`">>, [global]),
+    Text.
+
+%% The value of a cell, in which a record may be.
+term(Cell) ->
+    {ok, Tokens, _} = erl_scan:string(binary_to_list(unquoted(Cell)) ++ "."),
+    {ok, [Expr]} = erl_parse:parse_exprs(Tokens),
+    {value, Term, _} = erl_eval:expr(variants_as_tuples(Expr), []),
+    Term.
+
+%% `erl_eval' knows of no record.
+variants_as_tuples({record, Anno, dbus_variant, Fields}) ->
+    [Type, Value] = [
+        variants_as_tuples(Field)
+     || Name <- [type, value], {record_field, _, {atom, _, N}, Field} <- Fields, N =:= Name
+    ],
+    {tuple, Anno, [{atom, Anno, dbus_variant}, Type, Value]};
+variants_as_tuples(Expr) when is_tuple(Expr) ->
+    list_to_tuple(variants_as_tuples(tuple_to_list(Expr)));
+variants_as_tuples(Exprs) when is_list(Exprs) ->
+    [variants_as_tuples(Expr) || Expr <- Exprs];
+variants_as_tuples(Other) ->
+    Other.
+
+%% `src' is a link to that of the repository, where rebar3 builds.
+repository_file(Name) ->
+    filename:join([code:lib_dir(dbus), "src", "..", Name]).
+
 -endif.

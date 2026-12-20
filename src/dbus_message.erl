@@ -9,6 +9,8 @@ Reading a message: what a process gets from a connection, and what
   header.
 - `fd/2` gives the file descriptor that a `unix_fd` stands for.
 
+[D-Bus types and Erlang values](types.md) says what the value of each type is.
+
 ```erlang
 handle_dbus_signal(Signal, State) ->
     case dbus_message:find_field(?FIELD_MEMBER, Signal) of
