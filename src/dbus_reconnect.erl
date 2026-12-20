@@ -31,6 +31,8 @@ would be busy with it, and could neither be stopped nor say that there is no con
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
+%% The handler of `a_bus_that_is_stopped_is_not_logged_test/0'.
+-export([log/2]).
 -endif.
 
 %% In milliseconds. Each delay is twice the one before, up to the last, and there is always
@@ -143,9 +145,16 @@ delay(Lasted, _State) when Lasted >= ?LAST_DELAY -> ?FIRST_DELAY;
 delay(_Lasted, #state{delay = Delay}) -> Delay.
 
 wait(Reason, #state{delay = Delay} = State) ->
-    ?LOG_WARNING("No connection to the bus, trying again in ~b ms: ~p", [Delay, Reason]),
+    log_wait(Reason, Delay),
     _ = erlang:send_after(Delay, self(), connect),
     State#state{delay = min(2 * Delay, ?LAST_DELAY)}.
+
+%% The reason that the supervisor gives, when it ends and this process is the next to be stopped:
+%% the bus is not away, and nothing is tried again.
+log_wait(shutdown, _Delay) ->
+    ok;
+log_wait(Reason, Delay) ->
+    ?LOG_WARNING("No connection to the bus, trying again in ~b ms: ~p", [Delay, Reason]).
 
 connect(#state{sup = Sup, permits = Permits} = State) ->
     Ids = children(Sup),
@@ -218,6 +227,32 @@ delays_test() ->
     ?assertEqual([100, 200, 400, 800, 1600, 3200, 6400, 10000, 10000], Delays),
     ?assertEqual(?LAST_DELAY, delay(?LAST_DELAY - 1, Last)),
     ?assertEqual(?FIRST_DELAY, delay(?LAST_DELAY, Last)).
+
+%% The loss that comes second is logged, which shows that the first one would have been.
+a_bus_that_is_stopped_is_not_logged_test() ->
+    ok = logger:add_handler(?MODULE, ?MODULE, #{config => self()}),
+    Monitor = make_ref(),
+    State = #state{sup = self(), permits = permits(), up = {self(), [Monitor], 0}},
+    try
+        [
+            {noreply, #state{up = undefined}} =
+                handle_info({'DOWN', Monitor, process, self(), Reason}, State)
+         || Reason <- [shutdown, {reader_exit, closed}]
+        ],
+        receive
+            {logged, Args} -> ?assertMatch([_Delay, {reader_exit, closed}], Args)
+        after 0 ->
+            error(not_logged)
+        end
+    after
+        ok = logger:remove_handler(?MODULE)
+    end.
+
+%% It is called in the process that logs.
+log(#{msg := {_Format, Args}, meta := #{mfa := {?MODULE, _, _}}}, #{config := Test}) ->
+    Test ! {logged, Args};
+log(_Event, _Config) ->
+    ok.
 
 %% Its end would take the connection with it: what it does not know is no reason for that.
 unknown_requests_change_nothing_test() ->
