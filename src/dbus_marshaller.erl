@@ -46,6 +46,7 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 %% api
 -export([
     marshal_message/1,
+    message_size/1,
     unmarshal_data/1,
     unmarshal_data/2,
     unmarshal_signature/1,
@@ -74,6 +75,10 @@ Specification](https://dbus.freedesktop.org/doc/dbus-specification.html#message-
 
 %% "2 to the 27th power", header included -- Message Format.
 -define(MAX_MESSAGE_LENGTH, 134217728).
+
+%% What comes before the header fields, their length included, and says how long the message
+%% is -- Message Format.
+-define(FIXED_HEADER_SIZE, 16).
 
 %% How much of a value that is not valid is in the reason of the error.
 -define(EXCERPT_LENGTH, 64).
@@ -218,6 +223,20 @@ marshal_message(#dbus_message{header = Header, body_sig = Types, body = Content,
         error:_Err ->
             error({invalid_parameters, Types})
     end.
+
+-doc """
+How many bytes there must be before it is of any use to decode `Data`.
+
+`Data` starts where a message does, and `unmarshal_data/1,2` answered `more` for it. It is
+the size of that message, or that of the fixed part of its header, which says it, when not
+even that is there.
+""".
+-spec message_size(binary()) -> pos_integer().
+message_size(Data) when byte_size(Data) < ?FIXED_HEADER_SIZE ->
+    ?FIXED_HEADER_SIZE;
+message_size(Data) ->
+    {Header, Len} = fixed_header(Data),
+    total_size(Header, Len).
 
 -doc """
 Decode messages, from a stream carrying no file descriptors.
@@ -893,9 +912,16 @@ unmarshal_body(SigBin, BodyBin, Endian) ->
 %% Below here `more' only says that a value wants bytes its slice does not have.
 %% That is an error, because the slice is all there will ever be: passed up as
 %% `more', it would have the connection wait for bytes nobody is to send.
-unmarshal_header(Bin) when byte_size(Bin) < 16 ->
+unmarshal_header(Bin) when byte_size(Bin) < ?FIXED_HEADER_SIZE ->
     more;
-unmarshal_header(
+unmarshal_header(Bin) ->
+    {Header, Len} = fixed_header(Bin),
+    case total_size(Header, Len) of
+        Total when byte_size(Bin) < Total -> more;
+        _Total -> unmarshal_header_fields(Bin, Len, Header)
+    end.
+
+fixed_header(
     <<
         $l,
         Type,
@@ -905,38 +931,35 @@ unmarshal_header(
         Serial:32/little,
         Len:32/little,
         _/binary
-    >> = Bin
+    >>
 ) ->
-    Header = #dbus_header{endian = $l, type = Type, flags = Flags, size = Size, serial = Serial},
-    unmarshal_header_fields(Bin, Len, Header);
-unmarshal_header(
-    <<$B, Type, Flags, ?DBUS_VERSION_MAJOR, Size:32/big, Serial:32/big, Len:32/big, _/binary>> =
-        Bin
+    {#dbus_header{endian = $l, type = Type, flags = Flags, size = Size, serial = Serial}, Len};
+fixed_header(
+    <<$B, Type, Flags, ?DBUS_VERSION_MAJOR, Size:32/big, Serial:32/big, Len:32/big, _/binary>>
 ) ->
-    Header = #dbus_header{endian = $B, type = Type, flags = Flags, size = Size, serial = Serial},
-    unmarshal_header_fields(Bin, Len, Header);
-unmarshal_header(_Data) ->
+    {#dbus_header{endian = $B, type = Type, flags = Flags, size = Size, serial = Serial}, Len};
+fixed_header(_Data) ->
     error(bad_header).
 
-%% `Len' does not count the padding that takes the header to a multiple of 8.
-%% The fields are cut out with their length word, which is where their array
-%% starts: at 12, the position their alignment is counted from.
-unmarshal_header_fields(_Bin, _Len, #dbus_header{type = ?TYPE_INVALID}) ->
+%% `Len' is the length of the header fields. It does not count the padding that takes the
+%% header to a multiple of 8.
+total_size(#dbus_header{type = ?TYPE_INVALID}, _Len) ->
     error(invalid_type);
-unmarshal_header_fields(_Bin, _Len, #dbus_header{serial = 0}) ->
+total_size(#dbus_header{serial = 0}, _Len) ->
     error(invalid_serial);
-unmarshal_header_fields(_Bin, Len, _Header) when Len > ?MAX_ARRAY_LENGTH ->
+total_size(_Header, Len) when Len > ?MAX_ARRAY_LENGTH ->
     error({array_too_long, Len});
-unmarshal_header_fields(Bin, Len, #dbus_header{size = Size} = Header) ->
-    Pad = pad(8, 16 + Len),
-    case 16 + Len + Pad div 8 + Size of
+total_size(#dbus_header{size = Size}, Len) ->
+    case ?FIXED_HEADER_SIZE + Len + pad(8, ?FIXED_HEADER_SIZE + Len) div 8 + Size of
         Total when Total > ?MAX_MESSAGE_LENGTH -> error({message_too_long, Total});
-        Total when byte_size(Bin) < Total -> more;
-        _Total -> unmarshal_header_fields(Bin, Len, Pad, Header)
+        Total -> Total
     end.
 
-unmarshal_header_fields(Bin, Len, Pad, #dbus_header{endian = Endian, size = Size} = Header) ->
+%% The fields are cut out with their length word, which is where their array
+%% starts: at 12, the position their alignment is counted from.
+unmarshal_header_fields(Bin, Len, #dbus_header{endian = Endian, size = Size} = Header) ->
     ArraySize = 4 + Len,
+    Pad = pad(8, ?FIXED_HEADER_SIZE + Len),
     case Bin of
         <<_:12/binary, Array:ArraySize/binary, 0:Pad, Body:Size/binary, Rest/binary>> ->
             case unmarshal({array, {struct, [byte, variant]}}, Array, 12, Endian, outer, 0) of

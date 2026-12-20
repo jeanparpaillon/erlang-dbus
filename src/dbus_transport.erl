@@ -32,6 +32,11 @@ Transport behaviour for a D-Bus transport.
 -define(CMSG_HEADER_SIZE, 16).
 -define(CTRL_SIZE, 2 * (?CMSG_HEADER_SIZE + ?MAX_UNIX_FDS * 4)).
 
+%% How much one read may take, by `recv' as by `recvmsg'. By default it is 8 KiB, and a large
+%% message takes a message to the connection for each read. Past 64 KiB nothing more was
+%% gained.
+-define(READ_SIZE, 65536).
+
 -callback connect(Address :: dbus_address()) ->
     {ok, socket()}
     | {error, Reason :: term()}.
@@ -65,6 +70,7 @@ connect(Address) ->
 connect(Transport, Address) ->
     case Transport:connect(Address) of
         {ok, Conn} ->
+            ok = socket:setopt(Conn, {otp, rcvbuf}, ?READ_SIZE),
             T = #transport{
                 mod = Transport,
                 sock = Conn,

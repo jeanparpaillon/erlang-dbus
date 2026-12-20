@@ -22,21 +22,21 @@ magnitude count, not the digits. The peer is in the same VM, on a unix socket, u
 
 ### 2.1 Receiving is quadratic
 
-| One string of | Today | With §3.1 | Memory at the peak, today | With §3.1 |
+| One string of | Before | With §3.1 | Memory at the peak, before | With §3.1 |
 |---|---|---|---|---|
-| 1 MB | 51 ms | 1.2 ms | 10 MB | under 1 MB more |
-| 4 MB | 695 ms | 4.0 ms | 38 MB | 8 MB |
-| 16 MB | 10.1 s | 21 ms | 162 MB | 33 MB |
-| 64 MB | not measured | 141 ms | | 131 MB |
+| 1 MB | 51 ms | 1.4 ms | 11 MB | 1 MB |
+| 4 MB | 704 ms | 5.7 ms | 35 MB | 5 MB |
+| 16 MB | 10.1 s | 23 ms | 154 MB | 21 MB |
+| 64 MB | not measured | 90 ms | | 73 MB |
 
 A call that sends a string and gets it back, through `dbus-daemon`:
 
-| String of | Today | With §3.1 and reads of 64 KiB |
+| String of | Before | With §3.1 |
 |---|---|---|
-| 1 MB | 113 ms | 8.5 ms |
-| 4 MB | 1.7 s | 23 ms |
-| 8 MB | 5.7 s | 74 ms |
-| 32 MB | not measured | 326 ms |
+| 1 MB | 122 ms | 15 ms |
+| 4 MB | 1.7 s | 60 ms |
+| 8 MB | 5.7 s | 133 ms |
+| 32 MB | not measured | 392 ms |
 
 A socket gives 8 KiB at a time. `dbus_connection` appends each read to what it has, then asks the
 marshaller whether the message is complete. The runtime appends in place only to a binary that
@@ -69,26 +69,29 @@ same bytes are *sent* from a binary.
 
 ## 3. Design
 
-### 3.1 The chunks are joined once
+### 3.1 The bytes are left alone until the message is whole
 
-In `dbus_connection`, `acc` becomes the chunks that came, their size, and the size that is needed
-before there is anything to decode. A read that does not reach it is put on the list, and nothing
-else is done. The one that reaches it joins them, and decodes as today.
+The runtime appends to a binary in place for as long as nothing matches it. So `dbus_connection`
+goes on appending each read to `acc`, and keeps beside it how many bytes are `needed` before there
+is anything to decode. Until they are there it compares two sizes, and does nothing else.
 
-- The size comes from the 16 fixed bytes: `dbus_marshaller:message_size/1`, internal, which
-  `unmarshal_header/1` uses too. Whether a message is complete stays decided in one place
+- The size comes from the 16 fixed bytes: `dbus_marshaller:message_size/1`, internal, made of what
+  `unmarshal_header/1` uses. Whether a message is complete stays decided in one place
   ([wire-format.md](wire-format.md) §3.1). Below 16 bytes, what is needed is 16.
-- **The limits are checked before anything is put aside**, as today: the 16 bytes are decoded when
+- **The limits are checked before anything is waited for**, as before: the 16 bytes are decoded when
   they come, so a message that announces too much is refused then.
-- **Nothing is allocated from what a peer announces.** The list holds what came.
+- **Nothing is allocated from what a peer announces.**
 - A message whose bytes are complete and whose descriptors are not is decoded again at the next
-  read, as today. They come with its first byte, so this does not last.
-- When the connection stops, the chunks are dropped from the state, which is logged.
+  read, as before. They come with its first byte, so this does not last.
+
+A list of the reads, joined once, was tried too. It is a little faster, 55 ms for 64 MB where this
+takes 90, but holds each byte twice when it joins them, 128 MB for 73. And a peer that writes a byte
+at a time makes it hold an element for each.
 
 **Reads of 64 KiB** instead of 8: the option `{otp, rcvbuf}`, set once on the socket, which both
-`recv` and `recvmsg` follow. Alone it does not mend anything: 16 MB still take 1.5 s. With the
-chunks, 16 MB go from 21 to 13 ms. Small messages do not change, in time or in the memory that
-5000 of them keep. 256 KiB gave nothing more that could be told from noise.
+`recv` and `recvmsg` follow. Alone it does not mend anything: 16 MB still take 1.5 s. Small messages
+do not change, in time or in the memory that 5000 of them keep. 256 KiB gave nothing more that could
+be told from noise.
 
 ### 3.2 An array of fixed-width items is decoded and encoded in one pass
 
@@ -141,8 +144,8 @@ Arrays of any other type stay lists. A list of bytes is still taken when sending
 **No test compares two durations**: they fail on a busy machine. A test proves the outcome, with a
 margin that today's code misses by far.
 
-- EUnit, `dbus_connection`: after three reads of an incomplete message, the state has three chunks,
-  not joined. A message cut at every position, in two and in three, is delivered the same, with its
+- EUnit, `dbus_connection`: bytes that are no message are not an error before the last one that is
+  needed has come. A message cut at every position, in two and in three, is delivered the same, with its
   descriptors. A size over the limit is refused at the 16th byte.
 - PropEr: a stream of messages, cut anywhere, is delivered as it is when it comes whole. The
   existing laws of the marshaller cover §3.2, given arrays of every fixed-width type, in both

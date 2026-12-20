@@ -67,7 +67,10 @@ to `send/2` are still open here when it returns.
 %% exports let `test/prop_dbus_export.erl' state both rules over any set of
 %% exports, given as a list so that the property knows nothing of how they are
 %% kept.
--export([exporter_of/2, exported_below/2]).
+%%
+%% `test/prop_dbus_connection.erl' gives a connection its bytes in any pieces, and the
+%% state is opaque to it.
+-export([exporter_of/2, exported_below/2, negotiated_state/0]).
 -endif.
 
 -behaviour(gen_server).
@@ -102,7 +105,11 @@ to `send/2` are still open here when it returns.
     agree_unix_fd = false :: boolean(),
     serial = 1 :: dbus_serial(),
     reader :: pid() | undefined,
+    %% The bytes that came after the last message that was delivered, and how many there must
+    %% be before they are looked at: see `accumulate/3'. At first, what says the size of a
+    %% message.
     acc = <<>> :: binary(),
+    needed = dbus_marshaller:message_size(<<>>) :: pos_integer(),
     fds = [] :: [dbus_fd:fd()],
     %% Who called `subscribe/1', each with its monitor. They are this
     %% connection's own, as its exports are: nothing is shared with the other
@@ -475,9 +482,9 @@ handle_info(
     {stop, {unexpected_fds, length(Fds)}, State};
 handle_info(
     {data, Data, Fds, From},
-    #state{reader = From, acc = Acc, fds = Queue} = State
+    #state{reader = From} = State
 ) ->
-    decode(<<Acc/binary, Data/binary>>, Queue ++ Fds, State);
+    accumulate(Data, Fds, State);
 handle_info({'EXIT', Reader, Reason}, #state{reader = Reader} = State) ->
     {stop, {reader_exit, Reason}, State};
 %% An exporting process is gone, and what it served with it: its paths answer
@@ -608,6 +615,19 @@ handle_begin(
     },
     {ok, State1}.
 
+%% A large message comes in many reads. The runtime appends to a binary in place, so that its
+%% bytes are copied about once, for as long as nothing looks into that binary: the append that
+%% comes after a match copies all of it. To decode at each read what came so far took a time
+%% that grew with the square of the size, 10 seconds for 16 MiB.
+%%
+%% So the bytes are left alone until the message is whole. `byte_size/1' is no match.
+accumulate(Data, Fds, #state{acc = Acc, needed = Needed, fds = Queue} = State) ->
+    Bin = <<Acc/binary, Data/binary>>,
+    case byte_size(Bin) < Needed of
+        true -> {noreply, State#state{acc = Bin, fds = Queue ++ Fds}};
+        false -> decode(Bin, Queue ++ Fds, State)
+    end.
+
 %% Every message that came, until what is left is the start of one, or no message. The
 %% valid ones before an invalid one come first, and are dispatched before its error is
 %% seen. "Any invalid protocol or spec violations should result in immediately dropping
@@ -619,7 +639,12 @@ decode(Bin, Queue, State) ->
         %% Either the bytes are short or the descriptors are: both are in
         %% flight and the next `recv' completes the message.
         more ->
-            {noreply, State#state{acc = Bin, fds = Queue}};
+            %%
+            %% The size is known from the first 16 bytes, where one over the limit is an error
+            %% already. Without its descriptors a message has that size, and is decoded again at
+            %% the next `recv'.
+            Needed = dbus_marshaller:message_size(Bin),
+            {noreply, State#state{acc = Bin, needed = Needed, fds = Queue}};
         {error, Reason} ->
             %% Nothing was framed, so nothing claimed a descriptor: what is in the
             %% queue is undeliverable. The bytes are not kept in the state, which is
@@ -980,6 +1005,10 @@ framing_test_() ->
     [
         fun descriptors_reach_the_owner/0,
         fun bytes_split_across_two_recvs/0,
+        fun bytes_are_left_alone_until_the_message_is_whole/0,
+        fun size_that_is_needed/0,
+        {timeout, 60, fun message_cut_anywhere/0},
+        fun message_too_long_is_not_awaited/0,
         fun descriptors_still_in_flight/0,
         fun two_messages_one_recv/0,
         fun unclaimed_descriptors_stay_queued/0,
@@ -1063,6 +1092,61 @@ bytes_split_across_two_recvs() ->
         ?assertEqual({<<>>, []}, {State2#state.acc, State2#state.fds}),
         close_open(Fds)
     end).
+
+%% What was quadratic is to look at the bytes at each `recv', which a result does not show.
+%% These are no message, so that to look at them is an error: there is none before the last
+%% byte that is needed.
+bytes_are_left_alone_until_the_message_is_whole() ->
+    Started = (negotiated_state())#state{acc = <<0:(16 * 8)>>, needed = 100},
+    {noreply, State} = handle_info(data(<<0:(83 * 8)>>, []), Started),
+    ?assertEqual({99, 100}, {byte_size(State#state.acc), State#state.needed}),
+    ?assertMatch({stop, {unmarshal_error, bad_header}, _}, handle_info(data(<<0>>, []), State)).
+
+%% What is needed is the size of the message once 16 bytes say it, and these 16 bytes before
+%% and after it.
+size_that_is_needed() ->
+    Bin = dbus_marshaller:marshal_message(fd_message([])),
+    <<Fixed:16/binary, Rest/binary>> = Bin,
+    Started = negotiated_state(),
+    {noreply, State1} = handle_info(data(Fixed, []), Started),
+    {noreply, State2} = handle_info(data(Rest, []), State1),
+    ?assertEqual(
+        [16, byte_size(Bin), 16], [State#state.needed || State <- [Started, State1, State2]]
+    ),
+    ?assertMatch([#dbus_message{}], delivered()).
+
+%% In two pieces and in three, one after the other on the same connection: what is left of
+%% a message must not change how the next one is read. The descriptors come with the first
+%% byte, as `dbus_transport' sends them.
+message_cut_anywhere() ->
+    Bin = signal_bytes(),
+    Size = byte_size(Bin),
+    Cuts = [{I, J} || I <- lists:seq(1, Size - 1), J <- lists:seq(I, Size - 1)],
+    with_fds(2, fun(Fds) ->
+        Last = lists:foldl(
+            fun({I, J}, State) ->
+                {noreply, State1} = handle_info(data(binary:part(Bin, 0, I), Fds), State),
+                {noreply, State2} = handle_info(data(binary:part(Bin, I, J - I), []), State1),
+                ?assertEqual([], delivered()),
+                {noreply, State3} = handle_info(data(binary:part(Bin, J, Size - J), []), State2),
+                ?assertMatch([#dbus_message{fds = Fds}], delivered()),
+                State3
+            end,
+            negotiated_state(),
+            Cuts
+        ),
+        ?assertEqual({<<>>, []}, {Last#state.acc, Last#state.fds}),
+        close_open(Fds)
+    end).
+
+%% The limit is seen in the 16 bytes that say the size, and not once that many have come.
+message_too_long_is_not_awaited() ->
+    Header = <<$l, ?TYPE_SIGNAL, 0, 1, 16#7FFFFFF:32/little, 1:32/little, 8:32/little>>,
+    <<Head:15/binary, Last/binary>> = Header,
+    {noreply, State} = handle_info(data(Head, []), negotiated_state()),
+    ?assertMatch(
+        {stop, {unmarshal_error, {message_too_long, _}}, _}, handle_info(data(Last, []), State)
+    ).
 
 %% All the bytes and not all the descriptors: `unmarshal_data/2' answers
 %% `more' and the message waits, rather than being framed with a short list.

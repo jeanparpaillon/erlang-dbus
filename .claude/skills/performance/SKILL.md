@@ -1,6 +1,6 @@
 ---
 name: performance
-description: Use when working on a workstream 15 task (Performance) in erlang-dbus - a large message that is slow to receive or that times out, the chunks that dbus_connection joins once, acc and decode/3, dbus_marshaller:message_size/1, the size of a read ({otp, rcvbuf}), a received ay as a binary and no longer a list, arrays of numbers decoded and encoded in one pass, unmarshal_items and marshal_array_items, measuring the time or the memory of a message - and for task 11.15 of ex_dbus, the type of received bytes.
+description: Use when working on a workstream 15 task (Performance) in erlang-dbus - a large message that is slow to receive or that times out, the bytes that dbus_connection leaves alone until the message is whole, accumulate/3, acc and needed, dbus_marshaller:message_size/1, the size of a read ({otp, rcvbuf}), a received ay as a binary and no longer a list, arrays of numbers decoded and encoded in one pass, unmarshal_items and marshal_array_items, measuring the time or the memory of a message - and for task 11.15 of ex_dbus, the type of received bytes.
 ---
 
 # Workstream 15: Performance
