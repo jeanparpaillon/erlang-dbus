@@ -89,11 +89,14 @@ unknown_key(#dbus_address{options = Options}) ->
 send(Conn, Data) ->
     send(Conn, Data, []).
 
-%% Descriptors travel with the bytes or not at all: `?MAX_UNIX_FDS' of them at
-%% most, and none over a transport that cannot carry them. What the *peer*
-%% agreed to is not known here -- `support_unix_fd' says the socket can carry a
-%% descriptor, `AGREE_UNIX_FD' says the peer allows it, and the second belongs
-%% to `m:dbus_connection', which is also the layer that writes `UNIX_FDS'.
+%% Descriptors travel with the bytes or not at all, and none over a transport
+%% that cannot carry them. What the *peer* agreed to is not known here --
+%% `support_unix_fd' says the socket can carry a descriptor, `AGREE_UNIX_FD' says
+%% the peer allows it, and the second belongs to `m:dbus_connection', which is
+%% also the layer that writes `UNIX_FDS'.
+%%
+%% Nor is how many a message may carry: `dbus_marshaller:marshal_message/1' refuses
+%% more than `?MAX_UNIX_FDS', and the bytes given here are those it wrote.
 -spec send(connection(), iodata(), [dbus_fd:fd()]) ->
     ok
     | {error, Reason :: term()}.
@@ -101,8 +104,6 @@ send(#transport{sock = S}, Data, []) ->
     socket:send(S, Data);
 send(#transport{support_unix_fd = false}, _Data, [_ | _]) ->
     {error, unix_fd_not_supported};
-send(#transport{}, _Data, Fds) when length(Fds) > ?MAX_UNIX_FDS ->
-    {error, {too_many_fds, length(Fds)}};
 send(#transport{sock = S}, Data, Fds) ->
     sendmsg(S, iolist_to_binary(Data), Fds).
 
@@ -338,15 +339,6 @@ no_fds_roundtrip_test() ->
     with_fd_pair(fun(A, B) ->
         ok = send(A, <<0, "AUTH\r\n">>),
         ?assertEqual({ok, <<0, "AUTH\r\n">>, []}, recv(B, 1000))
-    end).
-
-%% Refused before the `sendmsg', so the numbers need not name anything: what
-%% is asserted is that nothing reached the peer.
-too_many_fds_test() ->
-    with_fd_pair(fun(A, B) ->
-        Fds = lists:duplicate(?MAX_UNIX_FDS + 1, 0),
-        ?assertEqual({error, {too_many_fds, ?MAX_UNIX_FDS + 1}}, send(A, <<"FD">>, Fds)),
-        ?assertEqual({error, timeout}, recv(B, 100))
     end).
 
 %% `SCM_RIGHTS' with an empty `iov' is not delivered, so there is no byte to

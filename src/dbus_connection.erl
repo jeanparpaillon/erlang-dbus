@@ -1390,6 +1390,19 @@ sending_descriptors_unnegotiated_test() ->
         close_open(Fds)
     end).
 
+%% More than a message may carry, on a connection that takes descriptors. The marshaller
+%% refuses them, and nothing after it has to: the transport, which `transport = undefined'
+%% says is not reached, sends what it is given.
+sending_more_descriptors_than_a_message_carries_test() ->
+    State = #state{agree_unix_fd = true, serial = 1},
+    with_fds(?MAX_UNIX_FDS + 1, fun(Fds) ->
+        ?assertEqual(
+            {reply, {error, {marshal, {too_many_fds, ?MAX_UNIX_FDS + 1}}}, State},
+            handle_call({send, signal, fd_message(Fds)}, {self(), tag}, State)
+        ),
+        close_open(Fds)
+    end).
+
 -define(OBJECT, <<"/org/example/Object">>).
 
 %% The two ways a message fails to marshal, each refused as above: before the
