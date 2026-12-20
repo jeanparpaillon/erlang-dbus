@@ -3,7 +3,8 @@
 **Feature:** [#85](https://github.com/jeanparpaillon/erlang-dbus/issues/85),
 part of the story [#79](https://github.com/jeanparpaillon/erlang-dbus/issues/79)
 **Repository:** erlang-dbus only
-**State:** agreed
+**State:** agreed; tasks 14.1 to 14.5 are
+[#132](https://github.com/jeanparpaillon/erlang-dbus/issues/132) to [#136](https://github.com/jeanparpaillon/erlang-dbus/issues/136)
 
 This is the design of what HexDocs shows of this library, of the guide, and of what keeps both
 true.
@@ -203,11 +204,11 @@ A new workstream, **14 — Documentation**.
 
 | # | Outcome | Requires |
 |---|---|---|
-| 14.1 | HexDocs shows the public modules alone, in groups, and CI fails on a warning of the documentation | — |
-| 14.2 | Each public function, type and callback has a documentation, and CI fails for one that has none | 14.1 |
-| 14.3 | A page says which Erlang value is which D-Bus type, and a test reads it | 14.1 |
-| 14.4 | A guide goes from the connection to the file descriptors, with the code of the example | 14.1, 14.3 |
-| 14.5 | The README is the short way in, and no document names a module or a file that does not exist | 14.4 |
+| 14.1 ([#132](https://github.com/jeanparpaillon/erlang-dbus/issues/132)) | HexDocs shows the public modules alone, in groups, and CI fails on a warning of the documentation | — |
+| 14.2 ([#133](https://github.com/jeanparpaillon/erlang-dbus/issues/133)) | Each public function, type and callback has a documentation, and CI fails for one that has none | 14.1 |
+| 14.3 ([#134](https://github.com/jeanparpaillon/erlang-dbus/issues/134)) | A page says which Erlang value is which D-Bus type, and a test reads it | 14.1 |
+| 14.4 ([#135](https://github.com/jeanparpaillon/erlang-dbus/issues/135)) | A guide goes from the connection to the file descriptors, with the code of the example | 14.1, 14.3 |
+| 14.5 ([#136](https://github.com/jeanparpaillon/erlang-dbus/issues/136)) | The README is the short way in, and no document names a module or a file that does not exist | 14.4 |
 
 14.2 and 14.3 can be done at the same time. [#125](https://github.com/jeanparpaillon/erlang-dbus/issues/125)
 depends on none of them; the guide links to its page, or to its issue until it is there.
