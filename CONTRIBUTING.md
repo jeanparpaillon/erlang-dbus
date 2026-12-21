@@ -30,8 +30,9 @@ for the Elixir layer.
 - Write for a reader who was not there: no link to a private page.
 
 Work comes as a **story**, cut into **features**, each cut into **tasks**;
-a bug is beside them. A story and a feature have no number. A feature
-closes when its *Done when* holds, not when its tasks are closed.
+a **bug** is beside them ([A bug](#a-bug)). A story and a feature have no
+number. A feature closes when its *Done when* holds, not when its tasks are
+closed.
 
 ## How a task is numbered
 
@@ -101,10 +102,13 @@ The problem, why it matters, what is deliberately out of scope.
   (`https://github.com/jeanparpaillon/ex_dbus/blob/dev/docs/api-design.md`).
   The D-Bus specification is cited by section name, as the code comments do
   (`docs/specifications.html` §Header Fields).
-- `Requires:` lists the tasks that must be done first, in brackets: `[7.10]`
-  in either repository, `[ex_dbus:8.25]` with its repository. Each becomes a
-  blocked-by link. `none — <reason>` when there are none.
+- `Requires:` lists what must be done first, in brackets: a task, `[7.10]`
+  in either repository, `[ex_dbus:8.25]` with its repository; or an issue
+  without a number, a bug for one, by its reference, `[#117]`,
+  `[ex_dbus#59]` or `[jeanparpaillon/ex_dbus#59]`. Each becomes a blocked-by
+  link. `none — <reason>` when there are none.
 - The optional lines, each at most once:
+  - `Type:` is `Task` or `Bug`; without it, `Task` ([A bug](#a-bug)).
   - `Repository: ex_dbus` for a task that ex_dbus does; without it, the
     issue is filed in erlang-dbus.
   - `Labels:` is a list separated by commas, and `Milestone:` a title: both
@@ -130,6 +134,60 @@ The check that proves the task done, as a command that someone else can run:
 - a check that needs the maintainer (a real desktop, an approval) says so:
   the task is closed after their yes.
 
+## A bug
+
+A bug is an issue of the type `Bug`, with the label `bug`: what the code
+does that it should not. Its draft is a task draft with a `**Type:** Bug`
+line, in one of two forms:
+
+- **Numbered**, when it is planned work of a workstream, as 6.9 to 6.12:
+  found while planning, or fixed as a step of a workstream's plan. Its
+  draft is a task draft in all else: `docs/issues/<number>.md`, its
+  number, its `Workstream:` and its `Context:`.
+- **Without a number**, when it is filed as it was found, as #117. Its first
+  line is `# <title>`, it has no `Workstream:` line, and its `Context:` is
+  optional. Its file is `docs/issues/bug_<words>.md`, a few words of its
+  title in lower case, joined by `_`; `Repository: ex_dbus` for a bug of
+  ex_dbus, as for a task.
+
+```markdown
+# <what goes wrong, as it is seen>
+
+**Type:** Bug
+**Context:** <the design document of the code, by its GitHub URL, if there is one>
+**Requires:** <none — or the task or issue it waits for>
+**Labels:** bug
+
+## What
+
+What happens, and why it matters: the code that does it, by a permalink.
+
+## To reproduce
+
+The steps, and the version or the commit they were seen on.
+
+## Expected
+
+What should happen instead, and what is out of reach of a fix.
+
+## Acceptance
+
+- [ ] The test that fails before the fix and passes after it, by its name.
+- [ ] The checks of the repository.
+
+Found while <the task, the review or the use that found it>.
+```
+
+- A *Checklist* goes before *Acceptance* when the fix is known.
+- A bug found while doing a task, and fixed in that task's commits, has no
+  issue: the message of the commit says what was wrong. One that is not
+  fixed there gets its issue, filed before the task is closed.
+- A bug without a number is filed once: look for its title before filing
+  it. One that comes back after its fix is filed again under a title of its
+  own, which names the first.
+- The issue's body of a bug without a number has no `## Workstream:` line,
+  and a `## Context:` line only when it has a context.
+
 ## Filing a draft
 
 A draft is filed when the maintainer asks, in dependency order: a task is
@@ -138,13 +196,14 @@ filed after the tasks it requires.
 The maintainer's sessions file it with their tool, which checks the draft
 first. By hand, with `gh`:
 
-1. `gh issue create -R jeanparpaillon/<repository> --type Task`, with the
-   draft's title; a body of the `## Workstream:` and `## Context:` lines, an
-   empty line, then the draft from its first `## ` line; and `--label`,
-   `--milestone`, `--parent` and `--blocked-by` for the optional lines and
-   `Requires:`. Each label and milestone must exist first.
+1. `gh issue create -R jeanparpaillon/<repository> --type Task`, or
+   `--type Bug` for a bug, with the draft's title; a body of the
+   `## Workstream:` and `## Context:` lines, an empty line, then the draft
+   from its first `## ` line (a bug without a number: [A bug](#a-bug)); and
+   `--label`, `--milestone`, `--parent` and `--blocked-by` for the optional
+   lines and `Requires:`. Each label and milestone must exist first.
 2. `gh project item-add 14 --owner jeanparpaillon --url <the issue's URL>`.
-3. `git rm docs/issues/<number>.md`, committed.
+3. `git rm` of the draft, committed.
 
 ## Taking a task, closing it
 
@@ -169,3 +228,6 @@ If it is already assigned, someone else may hold it: ask first.
 - Only the commit that completes the task closes it. An earlier commit of
   the same task says `Part of #NN`, so that a push does not close it half
   done.
+- **A bug is closed by the commit that fixes it**, as a task is. A task
+  planned to fix a bug names it in its *What*, and its commit closes both:
+  `Closes #NN` once for each.
