@@ -130,13 +130,19 @@ A task number is `<workstream>.<n>`. A workstream belongs to one repository.
 - A new workstream takes the next free number, from 7, and a row here. An
   ex_dbus workstream is named `ex_dbus: <subject>`.
 - The next task number in a workstream is one above the highest in use, in the
-  drafts and in the tracker:
+  drafts and in the tracker. The drafts are in `ls docs/issues`. The tracker:
 
-  ```sh
-  ls docs/issues
-  gh issue list -R jeanparpaillon/<the workstream's repository> --state all --limit 200 \
-    --search "6. in:title" --json number,title --jq '.[] | "#\(.number) \(.title)"'
-  ```
+  - **With the `the-loop` MCP server** (the maintainer's, project `dbus`):
+    `workstreams(project: "dbus", include_done: true)`, whose column `last` is
+    the highest number filed in each workstream, both repositories together.
+    It does not know the drafts.
+  - **Without it**, a search of the workstream's repository; read the titles,
+    the search is loose:
+
+    ```sh
+    gh issue list -R jeanparpaillon/<the workstream's repository> --state all --limit 200 \
+      --search "6. in:title" --json number,title --jq '.[] | "#\(.number) \(.title)"'
+    ```
 
 ## 3. Workstream skill
 
@@ -157,12 +163,16 @@ What the skill holds, and what it does not:
 - `description:` (frontmatter) says *when* to use it: "a workstream <n> task
   (<name>) in <repository>", then the concepts, modules and functions a
   request would mention. It decides whether the skill loads; make it specific.
-- **Read first:** the task (`gh issue view <n> -R jeanparpaillon/<repository>`,
-  or `docs/issues/<n>_*.md` before it is filed; then §5), the plan and each
+- **Read first:** the task (`task("<n>", project: "dbus")` with the
+  `the-loop` MCP server, what comes next
+  `tasks(project: "dbus", workstream: "<n>", state: "unblocked")`; without it
+  `gh issue view <n> -R jeanparpaillon/<repository>`, or
+  `docs/issues/<n>_*.md` before it is filed; then §5), the plan and each
   repository's doc, as a table of repository, doc and task numbers. **The code
   wins over a plan** once a task is merged.
 - **Never a task's state.** A skill names tasks; whether one is open or done
-  is asked of `gh` when it matters, never written. Rules that depend on a task
+  is asked when it matters, of `task` with the `the-loop` server and of `gh`
+  without it, never written. Rules that depend on a task
   ("7.4 once 7.2 is merged") are not states and stay.
 - **Decided, not to reopen:** the plan's settled items and its out of scope,
   one line each.

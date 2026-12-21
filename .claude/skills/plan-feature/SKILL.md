@@ -118,7 +118,12 @@ Before proposing anything:
   exports and callbacks, and their tests.
 - **The specification**: the section that governs the feature, in
   `docs/specifications.html` (erlang-dbus), cited by section name.
-- **Open work**: each repository has its own tracker. Search both.
+- **Open work**: each repository has its own tracker. With the `the-loop`
+  MCP server (the maintainer's, project `dbus`), ask it first:
+  `workstreams(project: "dbus")` for the workstreams with open tasks and the
+  skill of each, `tasks(project: "dbus", query: "<keywords>", state: "all")`
+  for the issues of both trackers whose title has those words. Then, or
+  without it, search both:
 
   ```sh
   for r in erlang-dbus ex_dbus; do
