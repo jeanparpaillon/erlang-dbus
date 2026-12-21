@@ -208,7 +208,9 @@ first. By hand, with `gh`:
 ## Taking a task, closing it
 
 **When you start on an issue, assign it**, and move its card to *In
-progress* on the board v1, before the first change:
+progress* on the board v1, before the first change. The maintainer's
+sessions take it with their tool, which does both and refuses an issue that
+someone holds already. By hand:
 
 ```sh
 gh issue edit <n> -R jeanparpaillon/<repository> --add-assignee @me
