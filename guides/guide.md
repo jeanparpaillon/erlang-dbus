@@ -128,6 +128,9 @@ about. The call is made in the process that calls `result/2`, and not in the pro
 use it on itself: in a callback, use `dbus_rpc:call/2`.
 
 With the option `no_reply_expected`, nothing is waited for, and the call returns `ok`.
+With `allow_interactive_authorization`, the service may ask the user, through polkit or the like, before
+it answers: give the call a timeout long enough for a person. Without it, such a service may refuse with
+`?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED`, of `dbus.hrl`, where it would have asked.
 
 ## Receiving signals
 

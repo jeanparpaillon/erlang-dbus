@@ -44,7 +44,7 @@ under which `dbus` registers the processes it starts. Ask `dbus:get_conn/1` and
 | `dbus_connection` | Sending, receiving and serving | `start_link/1`, `start_link/2`, `stop/1`, `get_guid/1`, `subscribe/1`, `export/2`, `export/3`, `unexport/2`, `children/2`, `send/2`, `reply/3` | `abandon/2` |
 | `dbus_proxy` | A process on a connection, with a callback module | `start_link/4`, `stop/1`, `call/2`, `call/3`, `rpc_call/2`, `rpc_call/3`, `get_conn/1` | |
 | `dbus_rpc` | Calling a method and waiting for its reply | `call/2`, `call/3`, `call_message/2`, `call_message/3` | |
-| `dbus_method_call` | Building a method call | `build/2`, `build/3`, `build/4`, `no_reply_expected/1` | |
+| `dbus_method_call` | Building a method call | `build/2`, `build/3`, `build/4`, `no_reply_expected/1`, `allow_interactive_authorization/1` | |
 | `dbus_method_return` | Building a reply | `build/3`, `cast/1` | |
 | `dbus_error` | Building an error reply | `build/3`, `unknown_object/1`, `unknown_interface/1`, `unknown_method/1`, `cast/1` | |
 | `dbus_signal` | Building a signal | `build/4`, `build/5` | |

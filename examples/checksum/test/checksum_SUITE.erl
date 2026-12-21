@@ -437,6 +437,8 @@ exceptions() ->
         {dbus_rpc, [{call_message, 2}, {call_message, 3}], "no method here returns a descriptor"},
         {dbus_method_call, [{build, 2}, {build, 3}], "build/4, with less to say"},
         {dbus_method_call, [{no_reply_expected, 1}], "dbus_connection:reply/3 reads it"},
+        {dbus_method_call, [{allow_interactive_authorization, 1}],
+            "the example asks no authorization of the user"},
         {dbus_method_return, [{cast, 1}], "dbus_rpc does it"},
         {dbus_error, [{cast, 1}], "dbus_rpc does it"},
         {dbus_signal, [{build, 5}], "for a signal to one destination"},

@@ -47,6 +47,14 @@
 %% specification does name ("Error names").
 -define(DBUS_ERROR_FAILED, <<"org.freedesktop.DBus.Error.Failed">>).
 
+%% The answer of a service to a call without `ALLOW_INTERACTIVE_AUTHORIZATION',
+%% for an operation it would allow after asking the user: the caller may call
+%% again with the flag. The specification names it, under the flag ("Message
+%% Format").
+-define(DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED,
+    <<"org.freedesktop.DBus.Error.InteractiveAuthorizationRequired">>
+).
+
 %% The number of file descriptors one message may carry. `libdbus' allows 16,
 %% and `dbus-daemon' publishes the number as `max_message_unix_fds' --
 %% `/usr/share/dbus-1/system.conf' carries the stock value, commented out, at

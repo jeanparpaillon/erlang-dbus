@@ -1,3 +1,13 @@
+1.1.0 Jean Parpaillon <jean@parpaillon.info>
+
+	Features:
+	- dbus_method_call:build/4 has the option allow_interactive_authorization,
+	  which sets the flag ALLOW_INTERACTIVE_AUTHORIZATION: the caller can wait
+	  while the service asks the user. dbus_method_call:
+	  allow_interactive_authorization/1 reads it on a call that is served, and
+	  ?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, in dbus.hrl, is the
+	  error of a service that refuses a call without it (#153)
+
 1.0.0 Jean Parpaillon <jean@parpaillon.info>
 
 	A rewrite. The API is not that of 0.8.0: guides/upgrading.md says what

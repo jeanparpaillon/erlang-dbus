@@ -51,6 +51,7 @@ The suite skips rather than fails without a `unix:` session bus.
     unknown_path_gets_unknown_object/1,
     unknown_member_gets_unknown_method/1,
     no_reply_expected_gets_no_error/1,
+    interactive_authorization_reaches_the_exporting_process/1,
     late_reply_reaches_nobody/1,
     exports_go_with_the_process/1,
     second_export_is_refused/1,
@@ -95,6 +96,7 @@ all() ->
         unknown_path_gets_unknown_object,
         unknown_member_gets_unknown_method,
         no_reply_expected_gets_no_error,
+        interactive_authorization_reaches_the_exporting_process,
         late_reply_reaches_nobody,
         exports_go_with_the_process,
         second_export_is_refused,
@@ -230,6 +232,39 @@ call_reaches_the_exporting_process(Config) ->
     ?assertEqual({ok, <<"other">>}, call_path(Config, ?OTHER_PATH, <<"Who">>)),
     ?assertEqual({ok, <<"one">>}, call_path(Config, ?PATH, <<"Who">>)),
     ?assertEqual([], method_calls_heard(Listener)).
+
+%% The flag crosses the bus as the caller set it, and the serving process reads
+%% it there: here it refuses a call that cannot wait for the user, as a service
+%% behind polkit would ("Message Format").
+interactive_authorization_reaches_the_exporting_process(Config) ->
+    serve(Config, fun(Call) ->
+        case dbus_method_call:allow_interactive_authorization(Call) of
+            true ->
+                dbus_method_return:build(Call, [], []);
+            false ->
+                dbus_error:build(
+                    Call, ?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, <<"Ask the user">>
+                )
+        end
+    end),
+    ?assertEqual(
+        {error, {?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, <<"Ask the user">>}},
+        authorized_call(Config, [])
+    ),
+    ?assertEqual({ok, undefined}, authorized_call(Config, [allow_interactive_authorization])),
+    ?assertEqual(
+        {error, {?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, <<"Ask the user">>}},
+        authorized_call(Config, [{allow_interactive_authorization, false}])
+    ).
+
+authorized_call(Config, Options) ->
+    {Conn, _Bus} = ?config(caller, Config),
+    Call = dbus_method_call:build(<<"Change">>, ?PATH, [], [
+        {interface, ?IFACE},
+        {destination, ?config(name, Config)}
+        | Options
+    ]),
+    dbus_rpc:call(Conn, Call, ?CALL_TIMEOUT).
 
 %% Nobody exported the path, so nobody is there to answer: the connection
 %% does. Before and after an export, so that serving one path is not serving

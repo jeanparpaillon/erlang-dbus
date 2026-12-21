@@ -25,7 +25,7 @@ It is not a bus: it needs one that runs, `dbus-daemon` or `dbus-broker`. And it 
 In the `rebar.config` of your project:
 
 ```erlang
-{deps, [{dbus, "1.0.0"}]}.
+{deps, [{dbus, "1.1.0"}]}.
 ```
 
 It needs OTP 27 or later, and a C compiler: OTP has no function that closes a file
@@ -90,7 +90,7 @@ project, and leaves the rest of that file as it is. In `mix.exs`, the dependenci
 `project/0`:
 
 ```elixir
-{:dbus, "1.0.0"},
+{:dbus, "1.1.0"},
 {:usage_rules, "~> 1.3", only: :dev, runtime: false}
 ```
 

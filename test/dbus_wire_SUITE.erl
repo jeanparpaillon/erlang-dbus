@@ -9,7 +9,8 @@ neither judges the other here:
 - **received**: `busctl`, which is sd-bus, writes the signal and a connection of
   this library reads it. A message taken for one that is not complete shows no
   error, it is only that nothing arrives any more. So each case then has `busctl`
-  emit a plain signal, and waits for that one too.
+  emit a plain signal, and waits for that one too. A method call that `busctl`
+  makes is answered, and `busctl` waits for that answer.
 - **received_from_libdbus**: the same with `dbus-send`, for what `busctl` is not asked
   to write.
 - **sent**: one connection of this library writes to another. What is tested is
@@ -42,6 +43,7 @@ The suite skips rather than fails without a `unix:` session bus, the group
     array_of_dicts_is_received/1,
     nested_mix_is_received/1,
     bytes_are_received/1,
+    interactive_authorization_is_received/1,
     special_doubles_are_received/1,
     shapes_are_sent/1,
     integer_ends_are_sent/1,
@@ -68,7 +70,8 @@ groups() ->
             short_struct_is_received,
             array_of_dicts_is_received,
             nested_mix_is_received,
-            bytes_are_received
+            bytes_are_received,
+            interactive_authorization_is_received
         ]},
         {received_from_libdbus, [], [
             special_doubles_are_received
@@ -141,6 +144,50 @@ receives(Config, #{busctl := Args, decoded := Decoded}) ->
     ?assertEqual(Decoded, recv_body(Conn, ?MEMBER)),
     busctl_emit(Config, ?AFTER, []),
     ?assertEqual(undefined, recv_body(Conn, ?AFTER)).
+
+%% sd-bus sets the flag of a call as libdbus and this library read it. `busctl'
+%% sets it unless it is told not to, so the case gives it both values.
+interactive_authorization_is_received(Config) ->
+    {Conn, Bus} = ?config(receiver, Config),
+    Values = ["yes", "no"],
+    Case = self(),
+    Server = spawn_link(fun() ->
+        ok = dbus_connection:export(Conn, ?PATH),
+        Case ! {serving, self()},
+        [
+            receive
+                {dbus, Conn, method_call, _Serial, Call} ->
+                    Case ! {read, self(), dbus_method_call:allow_interactive_authorization(Call)},
+                    ok = dbus_connection:reply(Conn, Call, dbus_method_return:build(Call, [], []))
+            end
+         || _ <- Values
+        ]
+    end),
+    receive
+        {serving, Server} -> ok
+    end,
+    Read = [
+        begin
+            busctl_call(Config, dbus_bus:unique_name(Bus), Value),
+            receive
+                {read, Server, Flag} -> Flag
+            end
+        end
+     || Value <- Values
+    ],
+    ?assertEqual([true, false], Read).
+
+busctl_call(Config, Destination, Interactive) ->
+    run(?config(busctl, Config), [
+        "--address=" ++ os:getenv("DBUS_SESSION_BUS_ADDRESS"),
+        "--allow-interactive-authorization=" ++ Interactive,
+        "--",
+        "call",
+        Destination,
+        ?PATH,
+        ?IFACE,
+        <<"Change">>
+    ]).
 
 %% `--' ends the options: an argument may be a negative number.
 busctl_emit(Config, Member, Args) ->

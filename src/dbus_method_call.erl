@@ -32,13 +32,22 @@ An option of a method call.
   call without it, and an object may have the same method in two interfaces;
 - `no_reply_expected`: the reply is not wanted, and an error is not either. `dbus_rpc:call/2` does
   not wait, and returns `ok`;
-- `no_auto_start`: if nobody has the name, the bus is not to start the service that would.
+- `no_auto_start`: if nobody has the name, the bus is not to start the service that would;
+- `allow_interactive_authorization`: the caller can wait while the service asks the user for a
+  password or a confirmation, through polkit or the like, before it allows the call. **Give such a
+  call a long timeout**, with `dbus_rpc:call/3`: the 5 seconds of `dbus_rpc:call/2` are not enough
+  for a person to answer. Without it, a service may answer
+  `org.freedesktop.DBus.Error.InteractiveAuthorizationRequired` where it would have asked.
+
+None is set by default: the specification asks a client not to set `allow_interactive_authorization`
+unless it is asked to ("Message Format").
 """.
 -type method_opt() ::
     {interface, binary()}
     | {destination, binary()}
     | no_reply_expected
-    | no_auto_start.
+    | no_auto_start
+    | allow_interactive_authorization.
 
 -export_type([method_opt/0]).
 
@@ -46,7 +55,8 @@ An option of a method call.
     build/2,
     build/3,
     build/4,
-    no_reply_expected/1
+    no_reply_expected/1,
+    allow_interactive_authorization/1
 ]).
 
 -doc """
@@ -102,6 +112,7 @@ build(MethodName, ObjectPath, [], Options) ->
 build(MethodName, ObjectPath, {Signature, InArgs}, Options) ->
     NoReplyExpected = proplists:get_value(no_reply_expected, Options, false),
     NoAutoStart = proplists:get_value(no_auto_start, Options, false),
+    Interactive = proplists:get_value(allow_interactive_authorization, Options, false),
     Interface = proplists:get_value(interface, Options, undefined),
     Destination = proplists:get_value(destination, Options, undefined),
     Fields = [
@@ -124,7 +135,8 @@ build(MethodName, ObjectPath, {Signature, InArgs}, Options) ->
         end,
     Flags = [
         {no_reply_expected, NoReplyExpected},
-        {no_auto_start, NoAutoStart}
+        {no_auto_start, NoAutoStart},
+        {allow_interactive_authorization, Interactive}
     ],
     Header = #dbus_header{
         type = ?TYPE_METHOD_CALL,
@@ -143,6 +155,24 @@ call. It is for one that would work for the reply alone.
 no_reply_expected(#dbus_message{header = #dbus_header{flags = Flags}}) ->
     (Flags band ?NO_REPLY_EXPECTED) =/= 0.
 
+-doc """
+Whether a call was made with `allow_interactive_authorization`: the caller can wait while the
+service asks the user.
+
+A process that serves an object reads it before it asks. On a call without it, an operation that
+would be allowed after asking is refused with `?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED`, of
+`dbus.hrl`, which tells the caller that it may call again with the flag:
+
+```erlang
+dbus_error:build(Call, ?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, <<"Ask the user">>)
+```
+
+The library itself never asks, and never refuses: the connection neither reads nor sets the flag.
+""".
+-spec allow_interactive_authorization(dbus_message()) -> boolean().
+allow_interactive_authorization(#dbus_message{header = #dbus_header{flags = Flags}}) ->
+    (Flags band ?ALLOW_INTERACTIVE_AUTHORIZATION) =/= 0.
+
 %%%
 %%% Priv
 %%%
@@ -155,6 +185,8 @@ process_flags([{no_reply_expected, true} | Opts], Acc) ->
     process_flags(Opts, Acc bor ?NO_REPLY_EXPECTED);
 process_flags([{no_auto_start, true} | Opts], Acc) ->
     process_flags(Opts, Acc bor ?NO_AUTO_START);
+process_flags([{allow_interactive_authorization, true} | Opts], Acc) ->
+    process_flags(Opts, Acc bor ?ALLOW_INTERACTIVE_AUTHORIZATION);
 process_flags([_ | Opts], Acc) ->
     process_flags(Opts, Acc).
 
@@ -192,8 +224,24 @@ flags_test_() ->
             {1, [no_reply_expected]},
             {2, [no_auto_start]},
             {3, [no_auto_start, no_reply_expected]},
-            {0, [{no_auto_start, false}]}
+            {4, [allow_interactive_authorization]},
+            {7, [allow_interactive_authorization, no_auto_start, no_reply_expected]},
+            {0, [{no_auto_start, false}]},
+            {0, [{allow_interactive_authorization, false}]}
         ]
+    ].
+
+%% Each reader sees its own bit, and only it, on what a peer would decode.
+readers_test_() ->
+    Options = [no_reply_expected, no_auto_start, allow_interactive_authorization],
+    Readers = [
+        {no_reply_expected, fun no_reply_expected/1},
+        {allow_interactive_authorization, fun allow_interactive_authorization/1}
+    ],
+    [
+        ?_assertEqual(Option =:= Bit, Read(on_the_wire(build(<<"M">>, <<"/a">>, [Option]))))
+     || {Bit, Read} <- Readers,
+        Option <- Options
     ].
 
 flags(#dbus_message{header = #dbus_header{flags = Flags}}) ->

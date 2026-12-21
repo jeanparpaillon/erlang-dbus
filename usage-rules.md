@@ -49,6 +49,8 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   Errors are `{error, {Name, Text}}`, `{error, Name}`, `{error, timeout}` or `{error, {connection_down, _}}`.
 - The reply goes to the process that calls, which waits for it. **In a callback of `m:dbus_proxy`, never call
   `dbus_proxy:rpc_call/3` on that same proxy**, which crashes, nor a method that it serves, which waits for itself.
+- The option `allow_interactive_authorization` lets a service ask the user: give the call a timeout long enough for
+  a person. Without it, the service may answer `?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED` and not ask.
 
 ## Signals
 
@@ -82,8 +84,6 @@ documentation of each function is its `-doc`, in the `src/` beside this file, an
   `dbus_rpc:call_message/3`.
 
 ## Example
-
-A supervisor, a service with one method, and a client.
 
 ```erlang
 -module(greeter_sup).

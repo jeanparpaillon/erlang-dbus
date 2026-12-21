@@ -304,45 +304,37 @@ Three cases of `dbus_bus_SUITE` cover them.
 
 ### 2.10 Interactive authorization (task 7.11)
 
-*Planned.* The plan of both repositories is
-[interactive-authorization](plans/interactive-authorization.md).
-
 A caller that can wait while the service asks the user, through polkit or the like, sets the flag
 `ALLOW_INTERACTIVE_AUTHORIZATION` of its call ("Message Format"). A service that would authorize
 only after asking may answer a call without the flag with
-`org.freedesktop.DBus.Error.InteractiveAuthorizationRequired`.
+`org.freedesktop.DBus.Error.InteractiveAuthorizationRequired`. ex_dbus takes the same flag and error
+from here: the plan of both repositories is [interactive-authorization](plans/interactive-authorization.md).
 
 - **`dbus_method_call:build/4` takes the option `allow_interactive_authorization`**, as it takes
-  `no_auto_start`, and sets `?ALLOW_INTERACTIVE_AUTHORIZATION`, which `dbus.hrl` defines already. It is
-  not set by default. Its documentation says to give the call a long timeout, with `dbus_rpc:call/3`:
-  the 5 seconds of `call/2` are not enough for a person.
+  `no_auto_start`, and sets `?ALLOW_INTERACTIVE_AUTHORIZATION`. It is never set by default, as the
+  specification asks of a client. Its documentation says to give the call a long timeout, with
+  `dbus_rpc:call/3`: the 5 seconds of `call/2` are not enough for a person.
 - **`dbus_method_call:allow_interactive_authorization/1`** says whether a call has the flag, beside
   `no_reply_expected/1`, for the process that serves it.
 - **`?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED`**, in `dbus.hrl`, is the name of the error, for
-  `dbus_error:build/3`. `docs/public-api.md` already makes every `?DBUS_ERROR_*` public.
+  `dbus_error:build/3`. Unlike the `?DBUS_ERROR_UNKNOWN_*` names, the specification names it, under
+  the flag. `docs/public-api.md` makes every `?DBUS_ERROR_*` public.
 
 The connection neither reads nor sets the flag. It answers `Peer` and `UnknownObject` itself, and
-neither needs an authorization.
-
-What changes beside the code:
-
-- `docs/public-api.md`, the row of `dbus_method_call`; `docs/specification.md`, "Message Format",
-  which is then **Covered**, with the tests below;
-- the documentation of `dbus_method_call`; `exceptions/0` of `checksum_SUITE`, since the example asks
-  no authorization; a line in the `ChangeLog`;
-- the version, 1.1.0, in `dbus.app.src`, the `ChangeLog` and the places that
-  `make check-version` reads, as was done after 1.0.0-rc.1: the top entry is that of the next version.
+neither needs an authorization. The flag made the version 1.1.0: `build/4` ignores an option that it
+does not know, so on 1.0.0 the option is taken and the flag is not sent.
 
 Tests:
 
-- **EUnit**, `dbus_method_call`: `flags_test_` has `4` for the option alone and `7` for the three, and
-  `0` for `{allow_interactive_authorization, false}`; the reader is true and false on a call that went
-  through the marshaller.
-- **Common Test**, `dbus_export_SUITE`: a call with the option, from one connection, reaches the process
-  that exported its path with the flag, and one without it without, through `dbus-daemon`.
-- **Common Test**, `dbus_wire_SUITE`, group `received`: `busctl call` with
-  `--allow-interactive-authorization=yes` and `=no`, which sd-bus writes, read the same way. `busctl`
-  sets it by default: the case gives both values.
+- **EUnit**, `dbus_method_call`: `flags_test_` has `4` for the option alone, `7` for the three, and
+  `0` for `{allow_interactive_authorization, false}`; `readers_test_` has each reader see its own bit
+  and only it, on a call that went through the marshaller.
+- **Common Test**, `dbus_export_SUITE:interactive_authorization_reaches_the_exporting_process`: through
+  `dbus-daemon`, a serving process reads the flag, refuses a call without it with the error, and
+  answers one with it.
+- **Common Test**, `dbus_wire_SUITE:interactive_authorization_is_received`, group `received`:
+  `busctl call` with `--allow-interactive-authorization=yes` and `=no`, which sd-bus writes, is read
+  the same way. `busctl` sets it by default: the case gives both values.
 
 ## 3. Checked against the model
 
@@ -444,8 +436,4 @@ The questions this plan left open, as answered on 2026-12-18.
 
 ## 7. Tasks
 
-The tasks of §2.1 to §2.9 are done. One is planned:
-
-| Task | Outcome | Requires |
-|---|---|---|
-| 7.11 ([#153](https://github.com/jeanparpaillon/erlang-dbus/issues/153)) | A caller allows interactive authorization, and a service reads it: the option of `dbus_method_call:build/4`, `allow_interactive_authorization/1`, the macro of the error, the version 1.1.0 (§2.10) | none |
+The tasks of §2.1 to §2.10 are done.
