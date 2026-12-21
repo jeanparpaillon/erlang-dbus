@@ -1,6 +1,6 @@
 ---
 name: draft-issue
-description: Use when planning a task for erlang-dbus or ex_dbus, writing an issue draft in erlang-dbus docs/issues/, or filing one as a GitHub issue with gh - and when starting work on a filed issue or closing it from the commit that finishes it (Closes #NN, Part of #NN). Gives where issues go (the tracker of the repository that does the work, jeanparpaillon/erlang-dbus or jeanparpaillon/ex_dbus), the draft's fixed format, the workstream numbers, the workstream skill to create or update once the drafts are written, the submit steps, and the steps when a task is taken and when it is done.
+description: Use when planning a task for erlang-dbus or ex_dbus, writing an issue draft in erlang-dbus docs/issues/, or filing one as a GitHub issue (file_issue of the-loop, or gh by hand) - and when starting work on a filed issue or closing it from the commit that finishes it (Closes #NN, Part of #NN). Gives where issues go (the tracker of the repository that does the work, jeanparpaillon/erlang-dbus or jeanparpaillon/ex_dbus), the draft's fixed format, the workstream numbers, the workstream skill to create or update once the drafts are written, the submit steps, and the steps when a task is taken and when it is done.
 ---
 
 # Drafting, filing, taking and closing a task
@@ -34,7 +34,8 @@ of erlang-dbus.
 - The issues of ex_dbus were moved from erlang-dbus on 2026-12-18 and took new
   numbers. The old URLs redirect; `gh` does not find the old numbers.
 - **Every issue filed is added to the project `v1`** of the owner of both
-  trackers, whatever its type and whichever skill files it (§4 has the command).
+  trackers (board 14), whatever its type and whichever skill files it: §4
+  does it.
 - Both repositories are public: code, docs, commit messages, issues and their
   comments. Write a draft for a reader who was not in the session and knows
   nothing outside the two repositories. No link to a private page.
@@ -50,7 +51,7 @@ repository does the work. It links to its design doc and does not repeat it.
 The directory is tracked; a draft is removed once filed, the issue being the
 record.
 
-The commands of §4 read the draft line by line, so the format is fixed:
+§4 reads the draft line by line, so the format is fixed:
 
 ```markdown
 # 6.6 — <title, phrased as the outcome>
@@ -59,6 +60,7 @@ The commands of §4 read the draft line by line, so the format is fixed:
 **Context:** [docs/arch.md](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/arch.md) §Transport
 **Requires:** [6.5]
 **State:** draft
+**Repository:** ex_dbus
 **Labels:** <label>
 **Milestone:** <milestone title>
 **Parent:** <feature issue's URL>
@@ -79,7 +81,9 @@ The problem, why it matters, what is deliberately out of scope.
 - The first line is `# <number> — <title>`. That line, minus `# `, becomes the
   issue title, so the number ends up in the title.
 - The header lines must start with exactly `**Workstream:** `, `**Context:** `,
-  `**Requires:** ` and `**State:** `, each on its own line.
+  `**Requires:** ` and `**State:** `, each on its own line. A line of a key
+  that is not in this section is refused when the draft is filed:
+  `**Label:**` must not file an issue without its label.
 - `**Context:**` is copied into the issue as written, and a relative link does
   not resolve there: cite a doc by its GitHub URL, on branch `master` for
   erlang-dbus and `next` for ex_dbus
@@ -87,15 +91,20 @@ The problem, why it matters, what is deliberately out of scope.
   The D-Bus specification is cited by section name, as the code comments do
   (`docs/specifications.html` §Header Fields).
 - `**Requires:**` lists task numbers in brackets (`[6.5]`). Each becomes a
-  blocked-by link to the issue whose title holds that number. Write
+  blocked-by link to the issue whose title holds that number, in either
+  repository; `[ex_dbus:11.2]` names the repository too. Write
   `none — <reason>` when there are none. An issue filed without a number
   (#49, #50, #51) cannot be named there: link it in the body, and add the
   relation after filing (`gh issue edit <n> -R <tracker> --add-blocked-by 50`).
-- `**Labels:**`, `**Milestone:**` and `**Parent:**` are optional, each at most
-  once, after `State:`. They are not copied into the issue's body: they say
-  which flags to pass when the issue is filed (§4). Labels and milestones must
-  exist on GitHub. `Parent:` is the feature issue the task belongs to
-  (`user-story`).
+- `**Repository:**`, `**Labels:**`, `**Milestone:**` and `**Parent:**` are
+  optional, each at most once, after `State:`. They are not copied into the
+  issue's body: they are set on the issue when it is filed (§4).
+- `**Repository:** ex_dbus` is the line of a task that ex_dbus does: without
+  it, the issue is filed in erlang-dbus, where the draft is.
+- `**Labels:**` is a list separated by commas. Labels and milestones must
+  exist in the repository the issue goes to. `Parent:` is the feature issue
+  the task belongs to (`user-story`), by its URL.
+- No `**Board:**` line: every issue goes to board 14 (§1).
 - Everything from the first `## ` line onward becomes the issue body, with
   Workstream and Context added above it. The other header lines are not
   copied.
@@ -187,51 +196,41 @@ What the skill holds, and what it does not:
 ## 4. Submit
 
 Submitting is the user's decision: file a draft when they ask, not when it is
-written. There is no script: the issue is filed with `gh`, from the root of
-erlang-dbus.
+written. It is filed with `file_issue` of the `the-loop` MCP server (the
+maintainer's, project `dbus`), which takes the absolute path of the draft:
 
-```sh
-R=jeanparpaillon/erlang-dbus   # or ex_dbus: the workstream's repository (§2)
-f=docs/issues/7_1.md
-title=$(sed -n '1s/^# //p' "$f")
-ws=$(sed -n 's/^\*\*Workstream:\*\* //p' "$f")
-ctx=$(sed -n 's/^\*\*Context:\*\* //p' "$f")
+1. `file_issue(draft: "<root of erlang-dbus>/docs/issues/7_1.md")` is a dry
+   run, and files nothing. It shows the title, the repository, the board,
+   the parent, the labels and the milestone, and the issue of each
+   `Requires:` number; or it refuses, with every fault of the draft and the
+   values that would do. Show it to the user.
+2. When the user asks, the same call with `dry_run: false` and
+   `remove_draft: true`. It files the issue, of type `Task`, with its
+   labels, milestone and parent, on board 14; it links it to the issue of
+   each requirement; and it removes the draft with `git rm`.
+3. Commit the removal. Keep the URL that `file_issue` gives.
 
-# The issue of each Requires: number. Read the titles: the search is loose.
-for n in $(sed -n 's/^\*\*Requires:\*\* //p' "$f" | grep -o '\[[0-9.]*\]' | tr -d '[]'); do
-  for r in erlang-dbus ex_dbus; do
-    gh issue list -R jeanparpaillon/$r --state all --search "\"$n\" in:title" \
-      --json url,title --jq ".[] | \"$n: \(.url) \(.title)\""
-  done
-done
-
-{ printf '## Workstream: %s\n## Context: %s\n\n' "$ws" "$ctx"; sed -n '/^## /,$p' "$f"; } |
-  gh issue create -R $R --title "$title" --body-file - --type Task \
-    --label "<label>" --milestone "<title>" --parent <feature URL> --blocked-by <URL>,<URL>
-
-# Then add it to the project v1, with the URL the command above printed.
-gh project item-add 14 --owner jeanparpaillon --url <issue URL>
-```
-
-- `--label`, `--milestone` and `--parent` come from the draft's optional
-  lines; leave out the flags it has no line for. The issue types of the
-  tracker are `Task`, `Bug` and `Feature`.
-- `--blocked-by` takes the issue URLs the loop printed, one per `Requires:`
-  entry. A number with no issue stops here: **file dependencies before the
+- A requirement with no issue is refused: **file dependencies before the
   tasks that need them.**
-- Create a missing label or milestone first, and say so:
-  `gh label create "<label>" -R $R --description "<what it marks>"`. Each
-  repository has its own.
-- Keep the URL `gh` prints. Do not look the issue up by search right after
-  filing it: the index lags.
-- `14` is the number of the project `v1` among its owner's projects, not in
-  the repository: `gh project list --owner jeanparpaillon` gives it if it is
-  in doubt. The command needs the `project` scope on the token
-  (`gh auth refresh -s project`). The project sets the status of the new item
-  itself, `Backlog` for an open issue: there is nothing to set.
-- Then `git rm` the draft, and commit the removal.
-- The commands use no positional shell parameter, and none must be added: when
-  this skill is run with arguments, they are replaced by the arguments' words.
+- A label or a milestone that does not exist is refused, with those of the
+  repository. Create it first, and say so:
+  `gh label create "<label>" -R jeanparpaillon/<repository> --description "<what it marks>"`.
+  Each repository has its own.
+- A link that fails after the creation is said, with the one to add by hand
+  (`gh issue edit <n> -R <tracker> --add-blocked-by <m>`).
+- A creation that timed out may have made the issue: look before filing
+  again. A second filing of a number already filed is refused.
+
+A session without the `the-loop` server files by hand: `gh issue create -R
+jeanparpaillon/<repository> --type Task`, with the draft's title, a body made
+of a `## Workstream:` and a `## Context:` line, an empty line, then the draft
+from its first `## ` line, and a flag for each optional line (`--label`,
+`--milestone`, `--parent`, `--blocked-by`), then `gh project item-add 14
+--owner jeanparpaillon`, and `git rm` of the draft.
+
+The commands of this skill use no positional shell parameter, and none must
+be added: when this skill is run with arguments, they are replaced by the
+arguments' words.
 
 ## 5. Taking a task, closing it
 
