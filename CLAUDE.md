@@ -267,6 +267,10 @@ Do not assume these exist; each has an open GitHub issue.
 
 ## Planning files and releases
 
+- `CONTRIBUTING.md` is the public digest of how both repositories file,
+  number, take and close their work: where an issue goes, the workstreams, the
+  draft, Acceptance, filing by hand, closing. A change of those conventions
+  changes it; how a story is cut or a feature planned is not there.
 - `docs/issues/<workstream>_<n>.md` are draft issues with a fixed header
   (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`). The
   `draft-issue` skill (`.claude/skills/`) gives the format and files one on
