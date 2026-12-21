@@ -12,8 +12,9 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
 
 ## Read first
 
-1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then the
-   `draft-issue` skill, §5, to assign it and to close it.
+1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, then
+   `the-loop:draft-issue`, "Taking a task, closing it", to assign it and to
+   close it (`CONTRIBUTING.md` without The Loop).
 2. The design:
 
    | Repository | Doc | Tasks |
@@ -102,7 +103,7 @@ From `docs/serving-objects.md`, §2 and §6.
 The tasks of #50 are 7.1 to 7.6, 7.7 is what ex_dbus#2 needs here, 7.8 what
 ex_dbus#3 needs, 7.9 what ex_dbus#4 needs, 7.10 what
 ex_dbus#6 needs, 7.11 what ex_dbus's 11.18 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
-(`draft-issue`, "Workstreams and numbers").
+(`CONTRIBUTING.md`, "How a task is numbered").
 
 Before a task is done:
 
@@ -117,8 +118,8 @@ The suites skip without a session bus. With `CI` set, a skip is a failure.
 
 - `docs/serving-objects.md` stays, as the design: it says what the code
   does, and is corrected with the code.
-- The row of workstream 7 stays in the `draft-issue` skill: its numbers are
-  used.
+- The row of workstream 7 stays in the table of `CONTRIBUTING.md`: its
+  numbers are used.
 - `docs/plans/interactive-authorization.md` is removed once 7.11, 8.25 and
   11.18 are closed, `docs/serving-objects.md` §2.10 and ex_dbus's doc saying
   what lasts.

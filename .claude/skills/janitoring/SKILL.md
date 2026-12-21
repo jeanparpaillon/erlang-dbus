@@ -146,7 +146,7 @@ one line each, so that nobody looks again.
 Then, for what the user chose: one commit per finding, with no change of behaviour mixed in, and
 `make checks` and `CI=1 dbus-run-session -- make tests`, then `make coverage-check`. A function
 that goes may have a line in `exceptions/0` of `tools/coverage.escript`. What is too large for a
-commit becomes a task: `draft-issue`.
+commit becomes a task: `the-loop:draft-issue` (`CONTRIBUTING.md` without The Loop).
 
 ## 7. Looks redundant, and is not
 

@@ -11,8 +11,9 @@ or should have found. It touches erlang-dbus only.
 ## Read first
 
 1. The task: `gh issue view <n> -R jeanparpaillon/erlang-dbus`, or
-   `docs/issues/6_<n>.md` before it is filed; then the `draft-issue` skill, §5,
-   to assign it and to close it.
+   `docs/issues/6_<n>.md` before it is filed; then `the-loop:draft-issue`,
+   "Taking a task, closing it", to assign it and to close it
+   (`CONTRIBUTING.md` without The Loop).
 2. The design:
 
    | Repository | Doc | Tasks |

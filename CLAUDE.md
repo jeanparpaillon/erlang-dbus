@@ -272,10 +272,16 @@ Do not assume these exist; each has an open GitHub issue.
   draft, Acceptance, filing by hand, closing. A change of those conventions
   changes it; how a story is cut or a feature planned is not there.
 - `docs/issues/<workstream>_<n>.md` are draft issues with a fixed header
-  (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`). The
-  `draft-issue` skill (`.claude/skills/`) gives the format and files one on
-  GitHub with `gh`; `user-story` and `plan-feature` are the two steps before
-  it. ex_dbus's issues are in its own tracker, `jeanparpaillon/ex_dbus`.
+  (`**Workstream:**`, `**Context:**`, `**Requires:**`, `**State:**`),
+  `CONTRIBUTING.md` has the format. ex_dbus's issues are in its own tracker,
+  `jeanparpaillon/ex_dbus`.
+- The process skills, `user-story`, `plan-feature` and `draft-issue`, are not
+  in this repository: the maintainer's MCP server, `the-loop`, serves them,
+  as `the-loop:<skill>`, with D-Bus's part. A session that does not have them
+  says so, and does not plan or file from memory: a contributor follows
+  `CONTRIBUTING.md`.
+- `.claude/skills/` holds the working guide of each workstream while it runs,
+  and `janitoring`.
 - A release is a `v*` tag, pushed by the maintainer:
   `.github/workflows/release.yml` runs `ci.yml`, publishes the package and HexDocs
   without a stored key, then installs them. The same workflow started by hand is a
