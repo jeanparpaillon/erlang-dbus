@@ -1,6 +1,6 @@
 ---
 name: serving-objects
-description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, the arguments of a call with dbus_message:get_args/1, the types of the variants of a received message with dbus_message:get_typed_args/1, the names exported below a path with dbus_connection:children/2, dbus_export_SUITE and prop_dbus_export - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
+description: Use when working on a workstream 7 task (Serving objects) in erlang-dbus - routing an incoming METHOD_CALL to the process that exported its object path, dbus_connection:export/2,3, unexport/2 and reply/3, the UnknownObject reply of the connection, subtree exports, the reply builders dbus_error:build/3 and dbus_method_return:build/3, dbus_error:unknown_object/1, unknown_interface/1 and unknown_method/1, the handle_dbus_method_call/2 callback of dbus_proxy, the arguments of a call with dbus_message:get_args/1, the types of the variants of a received message with dbus_message:get_typed_args/1, the names exported below a path with dbus_connection:children/2, dbus_export_SUITE and prop_dbus_export, the flag ALLOW_INTERACTIVE_AUTHORIZATION of a call (the option allow_interactive_authorization of dbus_method_call:build/4, dbus_method_call:allow_interactive_authorization/1, ?DBUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED, task 7.11) - and for the tasks of #49 (signals) and #51 (Peer), which take their numbers in the same workstream.
 ---
 
 # Workstream 7: Serving objects
@@ -19,6 +19,8 @@ call, one process, one reply. It is a prerequisite of ex_dbus's server side
    | Repository | Doc | Tasks |
    |---|---|---|
    | erlang-dbus | `docs/serving-objects.md` | 7.1 to 7.6, for #50; 7.7 (§2.6), for ex_dbus#2; 7.8 (§2.7), for ex_dbus#3; 7.9 (§2.8), for ex_dbus#4; 7.10 (§2.9), for ex_dbus#6 |
+   | erlang-dbus | `docs/plans/interactive-authorization.md`, and `docs/serving-objects.md` §2.10 | 7.11 (#153), for feature #152, before ex_dbus's 11.18 |
+   | ex_dbus | `docs/interactive-authorization.md` | 8.25 (ex_dbus#58), 11.18 (ex_dbus#59) |
 
 3. `CLAUDE.md`, "How a message reaches a process" and "File descriptors".
 
@@ -85,14 +87,21 @@ From `docs/serving-objects.md`, §2 and §6.
 - **The error names are not in the specification.** They come from the
   reference implementation's `dbus-protocol.h`; do not cite a section for
   them.
-- **ex_dbus is not touched by this workstream.** Its own is workstream 8
-  (its `docs/api-design.md`), which moves its pin on erlang-dbus.
+- **ex_dbus is not touched by this workstream.** Its own are workstreams 8
+  and 11. It takes erlang-dbus from Hex, so what is done here reaches it once
+  a version is published, by the maintainer.
+- **7.11 sets a flag and changes nothing else.** The connection neither reads
+  nor sets `ALLOW_INTERACTIVE_AUTHORIZATION`, and nothing sets it by default.
+  `busctl call` does set it by default: a test with `busctl` gives both values.
+- **7.11 makes the version 1.1.0**, in every place `make check-version` reads:
+  an option that `build/4` does not know is ignored, so ex_dbus asks for
+  `"~> 1.1"` and must not get 1.0.0.
 
 ## Order and checks
 
 The tasks of #50 are 7.1 to 7.6, 7.7 is what ex_dbus#2 needs here, 7.8 what
 ex_dbus#3 needs, 7.9 what ex_dbus#4 needs, 7.10 what
-ex_dbus#6 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
+ex_dbus#6 needs, 7.11 what ex_dbus's 11.18 needs, and those of #49 and #51 take the numbers after them: the next one is asked of the tracker
 (`draft-issue`, "Workstreams and numbers").
 
 Before a task is done:
@@ -110,5 +119,8 @@ The suites skip without a session bus. With `CI` set, a skip is a failure.
   does, and is corrected with the code.
 - The row of workstream 7 stays in the `draft-issue` skill: its numbers are
   used.
-- This skill is removed once #49, #50, #51, 7.7 and 7.8 are closed. Until then, the
+- `docs/plans/interactive-authorization.md` is removed once 7.11, 8.25 and
+  11.18 are closed, `docs/serving-objects.md` §2.10 and ex_dbus's doc saying
+  what lasts.
+- This skill is removed once #49, #50, #51, 7.7, 7.8 and 7.11 are closed. Until then, the
   rules above serve the tasks of #49 and #51.

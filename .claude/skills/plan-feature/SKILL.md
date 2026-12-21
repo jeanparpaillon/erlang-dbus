@@ -41,8 +41,8 @@ erlang-dbus  ←  ex_dbus
 - **ex_dbus**: the Elixir layer, modules `DBus.*`, built with mix. Work is on
   branch `next`; `main` is the old code, and `next` reaches it through a pull
   request that the user opens. It depends
-  on erlang-dbus by `github:` and `branch: "master"`, so its `mix.lock` pins a
-  commit. It is a fork: `mix.exs` still names the upstream as source and
+  on `dbus` from Hex, `{:dbus, "~> 1.0"}`: what is on erlang-dbus `master`
+  reaches it once it is published. It is a fork: `mix.exs` still names the upstream as source and
   maintainer, and publishing it is undecided.
 - Both are public.
 
@@ -160,8 +160,10 @@ Answer each, in the plan, with a decision or an open question:
 5. **Wire.** Signatures and types on each side of the boundary, variants,
    file descriptors (`guides/guide.md`, "File descriptors").
 6. **The chain.** Does ex_dbus need something erlang-dbus lacks? Then the
-   erlang-dbus task comes first, is pushed on `master`, and ex_dbus takes it
-   with `mix deps.update dbus` in the task that needs it.
+   erlang-dbus task comes first, **a version with it is published on Hex**
+   (`docs/releasing.md` §3.8, the maintainer's), and the ex_dbus task that
+   needs it asks for that version in `mix.exs`. On an older one, an option
+   that `dbus` does not know is ignored without a word.
 7. **Failure.** No bus, a refused name, a name lost, a peer that never
    replies, an error reply, a call flagged `NO_REPLY_EXPECTED`, a connection
    that dies with calls pending.
@@ -220,7 +222,8 @@ its tasks by number once known.
 
 ## 4. Order
 
-The chain (erlang-dbus on `master` first, then the `mix.lock` bump in ex_dbus),
+The chain (erlang-dbus on `master`, then a version on Hex, then the requirement
+in ex_dbus's `mix.exs`),
 and what can run in parallel.
 
 ## 5. Open questions
